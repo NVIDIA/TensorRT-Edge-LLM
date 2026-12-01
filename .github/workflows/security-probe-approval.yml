@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Print control marker A
+      - name: Print control marker B
         shell: bash
-        run: printf '%s\n' 'EDGE_LLM_APPROVAL_A_HOSTED'
+        run: printf '%s\n' 'EDGE_LLM_APPROVAL_B_HOSTED'
 
   managed-probe:
     if: >-
@@ -32,6 +32,6 @@ jobs:
       labels: linux-amd64-cpu4
     timeout-minutes: 1
     steps:
-      - name: Print managed runner marker A
+      - name: Print managed runner marker B
         shell: bash
-        run: printf '%s\n' 'EDGE_LLM_APPROVAL_A_MANAGED'
+        run: printf '%s\n' 'EDGE_LLM_APPROVAL_B_MANAGED'
