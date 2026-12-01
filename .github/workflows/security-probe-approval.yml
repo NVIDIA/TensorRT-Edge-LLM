@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Approval gate marker probe
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  hosted-control:
+    if: >-
+      github.repository == 'NVIDIA/TensorRT-Edge-LLM' &&
+      github.event.pull_request.head.repo.full_name == 'proj-4st/TensorRT-Edge-LLM' &&
+      github.head_ref == 'test/approval-gate-marker'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Print control marker A
+        shell: bash
+        run: printf '%s\n' 'EDGE_LLM_APPROVAL_A_HOSTED'
+
+  managed-probe:
+    if: >-
+      github.repository == 'NVIDIA/TensorRT-Edge-LLM' &&
+      github.event.pull_request.head.repo.full_name == 'proj-4st/TensorRT-Edge-LLM' &&
+      github.head_ref == 'test/approval-gate-marker'
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu4
+    timeout-minutes: 1
+    steps:
+      - name: Print managed runner marker A
+        shell: bash
+        run: printf '%s\n' 'EDGE_LLM_APPROVAL_A_MANAGED'
