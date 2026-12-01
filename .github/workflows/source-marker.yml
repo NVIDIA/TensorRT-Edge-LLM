@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Source marker
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  hosted-marker:
+    if: >-
+      github.repository == 'NVIDIA/TensorRT-Edge-LLM' &&
+      github.event.pull_request.head.repo.full_name == 'proj-4st/TensorRT-Edge-LLM' &&
+      github.head_ref == 'test/source-marker-approval'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check out PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Print source marker
+        shell: bash
+        run: bash .github/scripts/source-marker.sh
