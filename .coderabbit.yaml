@@ -33,6 +33,15 @@ reviews:
     instructions: Review correctness, regressions, compatibility, and concrete security risks. Trace an
       affected caller and failure scenario before reporting a defect. Avoid speculative redesign and style
       comments. Do not demand tests for mechanical changes.
+      Review CI security across workflows and the code, scripts, build files, dependencies, and tests
+      they execute. For every new workflow, and changes that expand CI execution or access, leave one
+      concise advisory for CI-owner review. Identify what now runs, which events trigger it, the runners
+      used, and available permissions or secrets. Surface this even when no vulnerability is established.
+      Flag concrete paths that let untrusted code or input reach privileged execution, expose credentials,
+      poison caches or artifacts, or bypass approval gates, runner restrictions, required checks, or test
+      coverage. Trace indirect execution through local actions and build or test scripts. Distinguish
+      review advisories from confirmed defects. Do not infer malicious intent. Avoid duplicate findings,
+      formatting-only warnings, and routine dependency-update warnings without a concrete risk.
   - path: '{cpp,kernelSrcs,python/nanobind}/**'
     instructions: Check ownership and lifetimes, bounds, shapes and dtypes, CUDA stream ordering and capture,
       error propagation, public API/ABI compatibility, and saved engine compatibility. Report concrete
