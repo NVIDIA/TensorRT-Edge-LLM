@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: quiet
+  poem: false
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+  auto_review:
+    enabled: true
+    drafts: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    base_branches:
+    - .*
+  tools:
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    shellcheck:
+      enabled: true
+    gitleaks:
+      enabled: true
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+  path_instructions:
+  - path: '**/*'
+    instructions: Review correctness, regressions, compatibility, and concrete security risks. Trace an
+      affected caller and failure scenario before reporting a defect. Avoid speculative redesign and style
+      comments. Do not demand tests for mechanical changes.
+  - path: '{cpp,kernelSrcs,python/nanobind}/**'
+    instructions: Check ownership and lifetimes, bounds, shapes and dtypes, CUDA stream ordering and capture,
+      error propagation, public API/ABI compatibility, and saved engine compatibility. Report concrete
+      defects rather than hypothetical optimizations.
+  - path: tensorrt_edgellm/**
+    instructions: Check Python API and configuration behavior, checkpoint semantics, export/build/inference
+      consistency, and regressions in affected supported feature combinations. Trace user-visible failures.
+  - path: '{tests,unittests}/**'
+    instructions: Identify concrete coverage lost through removed or weakened assertions, skips or xfails,
+      tolerance or golden-result updates, broad mocks, and test-list or model-config changes. Accept justified
+      changes and equivalent replacement tests. Flag tests that still pass when the intended behavior
+      is broken; do not demand tests for every edit.
+  - path: .github/**
+    instructions: Review triggers, permissions, runner selection, checkout revisions, secrets and OIDC,
+      environment gates, reusable actions, caches and artifacts, required checks, and ownership rules.
+      Flag untrusted code or input reaching privileged execution. Conditions such as always(), failure(),
+      and continue-on-error are findings only when they undermine a concrete security gate.
+  - path: '{scripts,packaging,cmake,experimental/docker}/**'
+    instructions: Review behavior invoked by CI, installation, or builds even when workflow YAML is unchanged.
+      Check command construction, downloads, credential handling, failure propagation, package contents,
+      and weakening of safety checks. Describe the actual execution path and impact.
+  - path: '{**/CMakeLists.txt,**/Dockerfile*,**/*requirements*.txt,pyproject.toml,MANIFEST.in,.gitmodules,**/*.lock}'
+    instructions: Check compatibility, dependency provenance, registry and submodule changes, unexpected
+      executable package contents, and broadened privileges. Do not flag ordinary dependency updates without
+      evidence of a defect or security risk.
+  - path: '{.coderabbit.yaml,.coderabbit.yml,.pre-commit-config.yaml,**/AGENTS.md,**/CLAUDE.md,CODING_GUIDELINES.md,skills/**}'
+    instructions: Identify specific lost review, test, or security protections. Treat policy edits as
+      reviewable changes, not inherently suspicious. Flag weakened coverage or checks with a concrete
+      consequence.
+  high_level_summary: false
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  enable_prompt_for_ai_agents: false
+  review_status: false
+  review_details: false
+  review_info: true
+  collapse_walkthrough: true
+  review_progress: true
+  commit_status: true
+  fail_commit_status: true
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  pre_merge_checks:
+    title:
+      mode: 'off'
+    description:
+      mode: 'off'
+    issue_assessment:
+      mode: 'off'
+tone_instructions: Be concise and technical. State the concrete failure, trigger, and impact. Skip praise,
+  style nits, speculative warnings, and duplicate findings. Do not infer malicious intent from a change.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+    - '**/AGENTS.md'
+    - '**/CLAUDE.md'
+    - CODING_GUIDELINES.md
+    - files: skills/edge-llm-cpp-test/SKILL.md
+      applyTo: unittests/**
+    - files: skills/edge-llm-e2e-test/SKILL.md
+      applyTo: tests/**
