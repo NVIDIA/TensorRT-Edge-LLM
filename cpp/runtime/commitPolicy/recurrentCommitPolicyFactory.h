@@ -18,7 +18,7 @@
 #pragma once
 
 #include "runtime/commitPolicy/recurrentCommitPolicy.h"
-#include "runtime/recurrentStateTypes.h"
+#include "runtime/fixedSizeStateTypes.h"
 
 #include <memory>
 

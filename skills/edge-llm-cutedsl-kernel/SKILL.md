@@ -98,9 +98,9 @@ Extend the existing tests next to the group. Do not add a test framework.
 
 | Layer | Existing home | Requirement |
 |---|---|---|
-| Registry and command contract (CPU) | `tests/python-unittests/test_build_cutedsl_helpers.py` (in the L0 list; `test_cutedsl_aot.py` is not, and needs `cutlass`) | Variant names, the SM whitelist, and rejected SMs, following the per-group tests already there |
+| Registry and command contract (CPU) | `tests/python-unittests/kernelSrcs/test_build_cutedsl_helpers.py` (in the L0 list; `test_cutedsl_aot.py` is not, and needs `cutlass`) | Variant names, the SM whitelist, and rejected SMs, following the per-group tests already there |
 | Kernel numerics (GPU) | The group's GTest under `unittests/`, for example `unittests/cpp/kernels/moe/f16MoeCuteDslTests.cu` | A human-readable reference, every exported variant, each supported dtype, boundary and residual shapes, and empty or zero-length inputs where the ABI allows them |
-| Plugin or runtime integration | The consumer's test, for example `tests/python-unittests/test_fp16_moe_plugin.py` | Required whenever the kernel is not standalone; ownership moves to `edge-llm-plugin-extension` |
+| Plugin or runtime integration | The consumer's test, for example `tests/python-unittests/cpp/plugins/test_fp16_moe_plugin.py` | Required whenever the kernel is not standalone; ownership moves to `edge-llm-plugin-extension` |
 | Model path | `edge-llm-e2e-test`, plus `edge-llm-few-layer-test` for an added kernel | Only when the change affects model output |
 
 - Follow `edge-llm-cpp-test` for GTest structure and mutation checks.
@@ -119,7 +119,7 @@ Package only after sections 3 and 4 pass on every claimed SM.
 2. Add or change a matrix target in `kernelSrcs/Dockerfile.cutedsl`
    (`CUTE_DSL_MATRIX`) and in `CUTE_DSL_TARGETS` in `kernelSrcs/build_cutedsl_tarballs.sh` (its per-CUDA-major default, used when `CUTE_DSL_MATRIX` is unset).
    Mirror the target in the tarball list in `kernelSrcs/README.md` and in the
-   matrix test in `tests/python-unittests/test_build_cutedsl_helpers.py`.
+   matrix test in `tests/python-unittests/kernelSrcs/test_build_cutedsl_helpers.py`.
 3. Produce tarballs and `.sha256` files with the Docker builder, which validates
    metadata, ELF arch, layout, and checksum. Tarballs are git-ignored; never
    commit them.

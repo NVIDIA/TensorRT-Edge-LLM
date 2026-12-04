@@ -20,9 +20,10 @@ from typing import Annotated, Literal, Optional
 import pydantic
 
 from .common import (CheckpointReference, ConfigModel, NonblankString,
-                     NonemptyString, checkpoint_reference)
+                     NonemptyString, ProviderModelId, checkpoint_reference)
 from .deployment import EngineConfig, ExportConfig, Requirements
 from .inference import GenerateInference, Inference
+from .policy import ONNX_EXPORT_PLATFORM, PIPELINE_NODES, checkpoint_precisions
 
 InputModality = Literal["text", "image", "video", "audio", "trajectory"]
 OutputModality = Literal["text", "audio", "action"]
@@ -34,6 +35,8 @@ Platform = Literal[
     "l0_e2e_drive_thor",
     "l0_e2e_orin",
     "l0_e2e_rtx5090",
+    "l0_e2e_rtx5080",
+    "l0_e2e_rtx3090",
     "l0_e2e_spark",
     "l0_e2e_super_thor",
     "l0_nemo_eval_a30",
@@ -70,7 +73,8 @@ def model_type_from_modalities(inputs: tuple[str, ...],
     return "llm"
 
 
-# Text and Omni speech from llm_inference, or speech from qwen3_tts_inference.
+# Text against llm_inference; TTS and Omni speech in vocoder windows, and on
+# the streaming graph, against multistage_inference's own whole-utterance run.
 MULTISTAGE_PARITY_MODEL_TYPES = {"llm", "vlm", "asr", "tts", "omni"}
 
 
@@ -80,6 +84,7 @@ class ModelCase(ConfigModel):
     name: NonemptyString
     model_name: Optional[NonemptyString] = None
     mode: Mode
+    weight_storage: Literal["weights_in", "weightless"] = "weights_in"
     platform: Platform
     quantized_model_id_or_dir: CheckpointReference
     inputs: Optional[Inputs] = None
@@ -125,6 +130,12 @@ class ModelCase(ConfigModel):
 
     @pydantic.model_validator(mode="after")
     def compatible_deployment(self):
+        if "weight_storage" in self.model_fields_set and (
+                self.mode != "direct_builder"
+                or any(entry.scenario == "few_layer"
+                       for entry in self.inference)):
+            raise ValueError(
+                "weight_storage requires direct-builder generation")
         if self.mode != "onnx" and self.export.model_fields_set:
             raise ValueError("export settings require mode: onnx")
         method = self.spec_decode_config
@@ -166,6 +177,19 @@ class ModelCase(ConfigModel):
             raise ValueError(
                 "engine.spec_verify_tokens requires spec_decode_config and mode onnx or direct_builder"
             )
+        if self.mode == "onnx":
+            if (self.pipeline is None
+                    and self.platform not in ONNX_EXPORT_PLATFORM):
+                raise ValueError(
+                    f"platform {self.platform!r} has no ONNX export lane")
+            references = [self.quantized_model_id_or_dir]
+            if self.draft_id_or_dir not in (None, "self"):
+                references.append(self.draft_id_or_dir.strip())
+            if self.requirements.min_sm < 100 and any(
+                    "nvfp4" in checkpoint_precisions(reference).values()
+                    for reference in references):
+                raise ValueError(
+                    "requirements.min_sm must be at least 100 for NVFP4")
         if self.pipeline is not None:
             if self.mode != "onnx":
                 raise ValueError("pipeline requires mode: onnx")
@@ -199,7 +223,7 @@ class ModelDocument(ConfigModel):
     """A model's declared capabilities and named deployment cases."""
 
     schema_version: Annotated[int, pydantic.Field(ge=1, le=1)]
-    model_id: CheckpointReference
+    model_id: ProviderModelId
     inputs: Inputs
     outputs: Outputs
     cases: Annotated[list[ModelCase], pydantic.Field(min_length=1)]
@@ -235,6 +259,9 @@ class ModelDocument(ConfigModel):
             model_type = model_type_from_modalities(
                 tuple(case.inputs or self.inputs),
                 tuple(case.outputs or self.outputs))
+            if case.mode == "onnx" and model_type not in PIPELINE_NODES:
+                raise ValueError(
+                    f"cases[{index}] has no ONNX pipeline for {model_type}")
             for entry_index, entry in enumerate(case.inference):
                 location = f"cases[{index}].inference[{entry_index}]"
                 if entry.scenario in {
@@ -261,15 +288,19 @@ class ModelDocument(ConfigModel):
                         raise ValueError(
                             f"{location}: ifb_server requires a server LLM deployment"
                         )
-                    if not case.engine.in_flight_batching or case.spec_decode_config:
+                    if not case.engine.in_flight_batching:
                         raise ValueError(
-                            f"{location}: ifb_server requires engine.in_flight_batching and no speculative decoding"
+                            f"{location}: ifb_server requires engine.in_flight_batching"
                         )
                 if entry.scenario not in allowed[case.mode]:
                     raise ValueError(
                         f"{location}: {case.mode} scenario must be one of {sorted(allowed[case.mode])}"
                     )
                 if isinstance(entry, GenerateInference):
+                    if entry.enable_action_cuda_graph is not None and model_type != "vla":
+                        raise ValueError(
+                            f"{location}.enable_action_cuda_graph requires VLA generate"
+                        )
                     if entry.multistage_parity and (
                             case.mode != "direct_builder"
                             or model_type not in MULTISTAGE_PARITY_MODEL_TYPES
@@ -278,12 +309,6 @@ class ModelDocument(ConfigModel):
                         raise ValueError(
                             f"{location}.multistage_parity requires a direct_builder generate scenario of an LLM, "
                             "VLM, ASR, TTS or Omni case without speculative decoding or tensor parallelism"
-                        )
-                    if (entry.multistage_parity and model_type == "omni"
-                            and (case.engine.max_batch_size or 1) > 1):
-                        raise ValueError(
-                            f"{location}.multistage_parity on an Omni case requires max_batch_size 1: "
-                            "llm_inference names each reply's WAV by its batch"
                         )
                     guided = _checked_by_conformance(entry)
                     if (model_type != "tts" and entry.checks is None

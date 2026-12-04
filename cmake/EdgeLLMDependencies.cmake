@@ -48,7 +48,7 @@ else()
   get_filename_component(_cuda_toolkit_root "${_cuda_bin_dir}" DIRECTORY)
 
   set(CUDA_TARGET_DIRS)
-  if(AARCH64_BUILD)
+  if(AARCH64_BUILD AND NOT WIN32)
     if(EMBEDDED_TARGET STREQUAL "auto-thor"
        OR (EMBEDDED_TARGET STREQUAL "jetson-orin" AND CUDAToolkit_VERSION
                                                       VERSION_LESS 13.0))

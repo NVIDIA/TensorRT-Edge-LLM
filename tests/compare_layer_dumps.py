@@ -127,7 +127,8 @@ def _infer_layers(d: dict[str, torch.Tensor], round_idx: int) -> list[int]:
     ls = set()
     for k in d:
         m = re.match(
-            rf"^round_{round_idx}\.layer_(\d+)\.(key|kv|recurrent_state)$", k)
+            rf"^round_{round_idx}\.layer_(\d+)\.(key|kv|recurrent_state|conv_state)$",
+            k)
         if m:
             ls.add(int(m.group(1)))
     return sorted(ls)
@@ -308,6 +309,12 @@ def main() -> int:
         for r in _infer_rounds(edgellm):
             ctx = edgellm[f"round_{r}.context_lengths"].to(torch.int64)  # [B]
             layers = _infer_layers(edgellm, r)
+            expected_layers = _infer_layers(golden, golden_rounds[0])
+            if layers != expected_layers:
+                print(
+                    f"[compare] FAIL: state layers {layers} != golden {expected_layers}"
+                )
+                return 1
             round_stats: list[Stat] = []
             edgellm_tok = edgellm.get(f"round_{r}.generated_token_ids")
 
@@ -368,6 +375,15 @@ def main() -> int:
                                 args.atol, args.rtol))
                     g_rec = f"round_{g}.layer_{i}.recurrent_state"
                     e_rec = f"round_{r}.layer_{i}.recurrent_state"
+                    g_conv = f"round_{g}.layer_{i}.conv_state"
+                    e_conv = f"round_{r}.layer_{i}.conv_state"
+                    if g_conv in golden and g_rec not in golden:
+                        round_stats.append(
+                            _compare_tensor(f"{tag}.layer_{i}.conv_state",
+                                            golden[g_conv][gb],
+                                            edgellm[e_conv][b], args.atol,
+                                            args.rtol))
+                        continue
                     if g_rec in golden and e_rec in edgellm:
                         # Recurrent layer: fixed-size state, no sequence dim -> compare row b directly
                         # (no left/right reconcile needed). conv_state likewise when present.
@@ -385,18 +401,29 @@ def main() -> int:
                                                 edgellm[e_conv][b], args.atol,
                                                 args.rtol))
                         continue
-                    # Attention layer.
-                    # golden: separate key/value, [B, kv_heads, seq, head_dim], take the last valid cols.
+                    # Sliding goldens retain a suffix; runtime dumps use absolute token positions.
+                    retained = golden.get(
+                        f"round_{g}.layer_{i}.cache_retained_tokens")
+                    count = min(
+                        valid,
+                        int(retained)) if retained is not None else valid
+                    if count <= 0:
+                        print(
+                            f"[compare] FAIL: invalid retained length at {tag}.layer_{i}"
+                        )
+                        return 1
                     golden_key = golden[f"round_{g}.layer_{i}.key"][gb, :,
-                                                                    -valid:, :]
+                                                                    -count:, :]
                     golden_value = golden[f"round_{g}.layer_{i}.value"][
-                        gb, :, -valid:, :]
+                        gb, :, -count:, :]
                     # edgellm: combined [B, 2, kv_heads, L, pool_head_dim], split 0/1 and take
-                    # the first valid cols; a QSA pool row's tail past head_dim is indexer state.
+                    # matching token positions; a QSA pool row's tail past head_dim is indexer state.
                     edgellm_kv = edgellm[f"round_{r}.layer_{i}.kv"]
                     head_dim = golden_key.shape[-1]
-                    edgellm_key = edgellm_kv[b, 0, :, :valid, :head_dim]
-                    edgellm_value = edgellm_kv[b, 1, :, :valid, :head_dim]
+                    edgellm_key = edgellm_kv[b, 0, :,
+                                             valid - count:valid, :head_dim]
+                    edgellm_value = edgellm_kv[b, 1, :,
+                                               valid - count:valid, :head_dim]
                     round_stats.append(
                         _compare_tensor(f"{tag}.layer_{i}.key", golden_key,
                                         edgellm_key, args.atol, args.rtol))

@@ -17,9 +17,11 @@
 
 #include "runtime/config/llmEngineConfig.h"
 #include "action/alpamayo1ActionRunner.h"
+#include "runtime/exec/trtEngineExecutor.h"
 
 #include "common/pagedKvTypes.h"
 #include "common/specDecodeConfigUtils.h"
+#include "runtime/state/sharedResources.h"
 #include "substituteEngine.h"
 #include "testUtils.h"
 #include <algorithm>
@@ -701,7 +703,10 @@ TEST_F(LLMEngineConfigTest, ParseDFlash2BaseContract)
     EXPECT_EQ(cfg.specTargetLayerIds, std::vector<int32_t>({1, 3, 5, 7, 11}));
 }
 
-TEST_F(LLMEngineConfigTest, DFlash2RejectsInvalidTargetLayerContract)
+// Given a DFlash V2 base config whose target_layer_ids lists four unique IDs, and one that repeats an ID
+// When each is parsed
+// Then the four-ID list is accepted as written and the repeated ID is rejected
+TEST_F(LLMEngineConfigTest, DFlash2AcceptsAnyUniqueTargetLayerIds)
 {
     auto makeConfig = [] {
         Json json = makeMinimalConfig();
@@ -715,9 +720,10 @@ TEST_F(LLMEngineConfigTest, DFlash2RejectsInvalidTargetLayerContract)
         return json;
     };
 
-    Json wrongCount = makeConfig();
-    wrongCount["dflash_config"]["target_layer_ids"] = {1, 3, 5, 7};
-    EXPECT_THROW(parseEngineConfig(writeJsonToTempFile(wrongCount)), std::runtime_error);
+    Json fourLayers = makeConfig();
+    fourLayers["dflash_config"]["target_layer_ids"] = {1, 3, 5, 7};
+    EXPECT_EQ(
+        parseEngineConfig(writeJsonToTempFile(fourLayers)).specTargetLayerIds, std::vector<int32_t>({1, 3, 5, 7}));
 
     Json duplicate = makeConfig();
     duplicate["dflash_config"]["target_layer_ids"] = {1, 3, 5, 5, 11};
@@ -1330,11 +1336,11 @@ TEST_F(LLMEngineConfigTest, ParsesCanonicalLayerTypes)
     })");
 
     auto const cfg = parseEngineConfig(tmp);
-    ASSERT_EQ(cfg.layerTypes.size(), 4u);
-    EXPECT_EQ(cfg.layerTypes[0], rt::HybridCacheManager::LayerType::kAttention);
-    EXPECT_EQ(cfg.layerTypes[1], rt::HybridCacheManager::LayerType::kMamba);
-    EXPECT_EQ(cfg.layerTypes[2], rt::HybridCacheManager::LayerType::kAttention);
-    EXPECT_EQ(cfg.layerTypes[3], rt::HybridCacheManager::LayerType::kMamba);
+    ASSERT_EQ(cfg.layers.size(), 4u);
+    EXPECT_TRUE(cfg.layers[0].isAttention());
+    EXPECT_TRUE(cfg.layers[1].isRecurrent());
+    EXPECT_TRUE(cfg.layers[2].isAttention());
+    EXPECT_TRUE(cfg.layers[3].isRecurrent());
     ASSERT_EQ(cfg.kvLayerConfigs.size(), 2u);
     EXPECT_EQ(cfg.kvLayerConfigs[0].numKVHeads, 8);
     EXPECT_EQ(cfg.kvLayerConfigs[0].headDim, 64);
@@ -1420,16 +1426,27 @@ TEST_F(LLMEngineConfigTest, Fp8ReducedKVCacheCapacityPreservesBoundedSwaProfile)
     EXPECT_EQ(cfg.getKVPoolPagesForLayer(cfg.kvLayerConfigs[0]), cfg.kvPoolPages);
 }
 
-TEST_F(LLMEngineConfigTest, RejectsReducedKVCacheCapacityWhenSpecFlagIsSet)
+TEST_F(LLMEngineConfigTest, BoundedSpecBasePreservesVerificationReservationAndPoolProfile)
 {
+    // Given a bounded speculative base configuration, when parsed, then its verification reservation
+    // and bounded/full pool profile preserve the configured target geometry.
     Json json = makeMinimalConfig();
     json["num_hidden_layers"] = 1;
-    json["builder_config"]["spec_base"] = true;
-    json["builder_config"]["num_swa_pages"] = 64;
+    json["model_type"] = "gemma4";
+    json["spec_decode_type"] = "gemma4_mtp";
+    json["engine_role"] = "base";
+    json["builder_config"]["max_spec_verify_tokens"] = 40;
+    json["builder_config"]["max_kv_cache_capacity"] = 8192;
+    json["builder_config"]["max_kv_pool_pages"] = 128;
+    json["builder_config"]["num_swa_pages"] = 18;
     json["layer_types"] = {"attention"};
     json["kv_layer_configs"] = Json::array({Json{{"num_kv_heads", 4}, {"head_dim", 64}, {"kv_cache_capacity", 128}}});
     auto const path = writeJsonToTempFile(json);
-    EXPECT_THROW(parseEngineConfig(path), std::runtime_error);
+    LLMEngineConfig const cfg = parseEngineConfig(path);
+    auto const profile = cfg.getKVPoolPageProfileForLayer(cfg.kvLayerConfigs[0]);
+    EXPECT_EQ((std::array<int32_t, 6>{cfg.isSpecDecodeBase, cfg.maxSpecVerifyTokens,
+                  cfg.getKVPoolPagesForLayer(cfg.kvLayerConfigs[0]), profile[0], profile[1], profile[2]}),
+        (std::array<int32_t, 6>{1, 40, 18, 18, 18, 128}));
 }
 
 TEST_F(LLMEngineConfigTest, ReducedKVCacheCapacityRequiresConfiguredSwaPages)
@@ -1480,9 +1497,9 @@ TEST_F(LLMEngineConfigTest, FallbackBuildsLayerTypesFromScalarsPureAttention)
     })");
 
     auto const cfg = parseEngineConfig(tmp);
-    ASSERT_EQ(cfg.layerTypes.size(), 3u);
-    for (auto const& lt : cfg.layerTypes)
-        EXPECT_EQ(lt, rt::HybridCacheManager::LayerType::kAttention);
+    ASSERT_EQ(cfg.layers.size(), 3u);
+    for (LayerSpec const& spec : cfg.layers)
+        EXPECT_TRUE(spec.isAttention());
     ASSERT_EQ(cfg.kvLayerConfigs.size(), 3u);
     for (auto const& lc : cfg.kvLayerConfigs)
     {
@@ -1520,11 +1537,11 @@ TEST_F(LLMEngineConfigTest, FallbackHybridBuildsAttentionFirstThenMamba)
     })");
 
     auto const cfg = parseEngineConfig(tmp);
-    ASSERT_EQ(cfg.layerTypes.size(), 4u);
-    EXPECT_EQ(cfg.layerTypes[0], rt::HybridCacheManager::LayerType::kAttention);
-    EXPECT_EQ(cfg.layerTypes[1], rt::HybridCacheManager::LayerType::kAttention);
-    EXPECT_EQ(cfg.layerTypes[2], rt::HybridCacheManager::LayerType::kMamba);
-    EXPECT_EQ(cfg.layerTypes[3], rt::HybridCacheManager::LayerType::kMamba);
+    ASSERT_EQ(cfg.layers.size(), 4u);
+    EXPECT_TRUE(cfg.layers[0].isAttention());
+    EXPECT_TRUE(cfg.layers[1].isAttention());
+    EXPECT_TRUE(cfg.layers[2].isRecurrent());
+    EXPECT_TRUE(cfg.layers[3].isRecurrent());
     EXPECT_EQ(cfg.kvLayerConfigs.size(), 2u); // attention count
 }
 
@@ -1970,7 +1987,6 @@ void expectSameLayerContract(LLMEngineConfig const& lhs, LLMEngineConfig const& 
             EXPECT_EQ(a.states[s].dataType, b.states[s].dataType);
         }
     }
-    EXPECT_EQ(lhs.layerTypes, rhs.layerTypes);
     EXPECT_EQ(lhs.numAttentionLayers, rhs.numAttentionLayers);
     EXPECT_EQ(lhs.numLinearAttnLayers, rhs.numLinearAttnLayers);
     EXPECT_EQ(lhs.recurrentStateNumHeads, rhs.recurrentStateNumHeads);
@@ -2053,12 +2069,20 @@ TEST_F(LLMEngineConfigTest, LayersTableClassifiesStandaloneMlpAsStateless)
         EXPECT_FALSE(mlp.isRecurrent());
         EXPECT_TRUE(mlp.states.empty());
     }
-    ASSERT_EQ(cfg.layerTypes.size(), 5u);
-    EXPECT_EQ(cfg.layerTypes[0], rt::HybridCacheManager::LayerType::kAttention);
-    EXPECT_EQ(cfg.layerTypes[1], rt::HybridCacheManager::LayerType::kMamba);
-    EXPECT_EQ(cfg.layerTypes[2], rt::HybridCacheManager::LayerType::kAttention);
-    EXPECT_EQ(cfg.layerTypes[3], rt::HybridCacheManager::LayerType::kMamba);
-    EXPECT_EQ(cfg.layerTypes[4], rt::HybridCacheManager::LayerType::kAttention);
+    std::vector<bool> compactIsAttention;
+    for (LayerSpec const& spec : cfg.layers)
+    {
+        if (spec.isAttention())
+        {
+            compactIsAttention.push_back(true);
+        }
+        else if (!spec.states.empty())
+        {
+            compactIsAttention.push_back(false);
+        }
+    }
+    ASSERT_EQ(compactIsAttention.size(), 5u);
+    EXPECT_EQ(compactIsAttention, (std::vector<bool>{true, false, true, false, true}));
     EXPECT_EQ(cfg.numAttentionLayers, 3);
     EXPECT_EQ(cfg.numLinearAttnLayers, 2);
     EXPECT_EQ(cfg.kvLayerConfigs.size(), 3u);
@@ -2361,18 +2385,25 @@ TEST_F(LLMEngineConfigTest, RejectsLayersTableRecurrentLayerMissingConvState)
     EXPECT_THROW(parseEngineConfig(writeJsonToTempFile(json)), std::runtime_error);
 }
 
-TEST_F(LLMEngineConfigTest, RejectsLayersTableConvOnlyRecurrentLayer)
+TEST_F(LLMEngineConfigTest, AcceptsLayersTableConvolutionOnlyLayers)
 {
-    // Given a hybrid table whose recurrent layer declares a conv state but no mixer to pair it with,
-    // When it is parsed,
-    // Then it must be rejected: a bare conv state names a binding with no mixer feeding it, so the
-    // pairing rule holds in both directions.
+    // Given convolution-only layers in the per-layer table,
+    // When the engine config is parsed,
+    // Then their fixed-size convolution state is retained without classifying them as recurrent mixers.
     Json json = makeMinimalConfig();
     Json layers = hybridLayerTable();
-    layers[8]["states"] = Json::array({stateJson("conv", {128, 4})});
+    for (int32_t layer = 8; layer < 12; ++layer)
+    {
+        layers[layer]["states"] = Json::array({stateJson("conv", {128, 4})});
+    }
     json["layers"] = layers;
+    json["num_linear_attn_layers"] = 4;
+    json["num_conv_only_layers"] = 0;
 
-    EXPECT_THROW(parseEngineConfig(writeJsonToTempFile(json)), std::runtime_error);
+    auto const config = parseEngineConfig(writeJsonToTempFile(json));
+    EXPECT_EQ(config.numConvOnlyLayers, 4);
+    EXPECT_EQ(config.numLinearAttnLayers, 0);
+    EXPECT_FALSE(config.layers[8].isRecurrent());
 }
 
 TEST_F(LLMEngineConfigTest, RejectsLayersTableLayerDeclaringBothMixerKinds)
@@ -2532,9 +2563,42 @@ TEST_F(LLMEngineConfigTest, NemotronShapedCompactLayerTypesLeaveTheDerivedTableE
     auto const cfg = parseEngineConfig(writeJsonToTempFile(json));
 
     EXPECT_TRUE(cfg.layers.empty());
-    EXPECT_EQ(cfg.layerTypes.size(), 2U);
     EXPECT_EQ(cfg.numAttentionLayers, 1);
     EXPECT_EQ(cfg.numLinearAttnLayers, 1);
+}
+
+TEST_F(LLMEngineConfigTest, NemotronGoldenTernaryLayersTableInitializesTheRecurrentCache)
+{
+    // Given the exact Nemotron-3-Nano golden stack recurrent/moe/recurrent/moe/recurrent/attention
+    // expressed as the dense native `layers` table the ONNX export now emits -- six absolute decoder
+    // layers, the two standalone MoE slots carried as bare `{"idx": i}` entries,
+    // When it is parsed,
+    // Then the derived table must be dense over all six layers with the MoE slots stateless, the
+    // attention/recurrent counts must match the stack, and makeLayerIsAttention must be non-empty.
+    // An empty table here is the exact crash the compact path produced: makeLayerIsAttention returns
+    // empty and the HybridCacheManager constructor throws "layerIsAttention must not be empty".
+    Json json = makeMinimalConfig();
+    json["num_hidden_layers"] = 6;
+    json["recurrent_state_num_groups"] = 1; // mamba2 mixer lineage (matches recurrentLayerJson(,1)).
+    json["layers"] = Json::array(
+        {recurrentLayerJson(0, /*groupCount=*/1), Json{{"idx", 1}}, recurrentLayerJson(2, /*groupCount=*/1),
+            Json{{"idx", 3}}, recurrentLayerJson(4, /*groupCount=*/1), attentionLayerJson(5, 4, 64)});
+
+    auto const cfg = parseEngineConfig(writeJsonToTempFile(json));
+
+    ASSERT_EQ(cfg.layers.size(), 6u);
+    for (int32_t const moeIdx : {1, 3})
+    {
+        SCOPED_TRACE(moeIdx);
+        LayerSpec const& moe = cfg.layers[moeIdx];
+        EXPECT_FALSE(moe.isAttention());
+        EXPECT_FALSE(moe.isRecurrent());
+        EXPECT_TRUE(moe.states.empty());
+    }
+    EXPECT_EQ(cfg.numAttentionLayers, 1);
+    EXPECT_EQ(cfg.numLinearAttnLayers, 3);
+    EXPECT_FALSE(makeLayerIsAttention(cfg).empty());
+    EXPECT_EQ(makeLayerIsAttention(cfg).size(), 6u);
 }
 
 // ===========================================================================
@@ -3181,10 +3245,8 @@ std::set<std::string> const& liLiCorrDraftBindings()
 //! Validates a LiLiCorr draft engine exposing `bindings`; returns the rejection message or "<accepted>".
 std::string liLiCorrValidationResult(std::set<std::string> const& bindings,
     trt_edgellm::DataType scoresDtype = trt_edgellm::DataType::kFLOAT,
-    trt_edgellm::DataType tableDtype = trt_edgellm::DataType::kHALF,
-    nvinfer1::Dims tableShape = nvinfer1::Dims{2, {1000, 64}},
-    nvinfer1::Dims supportShape = nvinfer1::Dims{3, {-1, 7, 8}},
-    nvinfer1::Dims scoresShape = nvinfer1::Dims{4, {-1, 7, 8, 8}},
+    trt_edgellm::DataType tableDtype = trt_edgellm::DataType::kHALF, Coords tableShape = Coords{1000, 64},
+    Coords supportShape = Coords{-1, 7, 8}, Coords scoresShape = Coords{-1, 7, 8, 8},
     trt_edgellm::DataType supportDtype = trt_edgellm::DataType::kINT32)
 {
     using ::testing::_;
@@ -3197,15 +3259,15 @@ std::string liLiCorrValidationResult(std::set<std::string> const& bindings,
         .WillByDefault(Return(scoresDtype));
     ON_CALL(engine, getBindingDataType(::testing::StrEq(binding_names::kSpecProposalSupportIds)))
         .WillByDefault(Return(supportDtype));
-    ON_CALL(engine, getTensorShape(::testing::StrEq(binding_names::kSpecProposalSupportIds)))
+    ON_CALL(engine, declaredShape(::testing::StrEq(binding_names::kSpecProposalSupportIds)))
         .WillByDefault(Return(supportShape));
-    ON_CALL(engine, getTensorShape(::testing::StrEq(binding_names::kSpecLiLiCorrTransitionScores)))
+    ON_CALL(engine, declaredShape(::testing::StrEq(binding_names::kSpecLiLiCorrTransitionScores)))
         .WillByDefault(Return(scoresShape));
     if (bindings.count(binding_names::kLiLiCorrEmbeddingTable) > 0)
     {
         ON_CALL(engine, getBindingDataType(::testing::StrEq(binding_names::kLiLiCorrEmbeddingTable)))
             .WillByDefault(Return(tableDtype));
-        ON_CALL(engine, getTensorShape(::testing::StrEq(binding_names::kLiLiCorrEmbeddingTable)))
+        ON_CALL(engine, declaredShape(::testing::StrEq(binding_names::kLiLiCorrEmbeddingTable)))
             .WillByDefault(Return(tableShape));
     }
     try
@@ -3296,13 +3358,12 @@ TEST_F(LLMEngineConfigTest, LiLiCorrRequiresEmbeddingTableOfDraftVocabAndHidden)
     using ::testing::AllOf;
     using ::testing::HasSubstr;
 
-    for (nvinfer1::Dims const& shape :
-        {nvinfer1::Dims{2, {999, 64}}, nvinfer1::Dims{2, {1000, 32}}, nvinfer1::Dims{3, {1000, 64, 1}}})
+    for (Coords const& shape : {Coords{999, 64}, Coords{1000, 32}, Coords{1000, 64, 1}})
     {
         EXPECT_THAT(liLiCorrValidationResult(
                         liLiCorrDraftBindings(), trt_edgellm::DataType::kFLOAT, trt_edgellm::DataType::kHALF, shape),
             AllOf(HasSubstr(binding_names::kLiLiCorrEmbeddingTable), HasSubstr("[1000, 64]")))
-            << "shape [" << shape.d[0] << ", " << shape.d[1] << "] rank " << shape.nbDims;
+            << "shape [" << shape[0] << ", " << shape[1] << "] rank " << shape.getNumDims();
     }
 }
 
@@ -3316,23 +3377,77 @@ TEST_F(LLMEngineConfigTest, LiLiCorrRejectsOutputGeometryOtherThanConfig)
     // [-1, -1, 8] support ids are accepted.
     using ::testing::HasSubstr;
     using trt_edgellm::DataType;
-    using nvinfer1::Dims;
-    Dims const table{2, {1000, 64}};
+    Coords const table{1000, 64};
 
-    EXPECT_EQ(liLiCorrValidationResult(
-                  liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table, Dims{3, {-1, -1, 8}}),
+    EXPECT_EQ(
+        liLiCorrValidationResult(liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table, Coords{-1, -1, 8}),
         "<accepted>");
-    for (Dims const& scores : {Dims{4, {-1, 7, 4, 4}}, Dims{4, {-1, 7, 16, 16}}, Dims{4, {-1, 6, 8, 8}}})
+    for (Coords const& scores : {Coords{-1, 7, 4, 4}, Coords{-1, 7, 16, 16}, Coords{-1, 6, 8, 8}})
     {
         EXPECT_THAT(liLiCorrValidationResult(
-                        liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table, Dims{3, {-1, 7, 8}}, scores),
+                        liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table, Coords{-1, 7, 8}, scores),
             HasSubstr(binding_names::kSpecLiLiCorrTransitionScores))
-            << "scores [" << scores.d[1] << ", " << scores.d[2] << ", " << scores.d[3] << "]";
+            << "scores [" << scores[1] << ", " << scores[2] << ", " << scores[3] << "]";
     }
-    EXPECT_THAT(liLiCorrValidationResult(
-                    liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table, Dims{3, {-1, 7, 4}}),
+    EXPECT_THAT(
+        liLiCorrValidationResult(liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table, Coords{-1, 7, 4}),
         HasSubstr(binding_names::kSpecProposalSupportIds));
     EXPECT_THAT(liLiCorrValidationResult(liLiCorrDraftBindings(), DataType::kFLOAT, DataType::kHALF, table,
-                    Dims{3, {-1, 7, 8}}, Dims{4, {-1, 7, 8, 8}}, DataType::kFLOAT),
+                    Coords{-1, 7, 8}, Coords{-1, 7, 8, 8}, DataType::kFLOAT),
         HasSubstr(binding_names::kSpecProposalSupportIds));
+}
+
+// Given a standard DFlash V2 config with is_causal=true and a LiLiCorr config with is_causal=true
+// When each is parsed by parseEngineConfig
+// Then standard DFlash V2 is accepted with specDraftCausalHead=true while LiLiCorr is rejected
+TEST_F(LLMEngineConfigTest, DFlash2AcceptsCausalProposalAttentionAndLiLiCorrRejectsIt)
+{
+    Json dflash2 = makeMinimalConfig();
+    dflash2["spec_decode_type"] = "dflash";
+    dflash2["engine_role"] = "base";
+    dflash2["dflash_config"] = {
+        {"version", 2},
+        {"target_layer_ids", {1, 3, 5, 7, 11}},
+        {"block_size", 8},
+        {"mask_token_id", 248077},
+        {"is_causal", true},
+        {"conv_kernel_size", 2},
+        {"conv_group_size", 16},
+        {"selector_rank", 256},
+        {"selector_top_k", 16},
+        {"supports_probabilistic_sampling", true},
+    };
+    dflash2["builder_config"]["spec_base"] = true;
+    dflash2["builder_config"]["max_spec_verify_tokens"] = 8;
+
+    auto const cfg = parseEngineConfig(writeJsonToTempFile(dflash2));
+    EXPECT_TRUE(cfg.specDraftCausalHead);
+
+    Json lilicorr = makeMinimalConfig();
+    lilicorr["spec_decode_type"] = "dflash";
+    lilicorr["engine_role"] = "base";
+    lilicorr["dflash_config"] = {
+        {"version", 2},
+        {"target_layer_ids", {1, 3, 5, 7, 11}},
+        {"block_size", 8},
+        {"mask_token_id", 990},
+        {"is_causal", true},
+        {"conv_kernel_size", 2},
+        {"conv_group_size", 16},
+        {"projector_type", "lilicorr"},
+        {"lilicorr_candidate_topk", 8},
+        {"supports_probabilistic_sampling", true},
+    };
+    lilicorr["builder_config"]["spec_base"] = true;
+    lilicorr["builder_config"]["max_spec_verify_tokens"] = 8;
+
+    try
+    {
+        (void) parseEngineConfig(writeJsonToTempFile(lilicorr));
+        FAIL() << "Expected LiLiCorr with is_causal=true to throw";
+    }
+    catch (std::runtime_error const& err)
+    {
+        EXPECT_NE(std::string(err.what()).find("is_causal=false"), std::string::npos) << err.what();
+    }
 }

@@ -24,7 +24,10 @@
 #include "kernels/speculative/batchEvictKernels.h"
 #include "kernels/speculative/mtpStateScatterKernels.h"
 
+#include <algorithm>
+#include <cstring>
 #include <exception>
+#include <iterator>
 #include <unordered_map>
 
 namespace trt_edgellm
@@ -32,56 +35,73 @@ namespace trt_edgellm
 namespace rt
 {
 
+namespace
+{
+//! A non-attention layer carries recurrent state unless `layerIsRecurrent` explicitly marks it a
+//! standalone MLP/MoE layer. An empty `layerIsRecurrent` means every non-attention layer is
+//! recurrent, which keeps a binary attention/recurrent config (no third layer kind) valid.
+bool isRecurrentAt(HybridCacheManager::Config const& config, size_t absLayerIdx)
+{
+    if (config.layerIsAttention[absLayerIdx])
+    {
+        return false;
+    }
+    return config.layerIsRecurrent.empty() || config.layerIsRecurrent[absLayerIdx];
+}
+} // namespace
+
 HybridCacheManager::HybridCacheManager(Config const& config, cudaStream_t stream)
     : mConfig(config)
 {
-    int32_t const totalLayers = static_cast<int32_t>(mConfig.layerTypes.size());
-    check::check(totalLayers > 0, "HybridCacheManager: layerTypes must not be empty.");
+    int32_t const totalLayers = static_cast<int32_t>(mConfig.layerIsAttention.size());
+    check::check(totalLayers > 0, "HybridCacheManager: layerIsAttention must not be empty.");
     check::check(mConfig.maxBatchSize > 0, "HybridCacheManager: maxBatchSize must be positive.");
+    check::check(mConfig.layerIsRecurrent.empty() || mConfig.layerIsRecurrent.size() == mConfig.layerIsAttention.size(),
+        "HybridCacheManager: layerIsRecurrent, when present, must match layerIsAttention in length.");
 
-    // Build routing tables: absolute layer index -> local sub-manager index.
+    // Build the attention routing table: absolute layer index -> local KV index. Recurrent layers
+    // resolve by {kind, absLayerIdx} through the live store's specs, so they need no local map.
     mAbsToKVIndex.resize(totalLayers, -1);
-    mAbsToMambaIndex.resize(totalLayers, -1);
 
     int32_t kvLocalIdx = 0;
     int32_t mambaLocalIdx = 0;
     for (int32_t i = 0; i < totalLayers; ++i)
     {
-        if (mConfig.layerTypes[i] == LayerType::kAttention)
+        if (mConfig.layerIsAttention[i])
         {
             mAbsToKVIndex[i] = kvLocalIdx++;
         }
-        else
+        else if (isRecurrentAt(mConfig, static_cast<size_t>(i)))
         {
-            mAbsToMambaIndex[i] = mambaLocalIdx++;
+            ++mambaLocalIdx;
         }
+        // A standalone MLP/MoE layer owns neither a KV pool nor a recurrent slot: it keeps its dense
+        // absolute slot in the routing vector but advances no local sub-manager index.
     }
 
     // Validate that local counts match sub-manager configs.
     check::check(kvLocalIdx == mConfig.kvConfig.numAttentionLayers,
-        "HybridCacheManager: number of kAttention layers in layerTypes (" + std::to_string(kvLocalIdx)
+        "HybridCacheManager: number of attention layers in layerIsAttention (" + std::to_string(kvLocalIdx)
             + ") must equal kvConfig.numAttentionLayers (" + std::to_string(mConfig.kvConfig.numAttentionLayers)
             + ").");
-    check::check(mambaLocalIdx == mConfig.mambaConfig.numRecurrentLayers,
-        "HybridCacheManager: number of kMamba layers in layerTypes (" + std::to_string(mambaLocalIdx)
-            + ") must equal mambaConfig.numRecurrentLayers (" + std::to_string(mConfig.mambaConfig.numRecurrentLayers)
-            + ").");
+    check::check(mambaLocalIdx == mConfig.recurrentConfig.numRecurrentLayers,
+        "HybridCacheManager: number of recurrent layers in layerIsAttention (" + std::to_string(mambaLocalIdx)
+            + ") must equal recurrentConfig.numRecurrentLayers ("
+            + std::to_string(mConfig.recurrentConfig.numRecurrentLayers) + ").");
 
-    // Construct sub-managers.
-    mKVCache = KVCacheManager(mConfig.kvConfig, stream);
-    mMambaCache = MambaCacheManager(mConfig.mambaConfig, stream);
-
-    // Allocate shared device KV cache lengths tensor (zero-initialised).
-    mDeviceKVCacheLengths = rt::Tensor(
-        {mConfig.maxBatchSize}, DeviceType::kGPU, DataType::kINT32, "HybridCacheManager::mDeviceKVCacheLengths");
-    CUDA_CHECK(
-        cudaMemsetAsync(mDeviceKVCacheLengths.rawPointer(), 0, mDeviceKVCacheLengths.getMemoryCapacity(), stream));
-
-    // Allocate any auxiliary conv states (zero-initialised), one per configured entry.
-    mAuxConvStates.reserve(mConfig.auxConvStateConfigs.size());
-    for (size_t i = 0; i < mConfig.auxConvStateConfigs.size(); ++i)
+    check::check(mConfig.fixedStateSpecs.empty()
+            || (mConfig.recurrentConfig.numRecurrentLayers == 0 && mConfig.auxConvStateConfigs.empty()),
+        "Combining standalone fixed-size states with recurrent or auxiliary state is not currently supported");
+    for (StateSpec const& spec : mConfig.fixedStateSpecs)
     {
-        auto const& stateConfig = mConfig.auxConvStateConfigs[i];
+        check::check(spec.kind == StateKind::kConv && spec.absLayerIdx >= 0 && spec.absLayerIdx < totalLayers
+                && !mConfig.layerIsAttention[spec.absLayerIdx]
+                && !isRecurrentAt(mConfig, static_cast<size_t>(spec.absLayerIdx)),
+            "Standalone convolution storage must name a convolution-only layer");
+    }
+
+    for (AuxConvStateConfig const& stateConfig : mConfig.auxConvStateConfigs)
+    {
         check::check(stateConfig.absLayerIdx >= 0 && stateConfig.absLayerIdx < totalLayers,
             "HybridCacheManager: auxiliary conv state names layer " + std::to_string(stateConfig.absLayerIdx)
                 + ", which is outside a " + std::to_string(totalLayers) + "-layer stack.");
@@ -90,20 +110,53 @@ HybridCacheManager::HybridCacheManager(Config const& config, cudaStream_t stream
             "belongs to the layer's own mixer.");
         check::check(stateConfig.convDim > 0 && stateConfig.convWidth > 0,
             "HybridCacheManager: auxiliary conv state must have positive dimensions.");
-        mAuxConvStates.emplace_back(Coords{mConfig.maxBatchSize, stateConfig.convDim, stateConfig.convWidth},
-            DeviceType::kGPU, stateConfig.dataType, "HybridCacheManager::mAuxConvStates" + std::to_string(i));
-        CUDA_CHECK(
-            cudaMemsetAsync(mAuxConvStates.back().rawPointer(), 0, mAuxConvStates.back().getMemoryCapacity(), stream));
     }
 
+    // Construct the attention sub-manager and the one live store backing every fixed-size state slot.
+    mKVCache = KVCacheManager(mConfig.kvConfig, stream);
+    mFixedStates = FixedSizeStateManager(fixedStateSpecs(mConfig), mConfig.maxBatchSize, "HybridCacheManager", stream);
+
+    // The commit policy reads the live mixer and conv slabs the store owns through non-owning views,
+    // so its commit bundles address live data. The mixer kind selects the commit math, so it is
+    // derived once from the recurrent geometry.
+    StateKind const mixerKind
+        = mConfig.recurrentConfig.recurrentStateNumGroups > 0 ? StateKind::kMamba2 : StateKind::kGdn;
+    mLiveRecurrentViews.reserve(mConfig.recurrentConfig.numRecurrentLayers);
+    mLiveConvViews.reserve(mConfig.recurrentConfig.numRecurrentLayers);
+    for (int32_t absLayerIdx = 0; absLayerIdx < totalLayers; ++absLayerIdx)
+    {
+        if (!isRecurrentAt(mConfig, static_cast<size_t>(absLayerIdx)))
+        {
+            continue;
+        }
+        rt::Tensor& mixerSlab = mFixedStates.state(mFixedStates.findState(mixerKind, absLayerIdx));
+        rt::Tensor& convSlab = mFixedStates.state(mFixedStates.findState(StateKind::kConv, absLayerIdx));
+        mLiveRecurrentViews.emplace_back(mixerSlab.rawPointer(), mixerSlab.getShape(), DeviceType::kGPU,
+            mixerSlab.getDataType(), "HybridCacheManager::liveRecurrentView_" + std::to_string(absLayerIdx));
+        mLiveConvViews.emplace_back(convSlab.rawPointer(), convSlab.getShape(), DeviceType::kGPU,
+            convSlab.getDataType(), "HybridCacheManager::liveConvView_" + std::to_string(absLayerIdx));
+    }
+
+    // Always present so commit call sites dispatch unconditionally; an attention-only model yields a
+    // no-op policy (zero recurrent layers ⇒ empty side buffers ⇒ every commit early-returns).
+    mRecurrentCommitPolicy
+        = makeRecurrentCommitPolicy(mixerKind, mConfig.recurrentConfig, mLiveRecurrentViews, mLiveConvViews, stream);
+
+    // Allocate shared device KV cache lengths tensor (zero-initialised).
+    mDeviceKVCacheLengths = rt::Tensor(
+        {mConfig.maxBatchSize}, DeviceType::kGPU, DataType::kINT32, "HybridCacheManager::mDeviceKVCacheLengths");
+    CUDA_CHECK(
+        cudaMemsetAsync(mDeviceKVCacheLengths.rawPointer(), 0, mDeviceKVCacheLengths.getMemoryCapacity(), stream));
+
     // One snapshot per verified token, committed after acceptance like the GDN conv state; the two
-    // share the switch that turns them on.
+    // share the switch that turns them on. The committed live aux conv slab is owned by the store, so
+    // the scatter reads it through getAuxConvState rather than a private slab.
     // TODO: the registry declares these bindings from the spec mode alone, so a GDN-free n-gram base
     // would allocate nothing here and fail at the first verify; move both under one commit policy.
-    int32_t const intermediateSeqLen = mConfig.mambaConfig.maxIntermediateSeqLen;
-    if (!mAuxConvStates.empty() && intermediateSeqLen > 0)
+    int32_t const intermediateSeqLen = mConfig.recurrentConfig.maxIntermediateSeqLen;
+    if (!mConfig.auxConvStateConfigs.empty() && intermediateSeqLen > 0)
     {
-        std::vector<kernel::MtpLayerInfo> auxInfos(mAuxConvStates.size());
+        std::vector<kernel::MtpLayerInfo> auxInfos(mConfig.auxConvStateConfigs.size());
         for (size_t i = 0; i < mConfig.auxConvStateConfigs.size(); ++i)
         {
             auto const& stateConfig = mConfig.auxConvStateConfigs[i];
@@ -118,8 +171,8 @@ HybridCacheManager::HybridCacheManager(Config const& config, cudaStream_t stream
                 "HybridCacheManager::mIntermediateAuxConvStates" + std::to_string(i));
             CUDA_CHECK(cudaMemsetAsync(mIntermediateAuxConvStates.back().rawPointer(), 0,
                 mIntermediateAuxConvStates.back().getMemoryCapacity(), stream));
-            auxInfos[i]
-                = {nullptr, nullptr, mAuxConvStates[i].rawPointer(), mIntermediateAuxConvStates.back().rawPointer()};
+            auxInfos[i] = {nullptr, nullptr, getAuxConvState(static_cast<int32_t>(i)).rawPointer(),
+                mIntermediateAuxConvStates.back().rawPointer()};
         }
         size_t const infoBytes = auxInfos.size() * sizeof(kernel::MtpLayerInfo);
         mDeviceAuxMtpLayerInfos = rt::Tensor({static_cast<int64_t>(infoBytes)}, DeviceType::kGPU, DataType::kINT8,
@@ -180,65 +233,68 @@ HybridCacheManager::HybridCacheManager(Config const& config, cudaStream_t stream
         }
     }
 
+    if (mConfig.requiresTargetTreeCommit)
+    {
+        std::vector<std::vector<kernel::KVLayerInfo>> infos;
+        for (size_t absolute = 0; absolute < mAbsToKVIndex.size(); ++absolute)
+        {
+            int32_t const local = mAbsToKVIndex[absolute];
+            if (local < 0
+                || (static_cast<size_t>(local) < mConfig.kvSharingDonors.size() && mConfig.kvSharingDonors[local] >= 0))
+            {
+                continue;
+            }
+            auto const metadata = mKVCache.getLayerStorageMetadata(local);
+            auto group = std::find_if(mTreeKVCommitGroups.begin(), mTreeKVCommitGroups.end(), [&](auto const& item) {
+                return item.storage == metadata.kind && item.headDim == metadata.headDim
+                    && item.numPages == metadata.physicalPages;
+            });
+            if (group == mTreeKVCommitGroups.end())
+            {
+                mTreeKVCommitGroups.push_back(
+                    TreeKVCommitGroup{metadata.kind, metadata.headDim, 0, metadata.physicalPages, 0, {}, {}});
+                infos.emplace_back();
+                group = std::prev(mTreeKVCommitGroups.end());
+            }
+            size_t const index = static_cast<size_t>(group - mTreeKVCommitGroups.begin());
+            infos[index].push_back({mKVCache.kPoolPtr(local), metadata.numKVHeads, mKVCache.maxCapPadded()});
+            group->maxKVHeads = std::max(group->maxKVHeads, metadata.numKVHeads);
+            ++group->numLayers;
+        }
+        for (size_t index = 0; index < mTreeKVCommitGroups.size(); ++index)
+        {
+            auto& group = mTreeKVCommitGroups[index];
+            int64_t const bytes = static_cast<int64_t>(infos[index].size() * sizeof(kernel::KVLayerInfo));
+            group.hostLayerInfos = Tensor({bytes}, DeviceType::kCPU, DataType::kINT8, "TreeKVCommit::hostInfos");
+            group.deviceLayerInfos = Tensor({bytes}, DeviceType::kGPU, DataType::kINT8, "TreeKVCommit::deviceInfos");
+            std::memcpy(group.hostLayerInfos.rawPointer(), infos[index].data(), static_cast<size_t>(bytes));
+            CUDA_CHECK(cudaMemcpyAsync(group.deviceLayerInfos.rawPointer(), group.hostLayerInfos.rawPointer(),
+                static_cast<size_t>(bytes), cudaMemcpyHostToDevice, stream));
+        }
+    }
+
     LOG_DEBUG("HybridCacheManager: totalLayers=%d, kvLayers=%d, mambaLayers=%d, maxBatchSize=%d, headDimGroups=%zu",
         totalLayers, kvLocalIdx, mambaLocalIdx, mConfig.maxBatchSize, mHeadDimGroups.size());
 }
 
 HybridCacheManager::~HybridCacheManager() noexcept {}
 
-HybridCacheManager::HybridCacheManager(HybridCacheManager&& other) noexcept
-{
-    mConfig = std::move(other.mConfig);
-    mKVCache = std::move(other.mKVCache);
-    mMambaCache = std::move(other.mMambaCache);
-    mAbsToKVIndex = std::move(other.mAbsToKVIndex);
-    mAbsToMambaIndex = std::move(other.mAbsToMambaIndex);
-    mDeviceKVCacheLengths = std::move(other.mDeviceKVCacheLengths);
-    mActiveBatchSize = other.mActiveBatchSize;
-    mKVCacheAllEmpty = other.mKVCacheAllEmpty;
-    mHeadDimGroups = std::move(other.mHeadDimGroups);
-    mAuxConvStates = std::move(other.mAuxConvStates);
-    mIntermediateAuxConvStates = std::move(other.mIntermediateAuxConvStates);
-    mDeviceAuxMtpLayerInfos = std::move(other.mDeviceAuxMtpLayerInfos);
-
-    other.mConfig = Config{};
-    other.mActiveBatchSize = 0;
-    other.mKVCacheAllEmpty = true;
-}
-
-HybridCacheManager& HybridCacheManager::operator=(HybridCacheManager&& other) noexcept
-{
-    if (this != &other)
-    {
-        mConfig = std::move(other.mConfig);
-        mKVCache = std::move(other.mKVCache);
-        mMambaCache = std::move(other.mMambaCache);
-        mAbsToKVIndex = std::move(other.mAbsToKVIndex);
-        mAbsToMambaIndex = std::move(other.mAbsToMambaIndex);
-        mDeviceKVCacheLengths = std::move(other.mDeviceKVCacheLengths);
-        mActiveBatchSize = other.mActiveBatchSize;
-        mKVCacheAllEmpty = other.mKVCacheAllEmpty;
-        mHeadDimGroups = std::move(other.mHeadDimGroups);
-        mAuxConvStates = std::move(other.mAuxConvStates);
-        mIntermediateAuxConvStates = std::move(other.mIntermediateAuxConvStates);
-        mDeviceAuxMtpLayerInfos = std::move(other.mDeviceAuxMtpLayerInfos);
-
-        other.mConfig = Config{};
-        other.mActiveBatchSize = 0;
-        other.mKVCacheAllEmpty = true;
-    }
-    return *this;
-}
-
 // ------------------------------------------------------------------
 // Routing by absolute layer index
 // ------------------------------------------------------------------
 
-HybridCacheManager::LayerType HybridCacheManager::getLayerType(int32_t absLayerIdx) const
+bool HybridCacheManager::isAttentionLayer(int32_t absLayerIdx) const
 {
-    check::check(absLayerIdx >= 0 && absLayerIdx < static_cast<int32_t>(mConfig.layerTypes.size()),
-        "getLayerType: absLayerIdx " + std::to_string(absLayerIdx) + " out of range.");
-    return mConfig.layerTypes[absLayerIdx];
+    check::check(absLayerIdx >= 0 && absLayerIdx < static_cast<int32_t>(mConfig.layerIsAttention.size()),
+        "isAttentionLayer: absLayerIdx " + std::to_string(absLayerIdx) + " out of range.");
+    return mConfig.layerIsAttention[absLayerIdx];
+}
+
+bool HybridCacheManager::isRecurrentLayer(int32_t absLayerIdx) const
+{
+    check::check(absLayerIdx >= 0 && absLayerIdx < static_cast<int32_t>(mConfig.layerIsAttention.size()),
+        "isRecurrentLayer: absLayerIdx " + std::to_string(absLayerIdx) + " out of range.");
+    return isRecurrentAt(mConfig, static_cast<size_t>(absLayerIdx));
 }
 
 rt::Tensor& HybridCacheManager::getCombinedKVCache(int32_t absLayerIdx)
@@ -282,11 +338,13 @@ KVLayerStorageMetadata HybridCacheManager::getKVLayerStorageMetadata(int32_t abs
 
 rt::Tensor& HybridCacheManager::getRecurrentState(int32_t absLayerIdx)
 {
-    check::check(absLayerIdx >= 0 && absLayerIdx < static_cast<int32_t>(mAbsToMambaIndex.size()),
+    check::check(absLayerIdx >= 0 && absLayerIdx < numLayers(),
         "getRecurrentState: absLayerIdx " + std::to_string(absLayerIdx) + " out of range.");
-    int32_t const localIdx = mAbsToMambaIndex[absLayerIdx];
-    check::check(localIdx >= 0, "getRecurrentState: layer " + std::to_string(absLayerIdx) + " is not a Mamba layer.");
-    return mMambaCache.getRecurrentState(localIdx);
+    StateKind const mixerKind
+        = mConfig.recurrentConfig.recurrentStateNumGroups > 0 ? StateKind::kMamba2 : StateKind::kGdn;
+    int32_t const stateIdx = mFixedStates.findState(mixerKind, absLayerIdx);
+    check::check(stateIdx >= 0, "getRecurrentState: layer " + std::to_string(absLayerIdx) + " is not a Mamba layer.");
+    return mFixedStates.state(stateIdx);
 }
 
 HybridCacheManager::Config const& HybridCacheManager::getConfig() const noexcept
@@ -296,7 +354,7 @@ HybridCacheManager::Config const& HybridCacheManager::getConfig() const noexcept
 
 int32_t HybridCacheManager::numAuxConvStates() const noexcept
 {
-    return static_cast<int32_t>(mAuxConvStates.size());
+    return static_cast<int32_t>(mConfig.auxConvStateConfigs.size());
 }
 
 HybridCacheManager::AuxConvStateConfig const& HybridCacheManager::auxConvStateConfig(int32_t auxIdx) const
@@ -310,7 +368,8 @@ rt::Tensor& HybridCacheManager::getAuxConvState(int32_t auxIdx)
 {
     check::check(auxIdx >= 0 && auxIdx < numAuxConvStates(),
         "getAuxConvState: index " + std::to_string(auxIdx) + " out of range.");
-    return mAuxConvStates[static_cast<size_t>(auxIdx)];
+    int32_t const absLayerIdx = mConfig.auxConvStateConfigs[static_cast<size_t>(auxIdx)].absLayerIdx;
+    return mFixedStates.state(mFixedStates.findState(StateKind::kNgramConv, absLayerIdx));
 }
 
 bool HybridCacheManager::hasIntermediateAuxConvStates() const noexcept
@@ -368,72 +427,71 @@ void HybridCacheManager::scatterAcceptedAuxConvStates(rt::Tensor const& acceptLe
         acceptLengths.dataPointer<int32_t>(), stateIndices.dataPointer<int32_t>(), stream);
 }
 
-size_t HybridCacheManager::auxConvStateBytesPerSlot(int32_t auxIdx) const
+std::vector<StateSpec> HybridCacheManager::fixedStateSpecs(Config const& config)
 {
-    auto const& stateConfig = mConfig.auxConvStateConfigs[static_cast<size_t>(auxIdx)];
-    return static_cast<size_t>(stateConfig.convDim) * stateConfig.convWidth
-        * rt::utils::getTypeSize(stateConfig.dataType);
-}
+    RecurrentCommitPolicy::Config const& recurrentConfig = config.recurrentConfig;
+    StateKind const mixerKind = recurrentConfig.recurrentStateNumGroups > 0 ? StateKind::kMamba2 : StateKind::kGdn;
 
-std::vector<rt::Tensor> HybridCacheManager::captureAuxConvStates(int32_t slot, cudaStream_t stream)
-{
-    std::vector<rt::Tensor> result;
-    result.reserve(mAuxConvStates.size());
-    for (int32_t auxIdx = 0; auxIdx < numAuxConvStates(); ++auxIdx)
+    std::vector<StateSpec> specs;
+    // One mixer + one conv state per recurrent layer, keyed by absolute layer index so the store
+    // resolves each accessor by {kind, absLayerIdx} without a separate local map. Standalone MLP/MoE
+    // layers in a ternary stack carry no recurrent state and contribute no spec.
+    for (size_t absLayerIdx = 0; absLayerIdx < config.layerIsAttention.size(); ++absLayerIdx)
     {
-        auto const& stateConfig = mConfig.auxConvStateConfigs[static_cast<size_t>(auxIdx)];
-        size_t const bytes = auxConvStateBytesPerSlot(auxIdx);
-        rt::Tensor saved({1, stateConfig.convDim, stateConfig.convWidth}, DeviceType::kGPU, stateConfig.dataType,
-            "HybridCacheManager::capturedAuxConvState_" + std::to_string(auxIdx));
-        CUDA_CHECK(cudaMemcpyAsync(saved.rawPointer(),
-            static_cast<char const*>(mAuxConvStates[static_cast<size_t>(auxIdx)].rawPointer())
-                + static_cast<size_t>(slot) * bytes,
-            bytes, cudaMemcpyDeviceToDevice, stream));
-        result.push_back(std::move(saved));
-    }
-    return result;
-}
-
-void HybridCacheManager::restoreAuxConvStates(std::vector<rt::Tensor> const& saved, int32_t slot, cudaStream_t stream)
-{
-    for (int32_t auxIdx = 0; auxIdx < numAuxConvStates(); ++auxIdx)
-    {
-        size_t const bytes = auxConvStateBytesPerSlot(auxIdx);
-        auto* destination = static_cast<char*>(mAuxConvStates[static_cast<size_t>(auxIdx)].rawPointer())
-            + static_cast<size_t>(slot) * bytes;
-        if (static_cast<size_t>(auxIdx) < saved.size())
+        if (!isRecurrentAt(config, absLayerIdx))
         {
-            CUDA_CHECK(cudaMemcpyAsync(
-                destination, saved[static_cast<size_t>(auxIdx)].rawPointer(), bytes, cudaMemcpyDeviceToDevice, stream));
+            continue;
         }
-        else
-        {
-            CUDA_CHECK(cudaMemsetAsync(destination, 0, bytes, stream));
-        }
+        int32_t const layer = static_cast<int32_t>(absLayerIdx);
+        specs.push_back({mixerKind, layer,
+            Coords{recurrentConfig.recurrentStateNumHeads, recurrentConfig.recurrentStateHeadDim,
+                recurrentConfig.recurrentStateSize},
+            recurrentConfig.recurrentStateType});
+        specs.push_back({StateKind::kConv, layer, Coords{recurrentConfig.convDim, recurrentConfig.convKernel},
+            recurrentConfig.convStateType});
     }
+
+    specs.insert(specs.end(), config.fixedStateSpecs.begin(), config.fixedStateSpecs.end());
+
+    for (AuxConvStateConfig const& auxConfig : config.auxConvStateConfigs)
+    {
+        specs.push_back({StateKind::kNgramConv, auxConfig.absLayerIdx, Coords{auxConfig.convDim, auxConfig.convWidth},
+            auxConfig.dataType});
+    }
+    return specs;
 }
 
-void HybridCacheManager::clearAuxConvStates(int32_t slot, cudaStream_t stream)
+rt::Tensor& HybridCacheManager::liveState(StateSpec const& spec)
 {
-    for (int32_t auxIdx = 0; auxIdx < numAuxConvStates(); ++auxIdx)
-    {
-        size_t const bytes = auxConvStateBytesPerSlot(auxIdx);
-        CUDA_CHECK(cudaMemsetAsync(static_cast<char*>(mAuxConvStates[static_cast<size_t>(auxIdx)].rawPointer())
-                + static_cast<size_t>(slot) * bytes,
-            0, bytes, stream));
-    }
+    int32_t const stateIdx = mFixedStates.findState(spec.kind, spec.absLayerIdx);
+    check::check(stateIdx >= 0,
+        "liveState: layer " + std::to_string(spec.absLayerIdx) + " declares no " + std::string(stateKindName(spec.kind))
+            + " state.");
+    return mFixedStates.state(stateIdx);
+}
+
+std::vector<rt::Tensor> HybridCacheManager::captureResidentStates(int32_t slot, cudaStream_t stream)
+{
+    return mFixedStates.capture(slot, stream);
+}
+
+void HybridCacheManager::restoreResidentStates(std::vector<rt::Tensor> const& saved, int32_t slot, cudaStream_t stream)
+{
+    mFixedStates.restore(saved, slot, stream);
 }
 
 rt::Tensor& HybridCacheManager::getConvState(int32_t absLayerIdx, int32_t stateIdx)
 {
     if (stateIdx != 0)
     {
-        for (int32_t auxIdx = 0; auxIdx < numAuxConvStates(); ++auxIdx)
+        for (AuxConvStateConfig const& stateConfig : mConfig.auxConvStateConfigs)
         {
-            auto const& stateConfig = mConfig.auxConvStateConfigs[static_cast<size_t>(auxIdx)];
             if (stateConfig.absLayerIdx == absLayerIdx && stateConfig.stateIdx == stateIdx)
             {
-                return mAuxConvStates[static_cast<size_t>(auxIdx)];
+                int32_t const ngramIdx = mFixedStates.findState(StateKind::kNgramConv, absLayerIdx);
+                check::check(ngramIdx >= 0,
+                    "getConvState: layer " + std::to_string(absLayerIdx) + " has no auxiliary conv state.");
+                return mFixedStates.state(ngramIdx);
             }
         }
         check::check(false,
@@ -441,11 +499,9 @@ rt::Tensor& HybridCacheManager::getConvState(int32_t absLayerIdx, int32_t stateI
                 + std::to_string(stateIdx) + ".");
     }
 
-    check::check(absLayerIdx >= 0 && absLayerIdx < static_cast<int32_t>(mAbsToMambaIndex.size()),
-        "getConvState: absLayerIdx " + std::to_string(absLayerIdx) + " out of range.");
-    int32_t const localIdx = mAbsToMambaIndex[absLayerIdx];
-    check::check(localIdx >= 0, "getConvState: layer " + std::to_string(absLayerIdx) + " is not a Mamba layer.");
-    return mMambaCache.getConvState(localIdx);
+    int32_t const convIdx = mFixedStates.findState(StateKind::kConv, absLayerIdx);
+    check::check(convIdx >= 0, "getConvState: layer " + std::to_string(absLayerIdx) + " has no convolution state.");
+    return mFixedStates.state(convIdx);
 }
 
 // ------------------------------------------------------------------
@@ -462,9 +518,14 @@ KVCacheManager const& HybridCacheManager::getKVCacheManager() const noexcept
     return mKVCache;
 }
 
-MambaCacheManager& HybridCacheManager::getMambaCacheManager() noexcept
+void HybridCacheManager::clearFixedStates(cudaStream_t stream)
 {
-    return mMambaCache;
+    mFixedStates.clear(stream);
+}
+
+RecurrentCommitPolicy& HybridCacheManager::getRecurrentCommitPolicy() noexcept
+{
+    return *mRecurrentCommitPolicy;
 }
 
 std::vector<HybridCacheManager::KVHeadDimGroupView> HybridCacheManager::getKVHeadDimGroups() const
@@ -481,6 +542,11 @@ std::vector<HybridCacheManager::KVHeadDimGroupView> HybridCacheManager::getKVHea
         });
     }
     return views;
+}
+
+std::vector<HybridCacheManager::TreeKVCommitGroup> const& HybridCacheManager::getTreeKVCommitGroups() const noexcept
+{
+    return mTreeKVCommitGroups;
 }
 
 // ------------------------------------------------------------------
@@ -638,8 +704,7 @@ void HybridCacheManager::compactKVCacheLengths(
 void HybridCacheManager::clearResidentSlot(int32_t slot, cudaStream_t stream)
 {
     check::check(slot >= 0 && slot < mConfig.maxBatchSize, "Resident cache slot is out of range.");
-    mMambaCache.clearSlot(slot, stream);
-    clearAuxConvStates(slot, stream);
+    mFixedStates.clearSlot(slot, stream);
 }
 
 // ------------------------------------------------------------------
@@ -736,16 +801,6 @@ void HybridCacheManager::restoreKVCache(std::vector<rt::Tensor> const& saved, in
         kernel::instantiateKVCacheBatched(dstLayerInfos, srcLayerInfos, group.numLayers, group.headDim,
             mKVCache.numPages(), batchIdx, sequenceLength, stream);
     }
-}
-
-std::vector<rt::Tensor> HybridCacheManager::captureRecurrentStates(int32_t batchIdx, cudaStream_t stream)
-{
-    return mMambaCache.captureRecurrentStates(batchIdx, stream);
-}
-
-std::vector<rt::Tensor> HybridCacheManager::captureConvStates(int32_t batchIdx, cudaStream_t stream)
-{
-    return mMambaCache.captureConvStates(batchIdx, stream);
 }
 
 } // namespace rt

@@ -23,11 +23,14 @@
 #include "runtime/audioUtils.h"
 #include "runtime/imageUtils.h"
 #include "runtime/multiStage/stageRegistry.h"
+#include "runtime/runtimeSession.h"
 #include "runtime/streaming.h"
 #include "scheduler/batchCompatibility.h"
 
 #include <algorithm>
 #include <filesystem>
+#include <iterator>
+#include <optional>
 #include <utility>
 
 namespace trt_edgellm
@@ -74,41 +77,41 @@ Message parseTurn(nlohmann::json const& turn, size_t index)
     return message;
 }
 
-//! @p settings with the one per-request field the batching rule reads, the request's own seed.
-LLMGenerationRequest batchProbe(LLMGenerationRequest const& settings, std::optional<uint64_t> requestSeed)
-{
-    auto probe = settings;
-    probe.requests.resize(1);
-    probe.requests.front().samplingSeed = requestSeed;
-    return probe;
-}
-
 /*!
  * @brief The first setting @p candidate cannot share a batch with @p founder on, or empty.
  *
- * The scheduler's batching rule, plus what it exempts because it applies them per request while
- * handleRequest applies them to the whole batch: the generate budget and the chat-template flags.
+ * The scheduler's batching rule. A cohort run as one handleRequest call (@p wholeBatch) must also agree on
+ * what that rule exempts but handleRequest takes from the request and gives every sequence: the sampling
+ * parameters, the request's seed (what a sequence without a seed of its own draws with), the logprobs width,
+ * the EOS policy, the generate budget and the chat-template flags. A runtime session applies them per request.
  */
-std::string batchDifference(LLMGenerationRequest const& founder, LLMGenerationRequest const& candidate)
+std::string batchDifference(LLMGenerationRequest const& founder, LLMGenerationRequest const& candidate, bool wholeBatch)
 {
     auto difference = scheduler::BatchCompatibility::firstDifference(founder, candidate);
-    if (difference.empty() && candidate.maxGenerateLength != founder.maxGenerateLength)
+    if (!difference.empty() || !wholeBatch)
     {
-        difference = "maxGenerateLength";
+        return difference;
     }
-    if (difference.empty() && candidate.applyChatTemplate != founder.applyChatTemplate)
+    std::pair<char const*, bool> const requestWide[] = {
+        {"temperature", candidate.temperature == founder.temperature},
+        {"topP", candidate.topP == founder.topP},
+        {"topK", candidate.topK == founder.topK},
+        {"samplingSeed", candidate.samplingSeed == founder.samplingSeed},
+        {"numLogprobs", candidate.numLogprobs == founder.numLogprobs},
+        {"ignoreEos", candidate.ignoreEos == founder.ignoreEos},
+        {"maxGenerateLength", candidate.maxGenerateLength == founder.maxGenerateLength},
+        {"applyChatTemplate", candidate.applyChatTemplate == founder.applyChatTemplate},
+        {"addGenerationPrompt", candidate.addGenerationPrompt == founder.addGenerationPrompt},
+        {"reasoningEffort", candidate.reasoningEffort == founder.reasoningEffort},
+    };
+    for (auto const& [name, same] : requestWide)
     {
-        difference = "applyChatTemplate";
+        if (!same)
+        {
+            return name;
+        }
     }
-    if (difference.empty() && candidate.addGenerationPrompt != founder.addGenerationPrompt)
-    {
-        difference = "addGenerationPrompt";
-    }
-    if (difference.empty() && candidate.reasoningEffort != founder.reasoningEffort)
-    {
-        difference = "reasoningEffort";
-    }
-    return difference;
+    return {};
 }
 
 } // namespace
@@ -154,14 +157,22 @@ nlohmann::json const& objectAt(nlohmann::json const& config, char const* key, st
     return value;
 }
 
-void checkKeys(nlohmann::json const& object, std::vector<char const*> const& allowed, std::string const& where)
+void checkKeys(nlohmann::json const& object, std::vector<std::string> const& allowed, std::string const& where)
 {
     for (auto const& item : object.items())
     {
-        bool const known
-            = std::any_of(allowed.begin(), allowed.end(), [&item](char const* key) { return item.key() == key; });
+        bool const known = std::find(allowed.begin(), allowed.end(), item.key()) != allowed.end();
         ELLM_CHECK(known, where + ": unknown key '" + item.key() + "'");
     }
+}
+
+//! The stage config keys deploymentFrom reads; the runner declaration lists the same ones.
+std::vector<std::string> const& backboneConfigKeys()
+{
+    static std::vector<std::string> const keys{"multimodal_artifact", "checkpoint", "draft_checkpoint",
+        "accept_hidden_layer", "max_generate_length", "temperature", "top_p", "top_k", "spec_decode", "lora_adapters",
+        "context_cache", "visual_pruning", "ple", "runtime_cache", "offload_embedding", "incremental"};
+    return keys;
 }
 
 DSparkSchedulerMode parseDSparkScheduler(std::string const& mode)
@@ -184,11 +195,7 @@ DeploymentOptions deploymentFrom(
     nlohmann::json const& config, std::string const& artifactDir, std::string const& stageId)
 {
     std::string const where = "stage '" + stageId + "'";
-    checkKeys(config,
-        {"multimodal_artifact", "checkpoint", "draft_checkpoint", "accept_hidden_layer", "max_generate_length",
-            "temperature", "top_p", "top_k", "spec_decode", "lora_adapters", "context_cache", "visual_pruning", "ple",
-            "runtime_cache", "offload_embedding"},
-        where);
+    checkKeys(config, backboneConfigKeys(), where);
 
     DeploymentOptions options;
     options.engineDir = artifactDir;
@@ -301,6 +308,7 @@ LlmRunner::LlmRunner(multiStage::StageInitContext const& init)
     mTemperature = config.value("temperature", 1.0F);
     mTopP = config.value("top_p", 0.8F);
     mTopK = config.value("top_k", static_cast<int64_t>(50));
+    mIncremental = config.value("incremental", false);
 
     // Emitting a hidden port is the deployment's statement that this engine has that
     // output. A tap on anything else is rejected before a byte of memory is claimed.
@@ -311,17 +319,13 @@ LlmRunner::LlmRunner(multiStage::StageInitContext const& init)
             mHiddenPorts.push_back(port.id);
         }
     }
-    // A speculative runtime allocates no hidden-state output, so llm_inference cannot pair
-    // --specDecode with audio output either.
-    ELLM_CHECK(!mDeployment.draftingConfig.has_value() || mHiddenPorts.empty(),
-        "stage '" + mStageId + "': a speculative-decoding build cannot emit hidden states; speech needs a "
-                               "non-speculative thinker build");
 }
 
-LlmRunner::LlmRunner(multiStage::StageInitContext const& init, RuntimeFactory makeRuntime)
+LlmRunner::LlmRunner(multiStage::StageInitContext const& init, RuntimeFactory makeRuntime, bool closeSessionPerCohort)
     : LlmRunner(init)
 {
     mMakeRuntime = std::move(makeRuntime);
+    mCloseSessionPerCohort = closeSessionPerCohort;
 }
 
 LlmRunner::~LlmRunner() = default;
@@ -352,26 +356,71 @@ void LlmRunner::preallocate()
     ELLM_CHECK(mMaxGenerateLength > 0, "llm.backbone stage 'max_generate_length' must be positive");
 
     mRuntime = mMakeRuntime != nullptr ? mMakeRuntime(mDeployment, mStream)
-                                       : std::make_unique<LLMInferenceRuntime>(mDeployment, mStream);
+                                       : std::make_shared<LLMInferenceRuntime>(mDeployment, mStream);
     ELLM_CHECK(mRuntime != nullptr, "stage '" + mStageId + "': no runtime was built");
     if (mVisualPruner.enabled)
     {
         mRuntime->setVisualPrunerConfig(mVisualPruner);
     }
+    // A request that reads a hidden port bypasses both (RuntimeSession::admitWithCapture).
+    bool const reuse = mRuntime->getContextCacheMetrics().has_value();
+    if (!mHiddenPorts.empty() && (reuse || mVisualPruner.enabled))
+    {
+        char const* const skipped = !mVisualPruner.enabled ? "context reuse"
+            : reuse                                        ? "context reuse or visual-token pruning"
+                                                           : "visual-token pruning";
+        LOG_WARNING(
+            "Stage '%s': a request whose route reads '%s' runs without %s; its reader needs a hidden-state "
+            "row for every prompt position.",
+            mStageId.c_str(), mHiddenPorts.front().c_str(), skipped);
+    }
 
-    // Sized from the embedding table: that is the only public statement this engine
-    // makes about its hidden size.
-    auto const& embeddingTable = mRuntime->getEmbeddingTable();
-    auto const tableShape = embeddingTable.getShape();
-    ELLM_CHECK(tableShape.getNumDims() == 2, "llm.backbone embedding table must be [vocab, hidden]");
+    mHiddenSize = mRuntime->getBaseModelHiddenSize();
+    // A speculative base's `hidden_states` is its draft's feed; the accept layer has an output of its own. The
+    // runtime is asked, not this stage's spec_decode, since a factory may hand over a runtime it built itself.
+    ELLM_CHECK(mHiddenPorts.empty() || !mRuntime->hasDraftModel() || mRuntime->baseEngineWritesAcceptHidden(),
+        "stage '" + mStageId
+            + "': the speculative base engine has no 'accept_hidden_states' output to feed the hidden-state port; "
+              "rebuild the thinker so that its base emits one");
 
-    mHiddenSize = static_cast<int32_t>(tableShape[1]);
-
+    // An incremental reply is read while it grows, so its buffer must hold any length a request may ask for.
+    auto const replyCapacity
+        = mIncremental ? std::max(mMaxGenerateLength, static_cast<int64_t>(mMaxSeq)) : mMaxGenerateLength;
     mRows.resize(static_cast<size_t>(mMaxBatch));
     for (auto& row : mRows)
     {
-        row.outputIds.reserve(static_cast<size_t>(mMaxGenerateLength));
+        row.outputIds.reserve(static_cast<size_t>(replyCapacity));
         row.inputIds.reserve(static_cast<size_t>(mMaxSeq));
+    }
+    if (mIncremental)
+    {
+        ELLM_CHECK(mRuntime->supportsSteppedExecution() && mRuntime->supportsSeatedAdmission(),
+            "stage '" + mStageId
+                + "': 'incremental' needs a single-rank deployment a runtime session can seat sequences in: no "
+                  "diffusion backbone, bounded sliding-window KV or context cache without live admission");
+        mSeats.reserve(static_cast<size_t>(mMaxBatch));
+        mPlan.reserve(static_cast<size_t>(mMaxBatch));
+        for (auto& row : mRows)
+        {
+            row.promptIds.reserve(static_cast<size_t>(mMaxSeq));
+        }
+        if (!mHiddenPorts.empty())
+        {
+            // A capture reuses no prefix and is refused by compact sessions, so one context step computes its
+            // whole prompt, which the engine's input length bounds.
+            auto const captureRows = std::min(mMaxSeq, mRuntime->getBaseModelMaxInputLength());
+            mCaptureWindow = rt::Tensor({mMaxBatch, captureRows, mHiddenSize}, rt::DeviceType::kGPU,
+                trt_edgellm::DataType::kHALF, mStageId + ".captureWindow");
+            auto const sliceBytes = static_cast<size_t>(captureRows) * static_cast<size_t>(mHiddenSize)
+                * rt::utils::getTypeSize(trt_edgellm::DataType::kHALF);
+            mCaptureViews.reserve(static_cast<size_t>(mMaxBatch));
+            for (int32_t slot = 0; slot < mMaxBatch; ++slot)
+            {
+                mCaptureViews.emplace_back(static_cast<char*>(mCaptureWindow.rawPointer()) + slot * sliceBytes,
+                    Coords{captureRows, mHiddenSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF,
+                    mStageId + ".captureWindow." + std::to_string(slot));
+            }
+        }
     }
     mRequest.requests.reserve(static_cast<size_t>(mMaxBatch));
     mRequest.preTokenizedInputIds.reserve(static_cast<size_t>(mMaxBatch));
@@ -391,12 +440,19 @@ bool LlmRunner::admit(multiStage::StageExecContext const& ctx, std::string& reas
 {
     auto& row = rowFor(ctx);
     row.ready = false;
+    row.exclusive = false;
 
     // Publication follows from an edge existing, not from a request flag. Layer 0 is the
     // input-embedding slot, so a hidden tap on it is refused here rather than mid-decode.
     row.hiddenConsumed = false;
     for (auto const& edge : ctx.slot->route.edges())
     {
+        if (mIncremental && edge.producer >= 0 && edge.port == kEmbedsPort)
+        {
+            reason = "stage '" + mStageId + "': input '" + edge.inputName + "' consumes port '" + edge.port
+                + "', which an incremental backbone does not publish";
+            return false;
+        }
         if (edge.producer < 0 || std::find(mHiddenPorts.begin(), mHiddenPorts.end(), edge.port) == mHiddenPorts.end())
         {
             continue;
@@ -412,20 +468,38 @@ bool LlmRunner::admit(multiStage::StageExecContext const& ctx, std::string& reas
 
     // The settings a cohort shares are fixed by its first member; one asking for others waits for
     // a cohort of its own rather than failing this one mid-step.
-    row.settings = batchSettings(ctx, row.requestSeed);
+    row.settings = batchSettings(ctx);
     if (row.settings.maxGenerateLength <= 0)
     {
         reason = "stage '" + mStageId + "': 'max_generate_length' must be positive";
         return false;
     }
+    if (mIncremental && static_cast<size_t>(row.settings.maxGenerateLength) > row.outputIds.capacity())
+    {
+        reason = "stage '" + mStageId + "': 'max_generate_length' " + std::to_string(row.settings.maxGenerateLength)
+            + " exceeds the " + std::to_string(row.outputIds.capacity()) + " tokens reserved for a reply at load";
+        return false;
+    }
+    if (mIncremental && !admitsIntoSession(ctx, row, reason))
+    {
+        return false;
+    }
     if (ctx.slot->batchSlot > 0)
     {
-        auto const& founder = mRows.front();
-        auto const difference = batchDifference(
-            batchProbe(founder.settings, founder.requestSeed), batchProbe(row.settings, row.requestSeed));
+        auto const& founder = mRows.front().settings;
+        auto const difference = batchDifference(founder, row.settings, /*wholeBatch=*/!mIncremental);
         if (!difference.empty())
         {
             reason = "stage '" + mStageId + "': " + difference + " differs from the cohort's";
+            return false;
+        }
+        // A runtime session samples per row except on a speculative decoder (RequestEngine::mayAdmit's gate).
+        if (mIncremental
+            && (mRuntime->requiresUniformSampling(founder) || mRuntime->requiresUniformSampling(row.settings))
+            && !scheduler::BatchCompatibility::samplingAgrees(founder, row.settings))
+        {
+            reason = "stage '" + mStageId
+                + "': its sampling differs from the cohort's, and a speculative decoder takes one set per batch";
             return false;
         }
     }
@@ -434,11 +508,43 @@ bool LlmRunner::admit(multiStage::StageExecContext const& ctx, std::string& reas
     return true;
 }
 
-LLMGenerationRequest LlmRunner::batchSettings(
-    multiStage::StageExecContext const& ctx, std::optional<uint64_t>& requestSeed) const
+bool LlmRunner::admitsIntoSession(multiStage::StageExecContext const& ctx, Row& row, std::string& reason) const
+{
+    auto const* parsed = ctx.in != nullptr ? ctx.in->find(kRequestInput) : nullptr;
+    auto const* item = parsed != nullptr && parsed->data != nullptr
+        ? &static_cast<LLMGenerationRequest const*>(parsed->data)->requests.front()
+        : nullptr;
+    char const* refused = !row.settings.loraWeightsName.empty() ? "LoRA selection"
+        : item != nullptr && item->pastTrajectory.has_value()   ? "trajectory execution"
+                                                                : nullptr;
+    if (refused != nullptr)
+    {
+        reason = "stage '" + mStageId + "': an incremental backbone serves no " + refused;
+        return false;
+    }
+
+    // The session admits such a request only into an empty session, so beside a cohort-mate it would fail mid-step.
+    auto const bound = [&ctx](char const* name) {
+        auto const* value = ctx.in != nullptr ? ctx.in->find(name) : nullptr;
+        return value != nullptr && value->data != nullptr;
+    };
+    bool const media = bound(kAudioInput) || bound(kImageInput)
+        || (item != nullptr && (!item->audioBuffers.empty() || !item->imageBuffers.empty()));
+    row.exclusive = (item != nullptr && item->guidedDecoding.has_value())
+        || (mVisualPruner.enabled && media && !row.hiddenConsumed);
+    if (ctx.slot->batchSlot > 0 && (row.exclusive || mRows.front().exclusive))
+    {
+        reason = "stage '" + mStageId
+            + "': a request with guided decoding, or with media under the visual pruner, has the runtime session to "
+              "itself and runs in a cohort of its own";
+        return false;
+    }
+    return true;
+}
+
+LLMGenerationRequest LlmRunner::batchSettings(multiStage::StageExecContext const& ctx) const
 {
     LLMGenerationRequest settings;
-    requestSeed.reset();
     auto const* parsed = ctx.in != nullptr ? ctx.in->find(kRequestInput) : nullptr;
     if (parsed != nullptr && parsed->data != nullptr)
     {
@@ -454,7 +560,6 @@ LLMGenerationRequest LlmRunner::batchSettings(
         settings.formattedRequests.clear();
         settings.preTokenizedInputIds.clear();
         settings.streamChannels.clear();
-        requestSeed = source.requests.front().samplingSeed;
     }
     else
     {
@@ -497,6 +602,10 @@ void LlmRunner::prepare(multiStage::StageExecContext& ctx)
     row.specAcceptanceLength = 0.0F;
     row.logprobs.clear();
     row.formatted = {};
+    row.replyComplete = false;
+    row.seated = false;
+    row.prefilled = false;
+    row.runtimeFailed = false;
 
     // admit() already took the settings; this takes the conversation and its media.
     auto const* prepared = ctx.in != nullptr ? ctx.in->find(kRequestInput) : nullptr;
@@ -618,14 +727,10 @@ multiStage::StageStatus LlmRunner::step(multiStage::StageExecContext& ctx)
     return statuses.front();
 }
 
-void LlmRunner::stepCohort(
-    std::vector<multiStage::StageExecContext*> const& members, std::vector<multiStage::StageStatus>& statuses)
+bool LlmRunner::selectCohort(std::vector<multiStage::StageExecContext*> const& members,
+    std::vector<multiStage::StageStatus>& statuses, cudaStream_t& stream)
 {
     mPacked.clear();
-    mRequest.requests.clear();
-    mRequest.preTokenizedInputIds.clear();
-    mRequest.streamChannels.clear();
-
     for (size_t index = 0; index < members.size(); ++index)
     {
         auto& member = *members[index];
@@ -639,12 +744,12 @@ void LlmRunner::stepCohort(
     }
     if (mPacked.empty())
     {
-        return;
+        return false;
     }
 
     // A cohort steps on one lane, so one stream covers it; the alternative would be a
     // batched engine call recorded on a stream only some of its members waited on.
-    auto const stream = members[mPacked.front()]->stream;
+    stream = members[mPacked.front()]->stream;
     for (auto const index : mPacked)
     {
         ELLM_CHECK(members[index]->stream == stream, "llm.backbone cohort spans more than one stream");
@@ -652,19 +757,25 @@ void LlmRunner::stepCohort(
 
     // admit() refused a member whose settings differ from the cohort's; this guards the step.
     auto const& founder = rowFor(*members[mPacked.front()]);
-    auto const founderProbe = batchProbe(founder.settings, founder.requestSeed);
     for (auto const index : mPacked)
     {
-        auto const& row = rowFor(*members[index]);
-        auto const difference = batchDifference(founderProbe, batchProbe(row.settings, row.requestSeed));
+        auto const difference
+            = batchDifference(founder.settings, rowFor(*members[index]).settings, /*wholeBatch=*/!mIncremental);
         ELLM_CHECK(difference.empty(),
             "stage '" + mStageId + "': requests in one cohort must share their batch-level settings; request "
                 + std::to_string(members[index]->slot->requestId) + " differs from "
                 + std::to_string(members[mPacked.front()]->slot->requestId) + " in " + difference);
     }
-    // Assigning keeps the per-call vectors' capacity, so the step stays free of allocation there.
-    mRequest = founder.settings;
+    return true;
+}
 
+void LlmRunner::packCohort(std::vector<multiStage::StageExecContext*> const& members)
+{
+    // Assigning keeps the per-call vectors' capacity, so the step stays free of allocation there.
+    mRequest = rowFor(*members[mPacked.front()]).settings;
+    mRequest.requests.clear();
+    mRequest.preTokenizedInputIds.clear();
+    mRequest.streamChannels.clear();
     for (auto const index : mPacked)
     {
         auto& row = rowFor(*members[index]);
@@ -672,16 +783,10 @@ void LlmRunner::stepCohort(
         mRequest.preTokenizedInputIds.push_back(std::move(row.inputIds));
         mRequest.streamChannels.push_back(row.cancelChannel);
     }
+}
 
-    // One call covers the whole decode loop; the runtime exposes no per-token entry point.
-    // Capturing the prefill window also keeps context-cache reuse and visual pruning off,
-    // both of which would shift the rows a consumer reads, so it is on only when this
-    // cohort's route has a consumer. The members share a route, so they agree.
-    bool const captureHidden = std::any_of(
-        mPacked.begin(), mPacked.end(), [&](size_t index) { return rowFor(*members[index]).hiddenConsumed; });
-    bool const ok = mRuntime->handleRequest(mRequest, mResponse, stream, /*outputThinkerEmbeddings=*/captureHidden);
-
-    // Hand the moved-out storage back before the early return, so each row keeps its capacity.
+void LlmRunner::unpackCohort(std::vector<multiStage::StageExecContext*> const& members)
+{
     for (size_t row = 0; row < mPacked.size(); ++row)
     {
         auto& target = rowFor(*members[mPacked[row]]);
@@ -689,6 +794,38 @@ void LlmRunner::stepCohort(
         target.inputIds = std::move(mRequest.preTokenizedInputIds[row]);
         target.generated = true;
     }
+}
+
+bool LlmRunner::capturesHidden(std::vector<multiStage::StageExecContext*> const& members) const
+{
+    // Capturing the prefill window also keeps context-cache reuse and visual pruning off, both of
+    // which would shift the rows a consumer reads, so it is on only when this cohort's route has a
+    // consumer. The members share a route, so they agree.
+    return std::any_of(
+        mPacked.begin(), mPacked.end(), [&](size_t index) { return rowFor(*members[index]->slot).hiddenConsumed; });
+}
+
+void LlmRunner::stepCohort(
+    std::vector<multiStage::StageExecContext*> const& members, std::vector<multiStage::StageStatus>& statuses)
+{
+    if (mIncremental)
+    {
+        stepIncremental(members, statuses);
+        return;
+    }
+    cudaStream_t stream{};
+    if (!selectCohort(members, statuses, stream))
+    {
+        return;
+    }
+    packCohort(members);
+
+    // One call covers the whole decode loop.
+    bool const ok
+        = mRuntime->handleRequest(mRequest, mResponse, stream, /*outputThinkerEmbeddings=*/capturesHidden(members));
+
+    // Hand the moved-out storage back before the early return, so each row keeps its capacity.
+    unpackCohort(members);
 
     if (!ok)
     {
@@ -740,11 +877,329 @@ void LlmRunner::stepCohort(
         }
         target.formatted = row < mRequest.formattedRequests.size() ? mRequest.formattedRequests[row]
                                                                    : LLMGenerationRequest::FormattedRequest{};
-        bindText(member);
+        target.replyComplete = true;
+        bindText(member, /*complete=*/true);
         bindPromptIds(member);
         publishPrefill(member, static_cast<int32_t>(row));
         statuses[mPacked[row]] = multiStage::StageStatus::kDone;
     }
+}
+
+void LlmRunner::stepIncremental(
+    std::vector<multiStage::StageExecContext*> const& members, std::vector<multiStage::StageStatus>& statuses)
+{
+    bool ok = true;
+    if (!mCohortSeated)
+    {
+        cudaStream_t stream{};
+        if (!selectCohort(members, statuses, stream))
+        {
+            return;
+        }
+        mCohortSeated = true;
+        if (mSession != nullptr && (!mSession->idle() || std::this_thread::get_id() != mSessionThread))
+        {
+            // A cohort enters an empty session, stepped only by the thread that opened it.
+            mSession.reset();
+            mSeats.clear();
+        }
+        if (mSession == nullptr)
+        {
+            // Opened by a step rather than by preallocate(): the thread that opens the session is the one
+            // that steps it, and that is the lane's.
+            mSession = mRuntime->openSession(stream);
+            mSessionThread = std::this_thread::get_id();
+        }
+        for (auto const index : mPacked)
+        {
+            auto& member = *members[index];
+            auto& row = rowFor(member);
+            row.generated = true;
+            bool sessionLost = false;
+            if (mSession == nullptr || !seatMember(member, sessionLost))
+            {
+                if (mSession == nullptr)
+                {
+                    LOG_ERROR("Backbone request %llu has no runtime session to run in",
+                        static_cast<unsigned long long>(member.slot->requestId));
+                }
+                statuses[index] = multiStage::StageStatus::kFailed;
+            }
+            if (sessionLost)
+            {
+                ok = false;
+                break;
+            }
+        }
+        for (auto const index : mPacked)
+        {
+            auto& member = *members[index];
+            auto const& row = rowFor(member);
+            if (!row.seated)
+            {
+                // Refused, or never reached once the session was lost.
+                statuses[index] = multiStage::StageStatus::kFailed;
+            }
+            else if (row.prefilled)
+            {
+                bindPromptIds(member);
+                publishCapture(member);
+            }
+            else if (!row.runtimeFailed)
+            {
+                // Its channel was cancelled before its context step, so the session retired it unprefilled and
+                // its window holds nothing of this request: the request is cancelled on every stage instead.
+                member.slot->abandon.request();
+            }
+        }
+    }
+    else if (!mSeats.empty())
+    {
+        planDecode();
+        ok = executePlan();
+    }
+
+    if (!ok)
+    {
+        // The session is not to be driven further, and every resident's outcome is ours to report.
+        mSession.reset();
+        mSeats.clear();
+    }
+    for (size_t index = 0; index < members.size(); ++index)
+    {
+        auto& member = *members[index];
+        auto& row = rowFor(member);
+        if (!row.seated)
+        {
+            continue;
+        }
+        // A reply the session filed before a failure stands.
+        if (row.runtimeFailed || (!ok && !row.replyComplete))
+        {
+            LOG_ERROR("Backbone request %llu failed in the runtime session",
+                static_cast<unsigned long long>(member.slot->requestId));
+            statuses[index] = multiStage::StageStatus::kFailed;
+            continue;
+        }
+        bindText(member, row.replyComplete);
+        statuses[index] = row.replyComplete ? multiStage::StageStatus::kDone : multiStage::StageStatus::kMore;
+    }
+}
+
+bool LlmRunner::seatMember(multiStage::StageExecContext& member, bool& sessionLost)
+{
+    auto& row = rowFor(member);
+    auto const requestId = member.slot->requestId;
+
+    // One sequence per admission. Assigning keeps the per-call vectors' capacity.
+    mRequest = row.settings;
+    mRequest.requests.clear();
+    mRequest.preTokenizedInputIds.clear();
+    mRequest.streamChannels.clear();
+    mRequest.requests.push_back(std::move(row.request));
+    mRequest.preTokenizedInputIds.push_back(std::move(row.inputIds));
+    mRequest.streamChannels.push_back(row.cancelChannel);
+
+    AdmissionResult admitted;
+    std::string failure;
+    try
+    {
+        if (row.hiddenConsumed)
+        {
+            HiddenCaptureTarget target;
+            target.window = &mCaptureViews[static_cast<size_t>(member.slot->batchSlot)];
+            target.acceptLayer = mAcceptHiddenLayer;
+            admitted = mSession->admitWithCapture(mRequest, requestId, nullptr, target);
+        }
+        else
+        {
+            admitted = mSession->admit(mRequest, requestId);
+        }
+    }
+    catch (SessionLostError const& error)
+    {
+        failure = error.what();
+        sessionLost = true;
+    }
+    catch (std::exception const& error)
+    {
+        failure = error.what();
+    }
+    // Nothing the session keeps points into the request, so it goes back to its row at once.
+    row.request = std::move(mRequest.requests.front());
+    row.inputIds = std::move(mRequest.preTokenizedInputIds.front());
+    row.formatted = mRequest.formattedRequests.empty() ? LLMGenerationRequest::FormattedRequest{}
+                                                       : mRequest.formattedRequests.front();
+    if (failure.empty() && admitted.status == AdmissionResult::Status::kNoCapacity)
+    {
+        failure = "the session has no free resident slot or KV-cache pages for it";
+    }
+    else if (failure.empty() && admitted.status == AdmissionResult::Status::kRejected)
+    {
+        failure = admitted.reason;
+    }
+    if (!failure.empty())
+    {
+        LOG_ERROR("Backbone request %llu was refused by the runtime session: %s",
+            static_cast<unsigned long long>(requestId), failure.c_str());
+        return false;
+    }
+
+    auto const& prompt = mSession->promptIds(admitted.ref);
+    row.promptIds.assign(prompt.begin(), prompt.end());
+    row.promptTokens = static_cast<int64_t>(row.promptIds.size());
+    mSeats.push_back(Seat{admitted.ref, requestId, member.slot->batchSlot, admitted.prefillStart});
+    row.seated = true;
+
+    mPlan.clear();
+    mPlan.push_back(ScheduledSequenceDescriptor{SequenceIdentity{requestId, admitted.ref}, SequenceWork::kContext,
+        admitted.promptLength - admitted.prefillStart, admitted.prefillStart, /*selectLastTokenLogits=*/true});
+    if (!executePlan())
+    {
+        sessionLost = true;
+        return false;
+    }
+    return !row.runtimeFailed;
+}
+
+bool LlmRunner::executePlan()
+{
+    try
+    {
+        return commitStep(mSession->execute(mPlan));
+    }
+    catch (std::exception const& error)
+    {
+        LOG_ERROR("Stage '%s': a runtime session step failed: %s", mStageId.c_str(), error.what());
+        return false;
+    }
+}
+
+void LlmRunner::planDecode()
+{
+    // mSeats is in resident order: both append on admission, and eviction keeps the survivors' order.
+    // execute() refuses a plan that is not.
+    mPlan.clear();
+    for (auto const& seat : mSeats)
+    {
+        mPlan.push_back(ScheduledSequenceDescriptor{SequenceIdentity{seat.requestId, seat.ref}, SequenceWork::kDecode,
+            /*queryLength=*/1, seat.committed, /*selectLastTokenLogits=*/true});
+    }
+}
+
+void LlmRunner::drainSession()
+{
+    for (auto const& seat : mSeats)
+    {
+        auto const& channel = mRows[static_cast<size_t>(seat.batchSlot)].cancelChannel;
+        if (channel != nullptr)
+        {
+            channel->cancel();
+        }
+    }
+    // The step still decodes every resident; its eviction afterwards files the cancelled ones, so the first step
+    // empties the session.
+    for (int32_t attempt = 0; attempt < 2 && !mSeats.empty(); ++attempt)
+    {
+        planDecode();
+        if (!executePlan())
+        {
+            break;
+        }
+    }
+    if (!mSeats.empty())
+    {
+        LOG_ERROR("Stage '%s' could not step %zu resident(s) out of its runtime session; closing it", mStageId.c_str(),
+            mSeats.size());
+        mSession.reset();
+        mSeats.clear();
+    }
+}
+
+bool LlmRunner::commitStep(StepResult const& result)
+{
+    auto const seatOf = [this](ResidentRef const& ref) {
+        auto const seat = std::find_if(
+            mSeats.begin(), mSeats.end(), [&ref](Seat const& candidate) { return candidate.ref == ref; });
+        ELLM_CHECK(seat != mSeats.end(), "stage '" + mStageId + "': a step reported a sequence no member owns");
+        return seat;
+    };
+    // Appending past the reserved capacity would move a buffer a consumer may be reading.
+    auto const append = [this](Row& row, auto first, auto last) {
+        auto const count = static_cast<size_t>(std::distance(first, last));
+        ELLM_CHECK(row.outputIds.size() + count <= row.outputIds.capacity(),
+            "stage '" + mStageId + "': the reply outgrew the buffer reserved for it");
+        row.outputIds.insert(row.outputIds.end(), first, last);
+    };
+
+    for (auto const& executed : result.execution)
+    {
+        auto const seat = seatOf(executed.identity.resident);
+        ELLM_CHECK(executed.pastLength == seat->committed,
+            "stage '" + mStageId + "': the session ran a step from a length the seats do not hold");
+        if (executed.work == SequenceWork::kContext)
+        {
+            mRows[static_cast<size_t>(seat->batchSlot)].prefilled = true;
+        }
+    }
+    for (auto const& [ref, delta] : result.deltas)
+    {
+        append(mRows[static_cast<size_t>(seatOf(ref)->batchSlot)], delta.tokenIds.begin(), delta.tokenIds.end());
+    }
+    for (auto const& [ref, snapshot] : result.finished)
+    {
+        auto const seat = seatOf(ref);
+        auto const requestId = seat->requestId;
+        auto& row = mRows[static_cast<size_t>(seat->batchSlot)];
+        mSeats.erase(seat);
+        row.replyComplete = true;
+        if (snapshot.terminalReason == FinishReason::kError)
+        {
+            row.runtimeFailed = true;
+            row.finishReason = finishReasonName(snapshot.terminalReason);
+            continue;
+        }
+        try
+        {
+            auto response = mSession->materialize(snapshot, row.request.stopStrings);
+            auto const& reply = response.outputIds.front();
+            // The step that ends a row reports its last tokens only in the snapshot.
+            ELLM_CHECK(row.outputIds.size() <= reply.size()
+                    && std::equal(row.outputIds.begin(), row.outputIds.end(), reply.begin()),
+                "stage '" + mStageId + "': the tokens streamed so far are not a prefix of the final reply");
+            append(row, reply.begin() + static_cast<std::ptrdiff_t>(row.outputIds.size()), reply.end());
+            row.outputText = std::move(response.outputTexts.front());
+            row.finishReason = finishReasonName(response.finishReasons.front());
+            row.promptTokens = response.inputTokenCounts.front();
+            row.specVerifyCount = response.specVerifyCounts.empty() ? 0 : response.specVerifyCounts.front();
+            row.specAcceptanceLength
+                = response.specAcceptanceLengths.empty() ? 0.0F : response.specAcceptanceLengths.front();
+            row.logprobs.clear();
+            if (!response.logprobs.empty())
+            {
+                row.logprobs.swap(response.logprobs.front());
+            }
+        }
+        catch (std::exception const& error)
+        {
+            // The step and the cohort-mates are sound; only this member's reply could not be filed.
+            LOG_ERROR("Backbone request %llu: its reply could not be filed: %s",
+                static_cast<unsigned long long>(requestId), error.what());
+            row.runtimeFailed = true;
+            row.finishReason = finishReasonName(FinishReason::kError);
+        }
+    }
+    // Survivors advance by what the session ran for them, not by what was planned.
+    for (auto const& executed : result.execution)
+    {
+        auto const seat = std::find_if(mSeats.begin(), mSeats.end(),
+            [&executed](Seat const& candidate) { return candidate.ref == executed.identity.resident; });
+        if (seat != mSeats.end())
+        {
+            seat->committed += executed.queryLength;
+        }
+    }
+    return result.ok;
 }
 
 void LlmRunner::bindMedia(multiStage::StageExecContext& ctx, LLMGenerationRequest::Request& request, Message& turn)
@@ -812,15 +1267,13 @@ void LlmRunner::bindPixels(multiStage::StageExecContext& ctx, LLMGenerationReque
     turn.contents.push_back({isVideo ? "video" : "image", ""});
 }
 
-void LlmRunner::bindText(multiStage::StageExecContext& ctx)
+void LlmRunner::bindText(multiStage::StageExecContext& ctx, bool complete)
 {
     auto& row = rowFor(ctx);
-    // handleRequest() runs the whole decode loop, so the tail is never partial: by the
-    // time anything is bound here the stream has ended.
-    multiStage::PortValue text{row.outputIds.data(), {static_cast<int64_t>(row.outputIds.size())},
-        multiStage::PortKind::kText, static_cast<int32_t>(sizeof(int32_t))};
-    text.complete = true;
-    ctx.out->bind(kTextPort, text);
+    row.text.data = row.outputIds.data();
+    row.text.shape.front() = static_cast<int64_t>(row.outputIds.size());
+    row.text.complete = complete;
+    ctx.out->bind(kTextPort, row.text);
 }
 
 void LlmRunner::bindPromptIds(multiStage::StageExecContext& ctx)
@@ -871,20 +1324,49 @@ void LlmRunner::publishPrefill(multiStage::StageExecContext& ctx, int32_t decode
 
     // LLMRankRuntime already retains this view as it stood at the end of prefill
     // (StreamingPrefillBuffers), so decode does not race these pointers. They stay valid
-    // until the next handleRequest() on that runtime.
+    // until the next handleRequest() on that runtime. The window covers the prompt only and
+    // never grows, so both ports are complete as published.
     auto const hiddenBytes = rt::utils::getTypeSize(hidden->getDataType());
-    ctx.out->bind(kHiddenPort,
-        multiStage::PortValue{static_cast<char*>(const_cast<void*>(hidden->rawPointer())) + rowOffset * hiddenBytes,
-            {rowLength, hiddenSize}, multiStage::PortKind::kHidden, static_cast<int32_t>(hiddenBytes)});
+    multiStage::PortValue hiddenValue{
+        static_cast<char*>(const_cast<void*>(hidden->rawPointer())) + rowOffset * hiddenBytes, {rowLength, hiddenSize},
+        multiStage::PortKind::kHidden, static_cast<int32_t>(hiddenBytes)};
+    hiddenValue.complete = true;
+    ctx.out->bind(kHiddenPort, hiddenValue);
 
     auto const embedBytes = rt::utils::getTypeSize(embeds->getDataType());
-    ctx.out->bind(kEmbedsPort,
-        multiStage::PortValue{static_cast<char*>(const_cast<void*>(embeds->rawPointer())) + rowOffset * embedBytes,
-            {rowLength, hiddenSize}, multiStage::PortKind::kEmbeds, static_cast<int32_t>(embedBytes)});
+    multiStage::PortValue embedsValue{
+        static_cast<char*>(const_cast<void*>(embeds->rawPointer())) + rowOffset * embedBytes, {rowLength, hiddenSize},
+        multiStage::PortKind::kEmbeds, static_cast<int32_t>(embedBytes)};
+    embedsValue.complete = true;
+    ctx.out->bind(kEmbedsPort, embedsValue);
+}
+
+void LlmRunner::publishCapture(multiStage::StageExecContext& ctx)
+{
+    auto& row = rowFor(ctx);
+    if (!row.hiddenConsumed)
+    {
+        return;
+    }
+    // The member's context step wrote rows [0, prompt) on this stream, and nothing writes them
+    // again until this batch slot's next admission, so the port is complete as published.
+    auto& window = mCaptureViews[static_cast<size_t>(ctx.slot->batchSlot)];
+    multiStage::PortValue hidden{window.rawPointer(), {static_cast<int64_t>(row.promptIds.size()), mHiddenSize},
+        multiStage::PortKind::kHidden, static_cast<int32_t>(rt::utils::getTypeSize(window.getDataType()))};
+    hidden.complete = true;
+    ctx.out->bind(kHiddenPort, hidden);
 }
 
 void LlmRunner::finish(multiStage::StageExecContext& ctx, multiStage::FinishReason reason)
 {
+    // A member the executor stopped stepping is still resident. Stepped out, it ends cancelled with
+    // its reply filed, as at any other end. A failed one is left to reset(), which aborts it, and so
+    // is any other the thread that opened the session cannot reach.
+    if (auto const& row = rowFor(ctx); row.seated && !row.replyComplete && mSession != nullptr
+        && reason != multiStage::FinishReason::kFailed && std::this_thread::get_id() == mSessionThread)
+    {
+        drainSession();
+    }
     // handleRequest() terminates the channel it attached. A request that never got there, or
     // left before attaching it, has nobody else to wake the caller, and cancel() is the only
     // public way to terminate a StreamChannel.
@@ -896,7 +1378,7 @@ void LlmRunner::finish(multiStage::StageExecContext& ctx, multiStage::FinishReas
     // consumer sees an end rather than waiting on silence.
     if (ctx.out != nullptr)
     {
-        bindText(ctx);
+        bindText(ctx, /*complete=*/true);
         bindPromptIds(ctx);
     }
     auto& row = rowFor(ctx);
@@ -910,6 +1392,14 @@ void LlmRunner::finish(multiStage::StageExecContext& ctx, multiStage::FinishReas
 
 void LlmRunner::reset()
 {
+    // Residents finish() did not step out are aborted by closing the session, which finishes their
+    // channels in error and releases what they held; the next cohort opens another.
+    if (mSession != nullptr && (mCloseSessionPerCohort || !mSession->idle()))
+    {
+        mSession.reset();
+    }
+    mSeats.clear();
+    mCohortSeated = false;
     // Cleared in place: the vectors keep the capacity preallocate() reserved.
     for (auto& row : mRows)
     {
@@ -930,6 +1420,11 @@ void LlmRunner::reset()
         row.ready = false;
         row.hiddenConsumed = false;
         row.generated = false;
+        row.replyComplete = false;
+        row.seated = false;
+        row.prefilled = false;
+        row.runtimeFailed = false;
+        row.exclusive = false;
     }
     mPacked.clear();
     mRequest.requests.clear();
@@ -993,6 +1488,7 @@ multiStage::RunnerDecl llmRunnerDeclaration()
     decl.ports = {{kTextPort, multiStage::PortKind::kText}, {kPromptIdsPort, multiStage::PortKind::kText},
         {kEmbedsPort, multiStage::PortKind::kEmbeds}, {kHiddenPort, multiStage::PortKind::kHidden}};
     decl.inputs = {kPromptInput, kAudioInput, kImageInput, kVisionInput, kSamplingInput, kRequestInput};
+    decl.configKeys = backboneConfigKeys();
     decl.batches = true;
     decl.samplingKeys = {kTemperatureKey, kTopPKey, kTopKKey, kMaxGenerateLengthKey};
     return decl;

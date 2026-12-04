@@ -86,7 +86,7 @@ set(_application_names
     llm_inference
     llm_bench
     action_inference
-    qwen3_tts_inference)
+    multistage_inference)
 if(NOT WIN32)
   list(APPEND _application_names llm_stream)
 endif()

@@ -18,12 +18,18 @@
 #pragma once
 
 #include <cstdint>
+#include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
 namespace trt_edgellm
 {
 namespace kernel
 {
+
+//! Sum FP16 [T, topK, H] partials in ascending slot order into FP16 [T, H].
+template <bool AccumulateFp32>
+void launchSumRoutedPartials(
+    __half const* partials, __half* output, int32_t numTokens, int32_t hiddenSize, int32_t topK, cudaStream_t stream);
 
 /** Host launcher: count slots per expert (shared-memory reduction). Padded num experts and experts-per-warp are derived
  * internally. */

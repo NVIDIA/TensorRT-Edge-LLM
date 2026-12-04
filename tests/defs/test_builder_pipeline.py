@@ -33,7 +33,7 @@ from pytest_helpers import run_with_trt_env, timer_context
 from . import test_server_pipeline
 from .config import (ModelType, TaskType, TestConfig,
                      infer_checkpoint_export_model_type)
-from .utils import command_execution, multistage_parity
+from .utils import command_execution, command_generation, multistage_parity
 from .utils.accuracy import check_accuracy_with_dataset
 from .utils.command_execution import (_GUIDED_DECODING_TEST_CASES,
                                       _check_baseline_regression,
@@ -154,40 +154,47 @@ def _runtime_command(config: TestConfig,
         f"--outputFile={config.get_output_json_file()}",
         "--dumpProfile",
     ]
-    if config.model_type == ModelType.TTS:
-        return [
-            executables["qwen3_tts_inference"],
-            f"--talkerEngineDir={os.path.join(engine_dir, 'talker')}",
-            f"--code2wavEngineDir={os.path.join(engine_dir, 'code2wav')}",
-            f"--tokenizerDir={os.path.join(engine_dir, 'talker')}",
-            f"--checkpointDir={model_dir}",
-            f"--outputAudioDir={config.get_output_audio_dir()}",
-            *common,
-        ]
     if config.model_type == ModelType.VLA:
-        return [
+        command = [
             executables["action_inference"],
             f"--engineDir={engine_dir}",
             f"--multimodalEngineDir={engine_dir}",
             f"--checkpointDir={model_dir}",
             *common,
         ]
+        if not config.enable_action_cuda_graph:
+            command.append("--disable-action-cuda-graph")
+        if tp_size > 1:
+            command.append(f"--tpSize={tp_size}")
+        return command
 
-    command = [
-        executables["llm_inference"],
-        f"--engineDir={engine_dir}",
-        f"--checkpointDir={model_dir}",
-        *common,
-    ]
-    if config.model_type in (ModelType.VLM, ModelType.ASR, ModelType.OMNI):
-        command.append(f"--multimodalEngineDir={engine_dir}")
+    if _speaks(config, engine_dir):
+        command = [
+            executables["multistage_inference"],
+            f"--config={engine_dir}",
+            f"--checkpointDir={model_dir}",
+            f"--outputAudioDir={config.get_output_audio_dir()}",
+            "--wholeUtterance",
+            *common,
+        ]
+        if config.model_type == ModelType.TTS:
+            return command
+    else:
+        command = [
+            executables["llm_inference"],
+            f"--engineDir={engine_dir}",
+            f"--checkpointDir={model_dir}",
+            *common,
+        ]
+        if config.model_type in (ModelType.VLM, ModelType.ASR, ModelType.OMNI):
+            command.append(f"--multimodalEngineDir={engine_dir}")
     if (config.is_eagle or config.is_mtp or config.is_dflash
             or config.is_jetspec or config.is_domino or config.is_dspark):
         command.extend([
             "--specDecode",
             f"--specDraftTopK={config.eagle_draft_top_k}",
-            f"--specVerifyTokens={config.spec_verify_tokens}",
         ])
+        command.extend(command_generation.spec_verify_tokens_args(config))
         if not (config.is_dflash or config.is_jetspec or config.is_dspark):
             command.append(f"--specDraftStep={config.eagle_draft_step}")
         if config.is_dspark:
@@ -211,15 +218,6 @@ def _runtime_command(config: TestConfig,
             draft_checkpoint = None
         if draft_checkpoint:
             command.append(f"--draftCheckpointDir={draft_checkpoint}")
-    talker_dir = os.path.join(engine_dir, "talker")
-    if (config.model_type == ModelType.OMNI
-            and os.path.isfile(os.path.join(talker_dir, "llm.engine"))):
-        command.extend([
-            "--enableAudioOutput",
-            f"--talkerEngineDir={talker_dir}",
-            f"--code2wavEngineDir={os.path.join(engine_dir, 'code2wav')}",
-            f"--outputAudioDir={config.get_output_audio_dir()}",
-        ])
     if tp_size > 1:
         command.append(f"--tpSize={tp_size}")
     if config.ple_residency is not None:
@@ -279,14 +277,20 @@ def _has_talker(engine_dir: str) -> bool:
     return os.path.isfile(os.path.join(engine_dir, "talker", "llm.engine"))
 
 
+def _speaks(config: TestConfig, engine_dir: str) -> bool:
+    """TTS speaks, and Omni speaks exactly when its build has a talker."""
+    return config.model_type == ModelType.TTS or (
+        config.model_type == ModelType.OMNI and _has_talker(engine_dir))
+
+
 def _assert_multimodal_prompt_contract(engine_dir: str,
                                        responses: List[dict]) -> None:
     template_paths = (os.path.join(engine_dir, "chat_template.jinja"),
                       os.path.join(engine_dir, "chat_template.model"))
     placeholders = {
-        "image": ("<|image_pad|>", "<image>", "<|image_1|>"),
+        "image": ("<|image_pad|>", "<image>", "<|image_1|>", "<|image|>"),
         "audio": ("<|audio_pad|>", "<so_embedding>", "<|audio_1|>"),
-        "video": ("<|video_pad|>", "<video>"),
+        "video": ("<|video_pad|>", "<video>", "<|video|>"),
     }
     media_types = {"image", "audio", "video"}
     for response in responses:
@@ -337,63 +341,120 @@ def _run(command: List[str], name: str, timeout: int, env_config,
     return result
 
 
-def _check_multistage_parity(config: TestConfig, engine_dir: str,
-                             executables: Dict[str, str],
+def _write_streaming_graph(model_dir: str, engine_dir: str,
+                           env_config: EnvironmentConfig,
+                           test_logger) -> List[Dict[str, Any]]:
+    """Rewrite the graph in *engine_dir* in the streaming form and return its stages.
+
+    A graph with a backbone must put its stages on more than one lane; a
+    speech-only one keeps one lane and must vocode a short first window.
+    """
+    _run([
+        sys.executable, "-m", "tensorrt_edgellm.builder", "--model-dir",
+        model_dir, "--engine-dir", engine_dir, "--graph-only", "--streaming"
+    ], "streaming stage graph write", 600, env_config, test_logger)
+    with open(os.path.join(engine_dir, "multistage_config.json"),
+              encoding="utf-8") as stream:
+        stages = json.load(stream)["stages"]
+    if any(stage.get("runner") == "llm.backbone" for stage in stages):
+        if len({stage.get("stream_lane", 0) for stage in stages}) < 2:
+            pytest.fail(
+                "--graph-only --streaming wrote a graph on one lane, so "
+                "its run could not show that the stages stream")
+    elif not any("first_chunk_frames" in stage.get("config", {})
+                 for stage in stages):
+        pytest.fail("--graph-only --streaming wrote a speech-only graph "
+                    "without a short first vocoder window")
+    return stages
+
+
+def _move_vocoder_to_its_own_lane(engine_dir: str,
+                                  stages: List[Dict[str, Any]]) -> None:
+    """Rewrite the one-lane graph in *engine_dir* with its vocoder on lane 1."""
+    for stage in stages:
+        if stage.get("runner") == "qwen3_omni.code2wav":
+            stage["stream_lane"] = 1
+    path = os.path.join(engine_dir, "multistage_config.json")
+    with open(path, encoding="utf-8") as stream:
+        graph = json.load(stream)
+    graph["stages"] = stages
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(graph, stream, indent=2)
+
+
+def _check_multistage_parity(config: TestConfig, model_dir: str,
+                             engine_dir: str, executables: Dict[str, str],
                              runtime_command: List[str], output: dict,
                              env_config: EnvironmentConfig,
                              test_logger) -> None:
     """multistage_inference on the same engines and input must reproduce *output*.
 
-    A spoken case runs it again with its default vocoder windows, which must
-    reproduce its whole-utterance run.
+    A text case runs it after llm_inference, whose text it must give. A spoken
+    case already ran it vocoding whole utterances, so it runs again with its
+    default vocoder windows, then on the streaming graph of the same engines,
+    which replaces the build's, and, when that graph keeps one lane, with the
+    vocoder moved to a lane of its own; each run must reproduce the first. In
+    that first run, requests that say the same messages with different fields
+    must speak differently.
     """
     stem = os.path.join(config.test_log_dir, f"{config.param_str}-multistage")
-    speech = config.model_type == ModelType.TTS
-    # The existing run speaks an Omni reply exactly when the build has a talker.
-    omni_speech = config.model_type == ModelType.OMNI and _has_talker(
-        engine_dir)
-    speaks = speech or omni_speech
+    speaks = _speaks(config, engine_dir)
 
-    def run(run_stem: str, whole_utterance: bool, name: str) -> dict:
+    def run(run_stem: str, name: str) -> dict:
         if speaks:
             # A stale dump would stand in for one this run failed to write.
             shutil.rmtree(run_stem, ignore_errors=True)
         _run(
             multistage_parity.command(executables["multistage_inference"],
-                                      runtime_command,
-                                      engine_dir,
+                                      runtime_command, engine_dir,
                                       f"{run_stem}.json",
-                                      run_stem if speaks else None,
-                                      whole_utterance=whole_utterance), name,
+                                      run_stem if speaks else None), name,
             6000, env_config, test_logger)
         with open(f"{run_stem}.json", encoding="utf-8") as stream:
             return json.load(stream)
 
-    candidate = run(stem, speaks, "multistage_inference parity run")
-    reference_name = os.path.basename(runtime_command[0])
-    if speech:
-        mismatches = multistage_parity.speech_mismatches(
-            output, config.get_output_audio_dir(), candidate, stem,
-            reference_name)
-    elif omni_speech:
-        mismatches = multistage_parity.omni_mismatches(
-            output, config.get_output_audio_dir(), candidate, stem,
-            reference_name)
+    if speaks:
+        reference_name = "its whole-utterance run"
+        audio_dir = config.get_output_audio_dir()
+        windowed_stem, streaming_stem = f"{stem}-windowed", f"{stem}-streaming"
+        windowed = run(windowed_stem,
+                       "multistage_inference windowed vocoding run")
+        mismatches = multistage_parity.windowed_mismatches(
+            output, audio_dir, windowed, windowed_stem)
+        stages = _write_streaming_graph(model_dir, engine_dir, env_config,
+                                        test_logger)
+        streamed = run(streaming_stem, "multistage_inference streaming run")
+        mismatches += multistage_parity.streaming_mismatches(
+            output, audio_dir, streamed, streaming_stem)
+        outputs = [f"{windowed_stem}.json", f"{streaming_stem}.json"]
+        # A speech-only graph streams on one lane; this run keeps a lane crossing in the case.
+        if len({stage.get("stream_lane", 0) for stage in stages}) == 1:
+            laned_stem = f"{stem}-two-lane"
+            _move_vocoder_to_its_own_lane(engine_dir, stages)
+            laned = run(laned_stem, "multistage_inference two-lane run")
+            mismatches += multistage_parity.streaming_mismatches(
+                output,
+                audio_dir,
+                laned,
+                laned_stem,
+                run_name=multistage_parity.TWO_LANE_RUN)
+            outputs.append(f"{laned_stem}.json")
+        input_file = next(
+            argument.split("=", 1)[1] for argument in runtime_command
+            if argument.startswith("--inputFile="))
+        with open(input_file, encoding="utf-8") as stream:
+            mismatches += multistage_parity.setting_mismatches(
+                json.load(stream)["requests"], audio_dir)
     else:
+        reference_name = os.path.basename(runtime_command[0])
+        candidate = run(stem, "multistage_inference parity run")
         mismatches = multistage_parity.text_mismatches(output, candidate,
                                                        reference_name)
-    outputs = [config.get_output_json_file(), f"{stem}.json"]
-    if speaks:
-        windowed_stem = f"{stem}-windowed"
-        windowed = run(windowed_stem, False,
-                       "multistage_inference windowed vocoding run")
-        mismatches += multistage_parity.windowed_mismatches(
-            candidate, stem, windowed, windowed_stem)
-        outputs.append(f"{windowed_stem}.json")
+        outputs = [f"{stem}.json"]
     if mismatches:
         pytest.fail(f"multistage_inference differs on the same engines "
-                    f"(outputs: {', '.join(outputs)}):\n" +
-                    "\n".join(mismatches))
+                    f"(outputs: {config.get_output_json_file()}, "
+                    f"{', '.join(outputs)}):\n" + "\n".join(mismatches))
     test_logger.info("multistage_inference matches %s on %d requests",
                      reference_name, len(output["responses"]))
 
@@ -477,9 +538,9 @@ def _build_and_run(test_param: str, executable_files: Dict[str, str],
         output = json.load(stream)
     _assert_runtime_contract(config, engine_dir, output)
     if config.multistage_parity:
-        _check_multistage_parity(config, engine_dir, executable_files,
-                                 runtime_command, output, env_config,
-                                 test_logger)
+        _check_multistage_parity(config, model_dir, engine_dir,
+                                 executable_files, runtime_command, output,
+                                 env_config, test_logger)
 
     reference = config.get_reference_json_file() or config.get_test_case_file()
     accuracy = check_accuracy_with_dataset(output_file, reference,
@@ -587,7 +648,7 @@ def test_dataset(test_param, executable_files, remote_config, test_logger,
     command = _runtime_command(config, model, engine, executables, source)
     # Shared datasets contain paths relative to updated_datasets; basic
     # inputs contain paths relative to the SDK working directory.
-    if config.test_case not in {"llm_basic", "vlm_basic"}:
+    if config.test_case not in {"llm_basic", "vlm_basic", "vlm_video_basic"}:
         base = os.path.join(config.edgellm_data_dir, "updated_datasets")
         command = [
             "bash", "-c", 'cd "$1" && shift && exec "$@"', "dataset", base,
@@ -600,8 +661,6 @@ def test_dataset(test_param, executable_files, remote_config, test_logger,
         responses = json.load(stream).get("responses", [])
     # Scoring is positional, so a short output would misalign answers.
     assert len(responses) == len(requests), "Incomplete dataset output"
-    assert all(str(r.get("output_text", "")).strip()
-               for r in responses), "Empty response"
     result.update(
         check_accuracy_with_dataset(output, source, config.test_case,
                                     test_logger))

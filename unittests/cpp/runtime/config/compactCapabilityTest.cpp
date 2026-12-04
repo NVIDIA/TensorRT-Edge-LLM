@@ -275,10 +275,17 @@ TEST(CompactCapabilityTest, KnownDeploymentsMatchTheKernelMatrix)
             << "SM" << sm << ": " << compactExecutionGap(gdn, sm);
     }
     EXPECT_EQ(compactExecutionGap(attention, 87), "");
-#ifdef CUTE_DSL_SSD_SM12X_ENABLED
-    std::string const ssdSms = "SM100/SM101/SM103/SM110/SM120/SM121";
-#else
-    std::string const ssdSms = "SM100/SM101/SM103/SM110";
+    std::string ssdSms = "SM100/SM101/SM103/SM110";
+    // Single-SM artifacts define a numeric SM; multi-SM artifacts define per-SM flags.
+#if defined(CUTE_DSL_SSD_SM12X_ENABLED)                                                                                \
+    && (defined(CUTE_DSL_SSD_ARTIFACT_SM_120)                                                                          \
+        || (defined(CUTE_DSL_SSD_ARTIFACT_SM) && CUTE_DSL_SSD_ARTIFACT_SM == 120))
+    ssdSms += "/SM120";
+#endif
+#if defined(CUTE_DSL_SSD_SM12X_ENABLED)                                                                                \
+    && (defined(CUTE_DSL_SSD_ARTIFACT_SM_121)                                                                          \
+        || (defined(CUTE_DSL_SSD_ARTIFACT_SM) && CUTE_DSL_SSD_ARTIFACT_SM == 121))
+    ssdSms += "/SM121";
 #endif
     // The SSD gap comes first; an artifact without SM87 adds the causal_conv1d gap after it.
     std::string const ssdOnSm87

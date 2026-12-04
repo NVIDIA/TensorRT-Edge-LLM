@@ -119,14 +119,13 @@ Extend the nearest existing test; do not add a harness.
 
 | Contract | Extend |
 |---|---|
-| Stub semantics, emitted node, attributes, schema | the pattern in `tests/python-unittests/test_ple_pool_export.py` (not itself in the L0 list): eager output vs reference, `onnx.checker` with `check_custom_domain=True` |
-| Creator, shape and type negotiation, execution, rejection | `PluginRunner` in `tests/python-unittests/test_plugin_base.py`, as `test_qkv_concat_plugin.py` uses it; `build` serializes and deserializes the engine, so execution also covers the runtime-phase creator; assert rejection with `expect_unsupported=True` |
-| Direct lowering: name, input order, attributes | Fake-`Net` recording tests, patterned on `tests/python-unittests/test_experimental_attention_ragged_contract.py` (not in the L0 list) |
+| Stub semantics, emitted node, attributes, schema | the pattern in `tests/python-unittests/tensorrt_edgellm/onnx/test_ple_pool_export.py`: eager output vs reference, `onnx.checker` with `check_custom_domain=True` |
+| Creator, shape and type negotiation, execution, rejection | `PluginRunner` in `tests/python-unittests/cpp/plugins/test_plugin_base.py`, as `test_qkv_concat_plugin.py` uses it; `build` serializes and deserializes the engine, so execution also covers the runtime-phase creator; assert rejection with `expect_unsupported=True` |
+| Direct lowering: name, input order, attributes | Fake-`Net` recording tests, patterned on `tests/python-unittests/tensorrt_edgellm/builder/ops/test_experimental_attention_ragged_contract.py` |
 | Plugin or kernel internals in C++ | `unittests/cpp/plugins/<plugin>/` or `unittests/cpp/kernels/<dir>/`, registered in an `edgellm_add_unit_test` call in `unittests/CMakeLists.txt` (configure fails on unregistered sources); follow `edge-llm-cpp-test` |
 
-CI runs only tests named in `tests/test_lists/l0_python_ut.yml`, so list an added
-Python test there; a GPU plugin test must also match `*plugin*.py` to run in the
-device job. Cover every
+The L0 Python unit-test job discovers all tests under `tests/python-unittests/`.
+A GPU plugin test must also match `*plugin*.py` to run in the device job. Cover every
 dtype and rank the contract claims and at least one rejection path that
 returns an actionable message. Mutation-test each added assertion as
 `edge-llm-cpp-test` and `edge-llm-e2e-test` describe.

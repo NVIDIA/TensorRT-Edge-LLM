@@ -415,7 +415,7 @@ __global__ void cpSpecTopKTopPProbsKernel(TLogit const* __restrict__ logits, flo
 }
 
 __global__ void cpSpecSampleRowsKernel(float const* __restrict__ probabilities, float const* __restrict__ uniforms,
-    int32_t* __restrict__ tokenIds, int32_t rows, int32_t vocabSize)
+    int32_t* __restrict__ tokenIds, int32_t rows, int32_t vocabSize, int32_t rowsPerGroup, int32_t groupStride)
 {
     int32_t const rowIdx = blockIdx.x;
     if (rowIdx >= rows)
@@ -432,7 +432,7 @@ __global__ void cpSpecSampleRowsKernel(float const* __restrict__ probabilities, 
     int32_t const token = blockInverseCdfSample(weight, vocabSize, target, sScan, sLastPositive, &sResult);
     if (threadIdx.x == 0)
     {
-        tokenIds[rowIdx] = token;
+        tokenIds[(rowIdx / rowsPerGroup) * groupStride + rowIdx % rowsPerGroup] = token;
     }
 }
 
@@ -440,7 +440,7 @@ __global__ void cpSpecProbabilisticAcceptKernel(float const* __restrict__ target
     float const* __restrict__ draftProbabilities, int32_t const* __restrict__ draftTokenIds,
     int32_t const* __restrict__ proposalLengths, float const* __restrict__ acceptUniforms,
     int32_t* __restrict__ acceptedTokenIds, int32_t* __restrict__ acceptLength, int32_t draftStride,
-    int32_t verifyProposalLen, int32_t vocabSize)
+    int32_t draftTokenStride, int32_t verifyProposalLen, int32_t vocabSize)
 {
     int32_t const batchIdx = blockIdx.x;
     int32_t const verifyLen = verifyProposalLen + 1;
@@ -468,7 +468,7 @@ __global__ void cpSpecProbabilisticAcceptKernel(float const* __restrict__ target
         int32_t acceptedDraft = 0;
         for (int32_t step = 0; step < rowProposalLen; ++step)
         {
-            int32_t const draftToken = draftTokenIds[batchIdx * draftStride + step];
+            int32_t const draftToken = draftTokenIds[batchIdx * draftTokenStride + step];
             float const targetProb
                 = targetProbabilities[(static_cast<int64_t>(batchIdx) * verifyLen + step) * vocabSize + draftToken];
             float const draftProb
@@ -544,6 +544,132 @@ __global__ void cpSpecProbabilisticAcceptKernel(float const* __restrict__ target
     }
 }
 
+__device__ __forceinline__ void copyHalves(half* __restrict__ target, half const* __restrict__ source, int32_t count)
+{
+    for (int32_t i = threadIdx.x; i < count; i += blockDim.x)
+    {
+        target[i] = source[i];
+    }
+}
+
+//! Codec-hidden row @p position of cohort row @p row.
+__device__ __forceinline__ half* codecHiddenRow(CpSpecFrameState const& state, int32_t row, int32_t position)
+{
+    return state.codecHiddens + (static_cast<int64_t>(row) * (state.numRvqLayers + 1) + position) * state.talkerHidden;
+}
+
+//! One block per cohort row in each of the round kernels.
+__global__ void cpSpecBeginFrameKernel(CpSpecFrameState state, half const* prefillHidden)
+{
+    int32_t const row = blockIdx.x;
+    copyHalves(state.ctx + static_cast<int64_t>(row) * state.cpHidden,
+        prefillHidden + (static_cast<int64_t>(row) * 2 + 1) * state.cpHidden, state.cpHidden);
+    if (threadIdx.x == 0)
+    {
+        state.committed[row] = 1;
+        state.baseLengths[row] = 2;
+        if (row == 0)
+        {
+            *state.status = 0;
+        }
+    }
+}
+
+__global__ void cpSpecCommitCodeOneKernel(CpSpecFrameState state, int32_t const* codeOne)
+{
+    int32_t const row = blockIdx.x;
+    int32_t const code = codeOne[row];
+    copyHalves(codecHiddenRow(state, row, 1), state.codecTables[0] + static_cast<int64_t>(code) * state.talkerHidden,
+        state.talkerHidden);
+    if (threadIdx.x == 0)
+    {
+        state.frameCodes[static_cast<int64_t>(row) * state.numRvqLayers] = code;
+        state.verifyCodeIds[static_cast<int64_t>(row) * state.verifyStride] = code;
+    }
+}
+
+__global__ void cpSpecBeginRoundKernel(CpSpecFrameState state, CpSpecRoundPlanes planes, int32_t n, int32_t batchSize)
+{
+    int32_t const row = blockIdx.x;
+    int32_t const seqLen = n + 1;
+    int32_t const committed = state.committed[row];
+    int32_t const base = state.baseLengths[row];
+    int32_t const lastDepth = state.numRvqLayers - 1;
+    for (int32_t t = threadIdx.x; t < n; t += blockDim.x)
+    {
+        int64_t const slot = static_cast<int64_t>(row) * n + t;
+        planes.draftHidden[slot] = row;
+        planes.draftHead[slot] = min(max(committed + t, 0), lastDepth);
+    }
+    for (int32_t i = threadIdx.x; i < seqLen; i += blockDim.x)
+    {
+        int64_t const slot = static_cast<int64_t>(row) * seqLen + i;
+        planes.verifyHidden[slot] = static_cast<int32_t>(slot);
+        planes.verifyHead[slot] = min(max(committed + i, 0), lastDepth);
+        planes.verifyTable[slot] = min(max(committed - 1 + i, 0), lastDepth);
+        planes.positions[slot] = base + i;
+    }
+    if (threadIdx.x == 0)
+    {
+        planes.proposals[row] = max(0, min(n, state.numRvqLayers - committed - 1));
+        planes.queryStarts[row] = row * seqLen;
+        planes.queryLengths[row] = seqLen;
+        planes.pastLengths[row] = base;
+        planes.attentionLengths[row] = base + seqLen;
+        planes.logitsRows[row] = static_cast<int64_t>(row) * seqLen + seqLen - 1;
+        if (row == 0)
+        {
+            planes.queryStarts[batchSize] = batchSize * seqLen;
+        }
+    }
+}
+
+__global__ void cpSpecCommitRoundKernel(CpSpecFrameState state, int32_t const* acceptLength, int32_t const* acceptedIds,
+    half const* verifyHidden, int32_t n)
+{
+    int32_t const row = blockIdx.x;
+    int32_t const seqLen = n + 1;
+    int32_t const committed = state.committed[row];
+    int32_t const accepted = n == 0 ? 1 : acceptLength[row];
+    if (accepted < 0 || accepted > seqLen)
+    {
+        if (threadIdx.x == 0)
+        {
+            atomicOr(state.status, kCpSpecAcceptLengthOutOfRange);
+        }
+        return;
+    }
+    int32_t const usable = min(accepted, state.numRvqLayers - committed);
+    int32_t const* const codes = acceptedIds + static_cast<int64_t>(row) * seqLen;
+    if (usable > 0)
+    {
+        copyHalves(state.ctx + static_cast<int64_t>(row) * state.cpHidden,
+            verifyHidden + (static_cast<int64_t>(row) * seqLen + usable - 1) * state.cpHidden, state.cpHidden);
+    }
+    // Code_p lands in codec-hidden row p; the window's last row is not this kernel's to write.
+    for (int32_t i = 0; i < usable && committed + 1 + i <= state.numRvqLayers - 1; ++i)
+    {
+        int32_t const position = committed + 1 + i;
+        copyHalves(codecHiddenRow(state, row, position),
+            state.codecTables[position - 1] + static_cast<int64_t>(codes[i]) * state.talkerHidden, state.talkerHidden);
+    }
+    // Every thread has read the committed count before it moves.
+    __syncthreads();
+    if (threadIdx.x == 0)
+    {
+        for (int32_t i = 0; i < usable; ++i)
+        {
+            state.frameCodes[static_cast<int64_t>(row) * state.numRvqLayers + committed + i] = codes[i];
+        }
+        if (usable > 0)
+        {
+            state.baseLengths[row] += usable;
+            state.verifyCodeIds[static_cast<int64_t>(row) * state.verifyStride] = codes[usable - 1];
+        }
+        state.committed[row] = committed + usable;
+    }
+}
+
 } // namespace
 
 bool cpSpecSupportsVocab(int32_t vocabSize)
@@ -574,31 +700,59 @@ void cpSpecTopKTopPProbs(rt::Tensor const& logits, rt::Tensor& probabilities, in
 }
 
 void cpSpecSampleRows(rt::Tensor const& probabilities, float const* uniforms, rt::Tensor& tokenIds, int32_t rows,
-    int32_t vocabSize, cudaStream_t stream)
+    int32_t vocabSize, cudaStream_t stream, int32_t rowsPerGroup, int32_t groupStride)
 {
     if (rows <= 0)
     {
         return;
     }
     check::check(cpSpecSupportsVocab(vocabSize), "cpSpec kernels require vocabSize <= kCpSpecMaxVocab");
-    cpSpecSampleRowsKernel<<<rows, kBlockSize, 0, stream>>>(
-        probabilities.dataPointer<float>(), uniforms, tokenIds.dataPointer<int32_t>(), rows, vocabSize);
+    check::check(rowsPerGroup >= 1 && groupStride >= rowsPerGroup, "cpSpecSampleRows groups would overlap");
+    cpSpecSampleRowsKernel<<<rows, kBlockSize, 0, stream>>>(probabilities.dataPointer<float>(), uniforms,
+        tokenIds.dataPointer<int32_t>(), rows, vocabSize, rowsPerGroup, groupStride);
 }
 
 void cpSpecProbabilisticAccept(rt::Tensor const& targetProbabilities, rt::Tensor const& draftProbabilities,
     rt::Tensor const& draftTokenIds, rt::Tensor const& proposalLengths, float const* acceptUniforms,
     rt::Tensor& acceptedTokenIds, rt::Tensor& acceptLength, int32_t batchSize, int32_t draftStride,
-    int32_t verifyProposalLen, int32_t vocabSize, cudaStream_t stream)
+    int32_t draftTokenStride, int32_t verifyProposalLen, int32_t vocabSize, cudaStream_t stream)
 {
     if (batchSize <= 0)
     {
         return;
     }
     check::check(cpSpecSupportsVocab(vocabSize), "cpSpec kernels require vocabSize <= kCpSpecMaxVocab");
+    check::check(draftTokenStride >= verifyProposalLen, "cpSpecProbabilisticAccept draft token rows would overlap");
     cpSpecProbabilisticAcceptKernel<<<batchSize, kBlockSize, 0, stream>>>(targetProbabilities.dataPointer<float>(),
         draftProbabilities.dataPointer<float>(), draftTokenIds.dataPointer<int32_t>(),
         proposalLengths.dataPointer<int32_t>(), acceptUniforms, acceptedTokenIds.dataPointer<int32_t>(),
-        acceptLength.dataPointer<int32_t>(), draftStride, verifyProposalLen, vocabSize);
+        acceptLength.dataPointer<int32_t>(), draftStride, draftTokenStride, verifyProposalLen, vocabSize);
+}
+
+void cpSpecBeginFrame(CpSpecFrameState const& state, half const* prefillHidden, int32_t batchSize, cudaStream_t stream)
+{
+    cpSpecBeginFrameKernel<<<batchSize, kBlockSize, 0, stream>>>(state, prefillHidden);
+    CUDA_CHECK(cudaPeekAtLastError());
+}
+
+void cpSpecCommitCodeOne(CpSpecFrameState const& state, int32_t const* codeOne, int32_t batchSize, cudaStream_t stream)
+{
+    cpSpecCommitCodeOneKernel<<<batchSize, kBlockSize, 0, stream>>>(state, codeOne);
+    CUDA_CHECK(cudaPeekAtLastError());
+}
+
+void cpSpecBeginRound(
+    CpSpecFrameState const& state, CpSpecRoundPlanes const& planes, int32_t n, int32_t batchSize, cudaStream_t stream)
+{
+    cpSpecBeginRoundKernel<<<batchSize, kBlockSize, 0, stream>>>(state, planes, n, batchSize);
+    CUDA_CHECK(cudaPeekAtLastError());
+}
+
+void cpSpecCommitRound(CpSpecFrameState const& state, int32_t const* acceptLength, int32_t const* acceptedIds,
+    half const* verifyHidden, int32_t n, int32_t batchSize, cudaStream_t stream)
+{
+    cpSpecCommitRoundKernel<<<batchSize, kBlockSize, 0, stream>>>(state, acceptLength, acceptedIds, verifyHidden, n);
+    CUDA_CHECK(cudaPeekAtLastError());
 }
 
 } // namespace kernel

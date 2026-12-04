@@ -36,7 +36,7 @@ class Qwen3OmniMoeTalkerCausalLM(Qwen3MoeCausalLM):
     """Qwen3-Omni MoE Talker: codec-token LM with codec head output.
 
     Also emits ``hidden_states`` from the **post-final-norm** Talker output
-    (= ``model.norm(last_layer_output)``) so the C++ TTS runtime can hand
+    (= ``model.norm(last_layer_output)``) so the talker stage can hand
     per-frame Talker hidden states off to the CodePredictor engine.
 
     This matches HF's ``Qwen3OmniMoeTalkerForConditionalGeneration``

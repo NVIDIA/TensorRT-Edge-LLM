@@ -26,6 +26,7 @@
 #include "kernels/moe/NvFP4MoEUtils.h"
 #include "kernels/moe/fp4SupportKernels/buildLayout.h"
 #include "kernels/moe/fp4SupportKernels/fp4Quantize.h"
+#include "kernels/moe/moeAlignSumKernels.h"
 #include "kernels/moe/nvfp4_cutedsl/nvfp4MoePdlConfig.h"
 
 #include <algorithm>
@@ -42,6 +43,8 @@ detail::LazyKernelModule<nvfp4_moe_sm110_fc1_relu2_n128_Kernel_Module_t> CuteDsl
 detail::LazyKernelModule<nvfp4_moe_sm110_fc1_swiglu_n128_Kernel_Module_t> CuteDslNvfp4MoeSm110Runner::sFC1SwiGLUN128{};
 detail::LazyKernelModule<nvfp4_moe_sm110_fc1_geglu_n128_Kernel_Module_t> CuteDslNvfp4MoeSm110Runner::sFC1GeGLUN128{};
 detail::LazyKernelModule<nvfp4_moe_sm110_fc2_n128_fp16_Kernel_Module_t> CuteDslNvfp4MoeSm110Runner::sFC2N128Fp16{};
+detail::LazyKernelModule<nvfp4_moe_sm110_fc2_n128_partials_fp16_Kernel_Module_t>
+    CuteDslNvfp4MoeSm110Runner::sFC2N128PartialsFp16{};
 
 namespace
 {
@@ -82,6 +85,7 @@ struct Sm110WorkspaceLayout
     size_t numTiles{};
     size_t fc1FP4{};
     size_t fc1SF{};
+    size_t routedPartials{};
     size_t total{};
 
     int32_t permutedM{};
@@ -119,6 +123,7 @@ Sm110WorkspaceLayout buildWorkspaceLayout(int32_t numTokens, int32_t routedRows,
     place(L.numTiles, sizeof(int32_t));
     place(L.fc1FP4, static_cast<size_t>(L.permutedM) * static_cast<size_t>(moeInterSize / 2));
     place(L.fc1SF, static_cast<size_t>(L.permutedM) * static_cast<size_t>(L.paddedSfColsI));
+    place(L.routedPartials, static_cast<size_t>(inputRows) * hiddenSize * sizeof(__half));
     L.total = cursor + kDeviceAlignment;
     return L;
 }
@@ -130,11 +135,7 @@ inline void* offsetPtr(void* base, size_t offset)
 
 bool useFastDecodeSetup(CuteDslNvfp4MoeSm110Params const& params)
 {
-    // numTokens == 1 selects the fused fp4BuildLayoutAndQuantizeRoutedLinearSFDecode
-    // setup over the general (buildLayoutGpu + fp4QuantizeRoutedLinearSF) path: the
-    // fused kernel's host launcher rejects M != 1. Its remaining bounds are already
-    // guaranteed by canImplement() (topK <= kMaxTopK = 8) and the supported expert
-    // set {128, 256}, which fp4Quantize.cu's kMaxDecodeExperts (256) covers.
+    // The fused layout/quantization launcher requires exactly one token.
     return params.numTokens == 1;
 }
 
@@ -153,7 +154,7 @@ bool CuteDslNvfp4MoeSm110Runner::canImplement(int32_t hiddenSize, int32_t moeInt
         return false;
     }
     // The FC1/FC2 cubins are runtime-polymorphic in L (num_experts); the runner
-    // restricts E to the product-supported set {128, 256} (see kSupportedNumExperts).
+    // restricts E to kSupportedNumExperts.
     if (!isSupportedNumExperts(numExperts) || topK <= 0 || topK > kMaxTopK)
     {
         return false;
@@ -171,6 +172,7 @@ bool CuteDslNvfp4MoeSm110Runner::canImplement(int32_t hiddenSize, int32_t moeInt
     return true;
 }
 
+template <Nvfp4MoeReduction Reduction>
 bool CuteDslNvfp4MoeSm110Runner::ensureKernelModules(CuteDslNvfp4MoeSm110Params const& params, cudaStream_t stream)
 {
     bool fc1Loaded{false};
@@ -197,9 +199,20 @@ bool CuteDslNvfp4MoeSm110Runner::ensureKernelModules(CuteDslNvfp4MoeSm110Params 
         LOG_ERROR("CuteDslNvfp4MoeSm110Runner: unsupported activation_type=%d", params.activationType);
         return false;
     }
-    return fc1Loaded
-        && detail::ensureModuleLoaded<nvfp4_moe_sm110_fc2_n128_fp16_Kernel_Module_Load,
-            nvfp4_moe_sm110_fc2_n128_fp16_Kernel_Module_Unload>(sFC2N128Fp16, "nvfp4_moe_sm110_fc2_n128_fp16", stream);
+    if constexpr (Reduction != Nvfp4MoeReduction::kAtomicFp16)
+    {
+        return fc1Loaded
+            && detail::ensureModuleLoaded<nvfp4_moe_sm110_fc2_n128_partials_fp16_Kernel_Module_Load,
+                nvfp4_moe_sm110_fc2_n128_partials_fp16_Kernel_Module_Unload>(
+                sFC2N128PartialsFp16, "nvfp4_moe_sm110_fc2_n128_partials_fp16", stream);
+    }
+    else
+    {
+        return fc1Loaded
+            && detail::ensureModuleLoaded<nvfp4_moe_sm110_fc2_n128_fp16_Kernel_Module_Load,
+                nvfp4_moe_sm110_fc2_n128_fp16_Kernel_Module_Unload>(
+                sFC2N128Fp16, "nvfp4_moe_sm110_fc2_n128_fp16", stream);
+    }
 }
 
 size_t CuteDslNvfp4MoeSm110Runner::getWorkspaceSize(int32_t maxNumTokens, int32_t maxRoutedRows, int32_t numExperts,
@@ -219,9 +232,10 @@ size_t CuteDslNvfp4MoeSm110Runner::getWorkspaceSize(int32_t maxNumTokens, int32_
     return std::max(swigluLayout.total, relu2Layout.total);
 }
 
+template <Nvfp4MoeReduction Reduction>
 int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params, void* workspace, cudaStream_t stream)
 {
-    if (!ensureKernelModules(params, stream))
+    if (!ensureKernelModules<Reduction>(params, stream))
     {
         return -1;
     }
@@ -242,6 +256,8 @@ int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params
     void* const numTiles = offsetPtr(workspace, L.numTiles);
     void* const fc1FP4 = offsetPtr(workspace, L.fc1FP4);
     void* const fc1SF = offsetPtr(workspace, L.fc1SF);
+    constexpr bool kORDERED = Reduction != Nvfp4MoeReduction::kAtomicFp16;
+    void* const fc2Output = kORDERED ? offsetPtr(workspace, L.routedPartials) : params.output;
 
     kernel::MoELayoutBuffers layoutBuffers{};
     layoutBuffers.tileIdxToGroupIdx
@@ -262,9 +278,9 @@ int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params
     rt::Tensor inputSFT(
         inputSF, {routedRows, params.hiddenSize / kNvfp4SfVecSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT8);
 
-    // FC1 clears output after its dependency wait. FC2's existing dependent
+    // FC1 clears the FC2 destination after its dependency wait. FC2's dependent
     // wait remains the completion and visibility boundary.
-    int64_t const outputElements = static_cast<int64_t>(params.numTokens) * params.hiddenSize;
+    int64_t const outputElements = static_cast<int64_t>(kORDERED ? routedRows : params.numTokens) * params.hiddenSize;
 
     if (useFastDecodeSetup(params))
     {
@@ -292,7 +308,7 @@ int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params
     {
         ret = cute_dsl_nvfp4_moe_sm110_fc1_relu2_n128_wrapper(&sFC1Relu2N128.module, inputFP4,
             const_cast<void*>(params.fc1QWeights), inputSF, const_cast<void*>(params.fc1BlocksScale), fc1FP4, fc1SF,
-            params.output, outputElements, /*fuse_output_zero=*/1,
+            fc2Output, outputElements, /*fuse_output_zero=*/1,
             const_cast<void*>(static_cast<void const*>(params.fc1Alpha)),
             const_cast<void*>(static_cast<void const*>(params.inputGlobalScale)),
             const_cast<void*>(static_cast<void const*>(params.downInputScale)), tileGroup, tileLimit,
@@ -302,7 +318,7 @@ int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params
     {
         ret = cute_dsl_nvfp4_moe_sm110_fc1_swiglu_n128_wrapper(&sFC1SwiGLUN128.module, inputFP4,
             const_cast<void*>(params.fc1QWeights), inputSF, const_cast<void*>(params.fc1BlocksScale), fc1FP4, fc1SF,
-            params.output, outputElements, /*fuse_output_zero=*/1,
+            fc2Output, outputElements, /*fuse_output_zero=*/1,
             const_cast<void*>(static_cast<void const*>(params.fc1Alpha)),
             const_cast<void*>(static_cast<void const*>(params.inputGlobalScale)),
             const_cast<void*>(static_cast<void const*>(params.downInputScale)), tileGroup, tileLimit,
@@ -312,7 +328,7 @@ int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params
     {
         ret = cute_dsl_nvfp4_moe_sm110_fc1_geglu_n128_wrapper(&sFC1GeGLUN128.module, inputFP4,
             const_cast<void*>(params.fc1QWeights), inputSF, const_cast<void*>(params.fc1BlocksScale), fc1FP4, fc1SF,
-            params.output, outputElements, /*fuse_output_zero=*/1,
+            fc2Output, outputElements, /*fuse_output_zero=*/1,
             const_cast<void*>(static_cast<void const*>(params.fc1Alpha)),
             const_cast<void*>(static_cast<void const*>(params.inputGlobalScale)),
             const_cast<void*>(static_cast<void const*>(params.downInputScale)), tileGroup, tileLimit,
@@ -330,20 +346,53 @@ int32_t CuteDslNvfp4MoeSm110Runner::run(CuteDslNvfp4MoeSm110Params const& params
     }
     CUDA_CHECK(cudaGetLastError());
 
-    ret = cute_dsl_nvfp4_moe_sm110_fc2_n128_fp16_wrapper(&sFC2N128Fp16.module, fc1FP4,
-        const_cast<void*>(params.fc2QWeights), fc1SF, const_cast<void*>(params.fc2BlocksScale), params.output,
-        const_cast<void*>(static_cast<void const*>(params.fc2Alpha)),
-        const_cast<void*>(static_cast<void const*>(params.downInputScale)), tileGroup, tileLimit, permutedToExpanded,
-        numTiles, const_cast<void*>(static_cast<void const*>(params.topkWeights)), m, h, params.moeInterSize, e,
-        params.numTokens, params.topK, getDeviceMultiProcessorCount(), enablePdl, stream);
+    if constexpr (kORDERED)
+    {
+        ret = cute_dsl_nvfp4_moe_sm110_fc2_n128_partials_fp16_wrapper(&sFC2N128PartialsFp16.module, fc1FP4,
+            const_cast<void*>(params.fc2QWeights), fc1SF, const_cast<void*>(params.fc2BlocksScale), fc2Output,
+            const_cast<void*>(static_cast<void const*>(params.fc2Alpha)),
+            const_cast<void*>(static_cast<void const*>(params.downInputScale)), tileGroup, tileLimit,
+            permutedToExpanded, numTiles, const_cast<void*>(static_cast<void const*>(params.topkWeights)), m, h,
+            params.moeInterSize, e, params.numTokens, params.topK, getDeviceMultiProcessorCount(), enablePdl, stream);
+    }
+    else
+    {
+        ret = cute_dsl_nvfp4_moe_sm110_fc2_n128_fp16_wrapper(&sFC2N128Fp16.module, fc1FP4,
+            const_cast<void*>(params.fc2QWeights), fc1SF, const_cast<void*>(params.fc2BlocksScale), fc2Output,
+            const_cast<void*>(static_cast<void const*>(params.fc2Alpha)),
+            const_cast<void*>(static_cast<void const*>(params.downInputScale)), tileGroup, tileLimit,
+            permutedToExpanded, numTiles, const_cast<void*>(static_cast<void const*>(params.topkWeights)), m, h,
+            params.moeInterSize, e, params.numTokens, params.topK, getDeviceMultiProcessorCount(), enablePdl, stream);
+    }
     if (ret != 0)
     {
         LOG_ERROR("CuteDslNvfp4MoeSm110Runner: FC2 kernel returned error code %d", ret);
         return ret;
     }
     CUDA_CHECK(cudaGetLastError());
+    if constexpr (kORDERED)
+    {
+        kernel::launchSumRoutedPartials<Reduction == Nvfp4MoeReduction::kOrderedFp32>(
+            static_cast<__half const*>(fc2Output), static_cast<__half*>(params.output), params.numTokens,
+            params.hiddenSize, params.topK, stream);
+    }
     return 0;
 }
+
+template bool CuteDslNvfp4MoeSm110Runner::ensureKernelModules<Nvfp4MoeReduction::kAtomicFp16>(
+    CuteDslNvfp4MoeSm110Params const&, cudaStream_t);
+template int32_t CuteDslNvfp4MoeSm110Runner::run<Nvfp4MoeReduction::kAtomicFp16>(
+    CuteDslNvfp4MoeSm110Params const&, void*, cudaStream_t);
+
+template bool CuteDslNvfp4MoeSm110Runner::ensureKernelModules<Nvfp4MoeReduction::kOrderedFp16>(
+    CuteDslNvfp4MoeSm110Params const&, cudaStream_t);
+template int32_t CuteDslNvfp4MoeSm110Runner::run<Nvfp4MoeReduction::kOrderedFp16>(
+    CuteDslNvfp4MoeSm110Params const&, void*, cudaStream_t);
+
+template bool CuteDslNvfp4MoeSm110Runner::ensureKernelModules<Nvfp4MoeReduction::kOrderedFp32>(
+    CuteDslNvfp4MoeSm110Params const&, cudaStream_t);
+template int32_t CuteDslNvfp4MoeSm110Runner::run<Nvfp4MoeReduction::kOrderedFp32>(
+    CuteDslNvfp4MoeSm110Params const&, void*, cudaStream_t);
 
 } // namespace trt_edgellm
 

@@ -53,11 +53,11 @@ struct LlmFmhaParams
     float scaleV{};
     float invScaleO{};
     //! Skip-softmax (BLASST) scale table, device Int32[skipSoftmaxScaleTableLen] of flattened (seqlen_bin, S) pairs;
-    //! nullptr / 0 = disabled. Only the *_skipsoftmax launchers forward it.
+    //! nullptr / 0 = dense kernel. Forwarded by the FP16 causal launchers only.
     int32_t const* skipSoftmaxScaleTable{};
     int32_t skipSoftmaxScaleTableLen{};
     //! Actual (unpadded) cumulative KV lengths [batchSize + 1] for the skip-softmax lookup; cuKVSeqLens may be
-    //! padded to the batch's longest query (bottom-right alignment). Skip variants only.
+    //! padded to the batch's longest query (bottom-right alignment). FP16 causal launchers only.
     int32_t const* skipSoftmaxCuKVSeqLens{};
     cudaStream_t stream{};
 };
@@ -92,12 +92,13 @@ struct LlmFmhaPagedParams
     float scaleV{};
     float invScaleO{};
     //! Skip-softmax (BLASST) scale table, device Int32[skipSoftmaxScaleTableLen] of flattened (seqlen_bin, S) pairs;
-    //! nullptr / 0 = disabled. Forwarded by the optimized *_skipsoftmax_paged launchers and by every FMHA-v2 causal
-    //! paged launcher (whose kernels carry the path; the FMHA-v2 runner substitutes the dense {0, 0} row when unset).
+    //! nullptr / 0 = dense kernel. Forwarded by the optimized FP16 causal paged launchers (whose module selects the
+    //! dense or the skip kernel by table length) and by every FMHA-v2 causal paged launcher (whose kernels carry the
+    //! path; the FMHA-v2 runner substitutes the dense {0, 0} row when unset).
     int32_t const* skipSoftmaxScaleTable{};
     int32_t skipSoftmaxScaleTableLen{};
     //! Actual (unpadded) cumulative KV lengths [batchSize + 1] for the skip-softmax lookup; cuKVSeqLens may be
-    //! padded to the batch's longest query (bottom-right alignment). Optimized skip variants only — FMHA-v2's
+    //! padded to the batch's longest query (bottom-right alignment). Optimized launchers only — FMHA-v2's
     //! cuKVSeqLens is never padded, so its kernel looks the table up by cuKVSeqLens directly.
     int32_t const* skipSoftmaxCuKVSeqLens{};
     cudaStream_t stream{};

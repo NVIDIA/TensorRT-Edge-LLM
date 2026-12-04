@@ -25,6 +25,7 @@
 #include "multimodal/gemma4/gemma4UnifiedVisionRunner.h"
 #include "multimodal/gemma4/gemma4ViTRunner.h"
 #include "multimodal/internvl/internViTRunner.h"
+#include "multimodal/lfm3/lfm3vlViTRunner.h"
 #include "multimodal/muse_glimmer/museGlimmerViTRunner.h"
 #include "multimodal/nemotron_omni/nemotronOmniAudioRunner.h"
 #include "multimodal/nemotron_omni/nemotronOmniViTRunner.h"
@@ -36,6 +37,7 @@
 #include "multimodal/qwen3_omni/qwen3omniViTRunner.h"
 #include "profiling/metrics.h"
 #include "profiling/timer.h"
+#include "runtime/exec/trtEngineExecutor.h"
 #include "runtime/weight/refitWeights.h"
 #include <algorithm>
 #include <cstdlib>
@@ -118,7 +120,7 @@ void MultimodalRunner::loadExternalWeights(
     {
         return;
     }
-    mExternalWeights->bindToContext(*engine, *context, mAudioEngine ? "audio" : "visual");
+    bindExternalWeights(*mExternalWeights, *engine, *context, mAudioEngine ? "audio" : "visual");
 }
 
 int64_t MultimodalRunner::getRequiredContextMemorySize() const
@@ -201,6 +203,11 @@ std::unique_ptr<MultimodalRunner> MultimodalRunner::create(std::string const& mu
     else if (modelType == multimodal::ModelType::QWEN2_5_VL)
     {
         multimodalRunner = makeInitializedQwenViTRunner<Qwen25VLViTRunner>(
+            multimodalEngineDir, llmMaxBatchSize, llmMaxPositionEmbeddings, stream, checkpointDir);
+    }
+    else if (modelType == multimodal::ModelType::LFM3_VL)
+    {
+        multimodalRunner = makeInitializedQwenViTRunner<Lfm3VlViTRunner>(
             multimodalEngineDir, llmMaxBatchSize, llmMaxPositionEmbeddings, stream, checkpointDir);
     }
     else if (modelType == multimodal::ModelType::QWEN3_VL || modelType == multimodal::ModelType::QWEN3_5)

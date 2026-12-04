@@ -84,7 +84,8 @@ int32_t ceilDivMagic(int32_t d)
 }
 
 //! One CTA per SM dealt across the groups, never wider than the pages a sequence can hold or the module's join
-//! width. Live splits are derived on device from seq_lens.
+//! width. Live splits are derived on device from seq_lens. A plan of more than one split keeps the grid within the
+//! SM count, which the cooperative launch of a spinning join requires.
 int32_t planSplits(int32_t groups, int32_t maxPagesPerSeq, int32_t maxSplits)
 {
     int32_t const splits = std::min({getDeviceMultiProcessorCount() / groups, maxPagesPerSeq, maxSplits});

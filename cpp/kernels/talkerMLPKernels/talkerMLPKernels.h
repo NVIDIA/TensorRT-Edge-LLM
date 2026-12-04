@@ -217,15 +217,36 @@ void invokeGroupedHeadLinear(half const* hiddens, rt::Tensor const& heads, int32
 //! \param rows         Verify positions per batch
 //! \param codeStride   Column stride of codeIds
 //! \param hiddenDim    Embedding width
-//! \param output       Output [batch, rows, hiddenDim] (FP16), or the scatter target when
-//!                     outputRowIndices is supplied
+//! \param output       Output [batch, rows, hiddenDim] (FP16)
 //! \param stream       CUDA stream
-//! \param outputRowIndices Optional per-row destination selector [batch, rows] (INT32, device).
-//!                     nullptr packs the rows contiguously; a negative entry drops its row, which
-//!                     lets one launch cover a ragged per-batch row count.
 void invokeGatherCodecEmbedRows(rt::Tensor const& codeIds, half const* const* tablePtrs, int32_t const* tableIndices,
-    int32_t batchSize, int32_t rows, int32_t codeStride, int32_t hiddenDim, rt::Tensor& output, cudaStream_t stream,
-    int32_t const* outputRowIndices = nullptr);
+    int32_t batchSize, int32_t rows, int32_t codeStride, int32_t hiddenDim, rt::Tensor& output, cudaStream_t stream);
+
+//! \brief Where one autoregressive CodePredictor step's inputs go, each indexed by cohort row.
+struct CodePredictorStepOutputs
+{
+    half* embeds;       //!< [batch, hiddenDim] codec embedding of each row's last code
+    half* codecHiddens; //!< row b's embedding is also copied to codecHiddens + b * codecHiddenStride; may be null
+    int64_t codecHiddenStride; //!< elements between two rows' copies in codecHiddens
+    int32_t* positions;        //!< [batch]
+    int32_t* pastLengths;      //!< [batch]
+    int32_t* attentionLengths; //!< [batch]
+    float* ropeRows;           //!< [batch, rotaryDim]
+    int32_t* lmHeadIdx;        //!< [1]
+};
+
+//! \brief Write one autoregressive CodePredictor step's inputs from the codes sampled so far, in one launch.
+//!
+//! Row b's step embeds codes[b] through @p codecTable; a code outside the table embeds to zeros, as embeddingLookup
+//! gives. Every row sits at @p position, which is also its past length, so its RoPE row is row @p position of
+//! @p ropeTable, its attention spans position + 1 tokens, and the engine scores it through lm_head @p lmHeadIndex.
+//!
+//! \param codes        Device [batch] codes the step consumes (INT32)
+//! \param codecTable   Device [codebookSize, hiddenDim] codec embedding table (FP16)
+//! \param ropeTable    Device RoPE cache, rotaryDim floats per position
+void invokeCodePredictorStepPrologue(int32_t const* codes, int32_t batchSize, half const* codecTable,
+    int32_t codebookSize, int32_t hiddenDim, int32_t position, int32_t lmHeadIndex, float const* ropeTable,
+    int32_t rotaryDim, CodePredictorStepOutputs const& outputs, cudaStream_t stream);
 
 //! \brief Elementwise FP32 -> FP16 cast on device (small utility for engine-output adaptation)
 void invokeCastFp32ToFp16(float const* input, half* output, int64_t numElements, cudaStream_t stream);

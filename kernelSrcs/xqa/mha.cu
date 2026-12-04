@@ -1847,6 +1847,13 @@ CUBIN_EXPORT __global__
 #endif
 
     uint32_t const cacheSeqLen = getCacheSeqLen<usePagedKVCache>(cacheList, idxReq);
+#if SPEC_DEC
+    // cacheSeqLen includes unused speculative rows whose V values may be uninitialized.
+    // Exclude their V loads: zero attention probability still allows 0 * NaN to corrupt valid outputs.
+    uint32_t const validVSeqLen = cacheSeqLen - paddedQSeqLen + actualQSeqLen;
+#else
+    uint32_t const validVSeqLen = cacheSeqLen;
+#endif
 #if SLIDING_WINDOW
 #if SPEC_DEC && CONTIGUOUS_QUERY_SWA
     uint32_t const firstQueryPosition = cacheSeqLen - paddedQSeqLen;
@@ -2484,6 +2491,8 @@ CUBIN_EXPORT __global__
 
                   uint32_t const seqOffset = ctaTile.x * seqIter + warpTile.x * nbXTilesPerXIter * xIter
                       + cacheVTileSeqStride * vIter + cacheVTileSeqLen * warpGrpIdx;
+                  uint32_t const nbHeadsAvail
+                      = mha::min(seqOffset < validVSeqLen ? validVSeqLen - seqOffset : 0U, cacheVTileSeqLen);
 #if TOKENS_PER_PAGE != 0
                   uint32_t const idxHeadBeg = getPagedHeadOffset(seqOffset, nbKHeads, idxHeadGrp, tokensPerPageLog2);
 #if PAGED_KV_CACHE_LAYOUT == 1
@@ -2541,14 +2550,10 @@ CUBIN_EXPORT __global__
             // }
 
 #if GRP_LOAD_V
-                  uint32_t const nbHeadsAvail = (seqIter + 1 < nbSeqIters)
-                      ? cacheVTileSeqLen
-                      : (seqOffset < cacheSeqLen ? cacheSeqLen - seqOffset
-                                                 : 0U); // may also be full but it can be handled correctly anyway
                   copyHeadsAsync<PaddedCacheHead, cacheVTileSeqLen, gemm1WarpsPerGrp, vSwizzle, false>(
                       warpIdxInGrp, dst, src, nbHeadsAvail);
 #else
-                  bool const isFullTile = (seqIter + 1 < nbSeqIters);
+                  bool const isFullTile = (seqIter + 1 < nbSeqIters) && nbHeadsAvail == cacheVTileSeqLen;
                   if (isFullTile)
                   {
                       copyPartialHeadsAsync<PaddedCacheHead, cacheVTileSeqLen, gemm1WarpsPerGrp, vSwizzle, true>(
@@ -2556,11 +2561,8 @@ CUBIN_EXPORT __global__
                   }
                   else
                   {
-                      uint32_t const nbHeadsAvail
-                          = (seqOffset < cacheSeqLen ? cacheSeqLen - seqOffset
-                                                     : 0U); // may also be full but it can be handled correctly anyway
                       copyPartialHeadsAsync<PaddedCacheHead, cacheVTileSeqLen, gemm1WarpsPerGrp, vSwizzle, false>(
-                          warp, dst, dstHeadOffset, src, warpIdxInGrp, mha::min(nbHeadsAvail, cacheVTileSeqLen));
+                          warp, dst, dstHeadOffset, src, warpIdxInGrp, nbHeadsAvail);
                   }
 #endif
 

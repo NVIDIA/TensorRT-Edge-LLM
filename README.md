@@ -5,7 +5,7 @@
 **High-Performance Large Language Model Inference Framework for NVIDIA Edge Platforms**
 
 [![Documentation](https://img.shields.io/badge/docs-latest-brightgreen.svg?style=flat)](https://nvidia.github.io/TensorRT-Edge-LLM/)
-[![version](https://img.shields.io/badge/release-0.12.0-green)](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/tensorrt_edgellm/_version.py)
+[![version](https://img.shields.io/badge/release-0.12.1-green)](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/tensorrt_edgellm/_version.py)
 [![license](https://img.shields.io/badge/license-Apache%202-blue)](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/LICENSE)
 
 <p align="center">
@@ -45,6 +45,11 @@ for the base installation.
 Follow the [Quick Start Guide](docs/source/user_guide/getting_started/quick-start-guide.md)
 to start a chat or send an inference request. Checkpoint IDs are listed in
 [Supported Models](docs/source/user_guide/getting_started/supported-models.md).
+
+For C++ source builds on Windows, follow the
+[Windows x64](docs/source/user_guide/getting_started/installation.md#windows-x64-with-tensorrt-rtx)
+or [Windows on ARM (RTX Spark)](docs/source/user_guide/getting_started/installation.md#windows-on-arm-rtx-spark)
+instructions. Windows on ARM uses an ARM64 TensorRT-RTX SDK and SM121 CuTe DSL artifacts.
 
 Install from PyPI (requires a supported CUDA/TensorRT stack):
 

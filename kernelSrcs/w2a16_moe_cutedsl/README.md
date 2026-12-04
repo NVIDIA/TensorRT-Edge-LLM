@@ -45,7 +45,8 @@ Raw checkpoint tensors are uint8 `[E,N,K/256,66]`: one FP16 base followed by
 64 bytes of grid/sign/scale records per 256 weights. `prepare.pack_weights`
 losslessly reorders them into int32 payload `[E,N/64,K/128,8,4,8,2]` and FP16
 bases `[E,K/256,N/16,8,2]`. It does not requantize. FC1 uses N=I,K=1024;
-FC2 uses N=1024,K=I. `prepare.make_lookup_table` creates a 2048-byte selector LUT.
+FC2 uses N=1024,K=I. `prepare.make_lookup_table` creates a 2048-byte selector LUT from
+the grid in [`cutedsl_utils/iq2_xxs.py`](../cutedsl_utils/iq2_xxs.py).
 `unitScales` is an FP32 vector of E ones. Prepare these once before inference.
 
 Weights decode to BF16 and GEMMs accumulate in FP32. FC1 rounds to BF16 before
@@ -80,7 +81,13 @@ workspace/output. Thor selects the native SM110a UMMA CuTe DSL implementation
 for every supported E/I pair. Its inputs must use standard top-k routing:
 each token's nine expert IDs must be distinct on every graph replay. The runner
 does not inspect device IDs on the CPU.
-Other targets use fused AOT `runDecode` for M<=8 or `runPrefill` for M>8.
+Other targets run the CUDA small-M kernel in
+[`w2a16SmallMMoe.cu`](../../cpp/kernels/moe/w2a16_cutedsl/w2a16SmallMMoe.cu) for M=1..16 on
+SM120 and M=2..8 on GB10 (each routed expert's weights are read once for all of its tokens), and
+otherwise fused AOT `runDecode` for M<=8 or `runPrefill` for M>8. The small-M kernel's BF16
+`mma.sync` wrapper and sign reconstruction come from
+[`iq2XxsDecode.cuh`](../../cpp/kernels/common/iq2XxsDecode.cuh), shared with
+the dense small-M GEMM.
 
 The UMMA path packs routes, runs the FC1 and FC2 projections, and reduces nine
 route contributions. Every M uses a single-stage 48-token tile, a
@@ -201,24 +208,6 @@ unset. When it is set, missing or incompatible fixtures fail the tests.
 
 ## GGML table license
 
-MIT License
-
-Copyright (c) 2023-2026 The ggml authors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+The magnitude grid in [`cutedsl_utils/iq2_xxs.py`](../cutedsl_utils/iq2_xxs.py) is the GGML
+table (MIT); the notice is in
+[`w2a16_gemm_cutedsl/README.md`](../w2a16_gemm_cutedsl/README.md#ggml-table-license).

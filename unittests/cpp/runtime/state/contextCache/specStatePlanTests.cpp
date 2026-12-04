@@ -18,6 +18,7 @@
 #include "runtime/state/contextCache/specStatePlan.h"
 
 #include "runtime/state/contextCache/blockIndex.h"
+#include "runtime/state/contextCache/blockTree.h"
 #include "runtime/state/contextCache/cacheRecord.h"
 #include "runtime/state/contextCache/reusePlan.h"
 #include "runtime/state/contextCache/specReuseContract.h"
@@ -64,7 +65,7 @@ RecordId insertSpecRecord(CacheRecordStore& records, SpecStateIndex& specIndex)
 void expectCorruptIndexedRecordRejected(
     std::function<void(CacheRecord&)> const& corrupt, std::string const& expectedMessage)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;
@@ -113,7 +114,7 @@ TEST(ContextCacheSpecStatePlanTests, UnknownSpecDecodeModeIsRejected)
 
 TEST(ContextCacheSpecStatePlanTests, Gemma4MTPConsumesBaseHitWithoutSpecResources)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;
@@ -139,7 +140,7 @@ TEST(ContextCacheSpecStatePlanTests, Gemma4MTPConsumesBaseHitWithoutSpecResource
 
 TEST(ContextCacheSpecStatePlanTests, EagleRetainsOnePageReplayBehavior)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;
@@ -163,7 +164,7 @@ TEST(ContextCacheSpecStatePlanTests, EagleRetainsOnePageReplayBehavior)
 
 TEST(ContextCacheSpecStatePlanTests, EagleDoesNotReportReplayWhenRewindLeavesNoReusablePrefix)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     SpecStateIndex specIndex;
     CacheRecordStore records(4);
@@ -187,7 +188,7 @@ TEST(ContextCacheSpecStatePlanTests, EagleDoesNotReportReplayWhenRewindLeavesNoR
 
 TEST(ContextCacheSpecStatePlanTests, BaseOnlyHitWithoutSpecStateIsCold)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;
@@ -206,7 +207,7 @@ TEST(ContextCacheSpecStatePlanTests, BaseOnlyHitWithoutSpecStateIsCold)
 
 TEST(ContextCacheSpecStatePlanTests, BypassDoesNotBindMatchingSpecState)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;
@@ -245,7 +246,7 @@ TEST(ContextCacheSpecStatePlanTests, EveryContractRowDrivesPerPoolDemandWithoutM
     constexpr std::array<SpecReuseContract, 3> kCONTRACTS{kEAGLE_CONTRACT, kGEMMA4_MTP_CONTRACT, kBLOCK_DRAFT_CONTRACT};
     for (SpecReuseContract const& contract : kCONTRACTS)
     {
-        BaseBlockIndex baseIndex;
+        BlockTree baseIndex;
         EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
         EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
         SpecStateIndex specIndex;
@@ -279,7 +280,7 @@ TEST(ContextCacheSpecStatePlanTests, EveryContractRowDrivesPerPoolDemandWithoutM
 
 TEST(ContextCacheSpecStatePlanTests, MissingIndexedRecordIsRejectedWithoutPartialBinding)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;

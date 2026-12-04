@@ -68,8 +68,9 @@ python run.py --api-mode \
   default is 32768.
 - Keep `--api-nproc` at or below the number of requests the server can handle
   at once.
-- Do not pass `presence_penalty` or `frequency_penalty` through
-  `--extra-body`. The server accepts only `0`.
+- To apply penalties, such as a model card's recommended `presence_penalty`,
+  pass them through `--extra-body`. See
+  [Sampling Penalties](../server.md#sampling-penalties) for their ranges.
 
 Each dataset is downloaded on first use to `$LMUData` (default `~/LMUData`),
 with an MD5 check. Video datasets are downloaded to the Hugging Face cache.

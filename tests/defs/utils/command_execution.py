@@ -24,6 +24,7 @@ import csv
 import json
 import math
 import os
+import pathlib
 import re
 import subprocess
 from typing import Any, Dict, List, Optional
@@ -31,6 +32,8 @@ from typing import Any, Dict, List, Optional
 import pytest
 from conftest import EnvironmentConfig, RemoteConfig
 from pytest_helpers import check_file_exists, run_command, run_with_trt_env
+
+from tests.defs.artifacts.store import CacheError
 
 from ..config import ModelType, TaskType, TestConfig
 from .accuracy import check_accuracy_with_dataset
@@ -40,12 +43,12 @@ from .baseline import (MODEL_TEST_METRICS, PERF_HIGHER_IS_BETTER,
                        map_accuracy_result_to_csv, parse_perf_from_output,
                        peak_gpu_memory_is_comparable,
                        promote_baseline_if_better, save_to_baseline)
-from .ci_engine_cache import EngineBundleCache
 from .command_generation import (_uses_spec_decode, generate_build_commands,
                                  generate_e2e_bench_commands,
                                  generate_inference_commands,
                                  generate_kernel_bench_commands,
                                  generate_vlmevalkit_commands)
+from .engine_cache import EngineBundleCache
 
 _ALPAMAYO_DATASET_PLACEHOLDER = "$ALPAMAYO_DATASET_DIR"
 _TRAILING_SPECIAL_TOKEN_RE = re.compile(
@@ -92,12 +95,28 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, '').strip().lower() in ('1', 'true')
 
 
-def _required_spec_decode_perf_columns(config: TestConfig) -> set[str]:
+def _required_spec_decode_perf_columns(config: TestConfig,
+                                       output: str = '') -> set[str]:
     required = set(_SPEC_DECODE_COMMON_PERF_COLUMNS)
     native_mtp = (config.is_mtp
                   and not config.model_name.lower().startswith('gemma-'))
     if (config.is_eagle and not config.is_mtp) or native_mtp:
         required.add(_SPEC_DECODE_DRAFT_PREFILL_COLUMN)
+    # Single-token benchmarks can finish entirely in prefill. Only explicit
+    # zero-iteration summaries prove that proposal/verification never ran.
+    summaries = re.findall(
+        r'=== (?:Eagle|MTP|DFlash|JetSpec|DSpark|SpecDecode) Generation ==='
+        r'(.*?)(?=\n\s*===|\Z)', output, re.DOTALL)
+    counts = [
+        re.findall(r'^\s*Total Iterations:\s*(\d+)\s*$', summary, re.MULTILINE)
+        for summary in summaries
+    ]
+    if counts and all(
+            len(values) == 1 and int(values[0]) == 0 for values in counts):
+        required.difference_update({
+            'spec_decode_draft_proposal_avg_time (ms)',
+            'spec_decode_base_model_verification_avg_time (ms)',
+        })
     return required
 
 
@@ -683,14 +702,27 @@ def check_result_failures(result: Dict[str, Any]) -> None:
         pytest.fail("\n\n".join(failures))
 
 
+def _baseline_comparison_required(config: TestConfig,
+                                  seeded: bool = False) -> bool:
+    """Require a baseline unless the case opts out, the caller opts out, or
+    this run seeded it. An explicit BASELINE_REQUIRED=1 still fails a seeding run."""
+    if not config.baseline_required:
+        return False
+    value = os.environ.get('BASELINE_REQUIRED')
+    if value is None:
+        return not seeded
+    return value.strip().lower() not in ('0', 'false')
+
+
 def check_declared_metrics(config: TestConfig,
                            result: Dict[str, Any],
                            test_func: str,
                            logger=None) -> None:
     """Check YAML-selected metrics against the platform baseline CSV.
 
-    Declared current metrics must be usable. Missing references skip comparison
-    and retain the measured values for optional baseline seeding.
+    The declared metrics must always be produced with usable values. A missing
+    baseline fails unless BASELINE_REQUIRED is explicitly disabled, the case does
+    not require one, or BASELINE_AUTOSAVE=1 seeds it in this run.
     """
     checks = config.metric_checks or {}
     current = map_accuracy_result_to_csv(result)
@@ -703,7 +735,6 @@ def check_declared_metrics(config: TestConfig,
     failures = []
     summaries = []
     measured = []
-    skipped = []
     if baseline is not None:
         entry = baseline.find_by_param(
             config.param_str,
@@ -731,9 +762,6 @@ def check_declared_metrics(config: TestConfig,
                 continue
             measured.append(f"{metric}={actual:.4f}")
             if entry is None:
-                continue
-            if column not in entry:
-                skipped.append(column)
                 continue
             reference = entry.get(column)
             if not isinstance(reference, (int, float)) or reference < 0:
@@ -765,44 +793,30 @@ def check_declared_metrics(config: TestConfig,
                 failures.append(f"REGRESSION {comparison} "
                                 f"[threshold {regression:.0%}]")
 
-    if entry is None or skipped:
-        reason = ('missing_baseline_file'
-                  if baseline is None else 'missing_baseline_entry'
-                  if entry is None else 'missing_baseline_metrics')
-        result['baseline_comparison_skipped'] = {
-            'reason': reason,
-            'missing_baseline': skipped,
-        }
-        result['baseline_comparison_metrics'] = current
-        if logger:
+    if entry is None:
+        missing = ("baseline file is unavailable"
+                   if baseline is None else "baseline entry is missing")
+        seeded = _try_save_baseline(config, test_func, result, logger)
+        if _baseline_comparison_required(config, seeded):
+            failures.append(f"{missing} for [{config.param_str}]")
+        elif logger:
             logger.info(
-                "BASELINE_COMPARISON_DATA=%s",
-                json.dumps(
-                    {
-                        'case': config.param_str,
-                        'current_metrics': current,
-                        'skipped': result['baseline_comparison_skipped'],
-                    },
-                    sort_keys=True))
+                "No baseline for [%s] (%s); reporting measured metrics "
+                "without a regression comparison: %s", config.param_str,
+                missing, ", ".join(measured) or "none")
 
     if logger and summaries:
         logger.info("Model-owned baseline comparison:\n  " +
                     "\n  ".join(summaries))
-    accuracy_columns = {
-        MODEL_TEST_METRICS['accuracy'][metric]
-        for metric in checks.get('accuracy', {}).get('required', [])
-    }
-    if (entry is not None and accuracy_columns
-            and accuracy_columns.issubset(entry)):
+    if entry is not None and "accuracy" in checks:
         result.pop('threshold_failure', None)
     if failures:
         result.setdefault('baseline_regressions', []).extend(failures)
-    _try_save_baseline(config, test_func, result, logger)
 
 
 def _try_save_baseline(config: TestConfig, test_func: str,
-                       result: Dict[str, Any], logger) -> None:
-    """Fill missing baseline cells with a successful current result.
+                       result: Dict[str, Any], logger) -> bool:
+    """Seed the baseline CSV with the current result; return True when written.
 
     Opt-in only: requires BASELINE_AUTOSAVE=1. Without that env var, the
     baseline CSV is treated as read-only during regression runs — missing
@@ -810,25 +824,31 @@ def _try_save_baseline(config: TestConfig, test_func: str,
     not silently polluted by ad-hoc test runs.
     """
     if not _env_flag('BASELINE_AUTOSAVE'):
-        return
+        return False
     csv_path = os.environ.get('BASELINE_CSV', 'logs/baseline.csv')
     if not result.get('success', False):
-        return
-    if result.get('threshold_failure') or result.get('baseline_regressions'):
-        return
+        return False
+    if result.get('threshold_failure'):
+        return False
     try:
         saved = save_to_baseline(csv_path, config.model_type.value, test_func,
                                  config.param_str, result,
                                  _detected_compute_capability(logger))
     except (OSError, csv.Error, UnicodeError) as error:
+        # A failed seeding write is not fatal by itself; the entry stays
+        # unseeded, so the strict missing-baseline policy still applies.
         if logger:
             logger.warning("Baseline update failed for [%s] at %s: %s",
                            config.param_str, csv_path, error)
-        return
-    if saved and logger:
+        return False
+    if not saved:
+        return False
+    if logger:
         logger.info(
-            "Filled missing baseline cells for [%s] in %s (BASELINE_AUTOSAVE=1)",
+            "No baseline entry for [%s]. "
+            "Saved current result to %s (BASELINE_AUTOSAVE=1)",
             config.param_str, csv_path)
+    return True
 
 
 _DEVICE_CONFIG = None
@@ -856,38 +876,25 @@ def _check_baseline_regression(config: TestConfig,
     Returns True if baseline entry was found (regardless of pass/fail).
     When baseline is found, threshold_failure is cleared since baseline takes priority.
     If no baseline exists, the current result is NOT written back unless
-    BASELINE_AUTOSAVE=1 opts in to seeding. Missing baseline files, entries,
-    and speculative metrics are recorded and skipped during comparison.
+    BASELINE_AUTOSAVE=1 opts in to seeding. A missing file or entry fails unless
+    BASELINE_REQUIRED=0 explicitly opts out or this run seeded the entry; a
+    missing required speculative metric fails unless BASELINE_REQUIRED=0.
 
     Args:
         check_perf: only True for benchmark tests; inference skips perf comparison.
     """
     baseline = get_baseline()
-    entry = (baseline.find_by_param(
+    entry = None if baseline is None else baseline.find_by_param(
         config.param_str, test_func, model_type_value=config.model_type.value)
-             if baseline is not None else None)
     if entry is None:
-        reason = 'missing_baseline_file' if baseline is None else 'missing_baseline_entry'
-        current_metrics = map_accuracy_result_to_csv(result)
-        if check_perf:
-            current_metrics.update(
-                parse_perf_from_output(result.get('output', ''),
-                                       _detected_compute_capability(logger)))
-        result['baseline_comparison_skipped'] = {'reason': reason}
-        result['baseline_comparison_metrics'] = current_metrics
+        missing = ("file is unavailable"
+                   if baseline is None else "entry is missing")
         if logger:
-            logger.info("Baseline comparison skipped for [%s]: %s",
-                        config.param_str, reason)
-            logger.info(
-                "BASELINE_COMPARISON_DATA=%s",
-                json.dumps(
-                    {
-                        'case': config.param_str,
-                        'current_metrics': current_metrics,
-                        'skipped': result['baseline_comparison_skipped'],
-                    },
-                    sort_keys=True))
-        _try_save_baseline(config, test_func, result, logger)
+            logger.info("No baseline for [%s] (%s)", config.param_str, missing)
+        seeded = _try_save_baseline(config, test_func, result, logger)
+        if _baseline_comparison_required(config, seeded):
+            result.setdefault('baseline_regressions', []).append(
+                f"Required baseline {missing} for [{config.param_str}]")
         return False
 
     regressions = []
@@ -913,33 +920,20 @@ def _check_baseline_regression(config: TestConfig,
         # only looks at columns in PERF_LOWER/HIGHER_IS_BETTER, so extras
         # (e.g. rouge scores) are naturally ignored.
         current_perf.update(current_acc)
-        if any((config.is_eagle, config.is_mtp, config.is_dflash,
-                config.is_jetspec, config.is_domino, config.is_dspark)):
-            required_metrics = _required_spec_decode_perf_columns(config)
+        if (_baseline_comparison_required(config) and any(
+            (config.is_eagle, config.is_mtp, config.is_dflash,
+             config.is_jetspec, config.is_domino, config.is_dspark))):
+            required_metrics = _required_spec_decode_perf_columns(
+                config, raw_output)
             missing_baseline = sorted(required_metrics - entry.keys())
             missing_current = sorted(required_metrics - current_perf.keys())
-            result['baseline_comparison_skipped'] = {
-                'missing_baseline': missing_baseline,
-                'missing_current': missing_current,
-            }
-            result['baseline_comparison_metrics'] = dict(current_perf)
-            if logger:
-                logger.info(
-                    "BASELINE_COMPARISON_DATA=%s",
-                    json.dumps(
-                        {
-                            'case': config.param_str,
-                            'current_metrics': current_perf,
-                            'skipped': result['baseline_comparison_skipped'],
-                        },
-                        sort_keys=True))
             if missing_baseline:
-                all_summaries.append(
-                    "Speculative comparison skipped for metrics missing from baseline: "
+                regressions.append(
+                    "Required speculative metrics are missing from the baseline: "
                     + ", ".join(missing_baseline))
             if missing_current:
-                all_summaries.append(
-                    "Speculative comparison skipped for metrics missing from current run: "
+                regressions.append(
+                    "Required speculative metrics are missing from the current run: "
                     + ", ".join(missing_current))
         if current_perf:
             is_spec_decode = any(
@@ -970,10 +964,8 @@ def _check_baseline_regression(config: TestConfig,
             logger.warning("Baseline regressions detected:\n  " +
                            "\n  ".join(regressions))
 
-    if current_acc and all(column in entry for column in current_acc):
-        result.pop('threshold_failure', None)
-
-    _try_save_baseline(config, test_func, result, logger)
+    # Baseline found → it takes priority, discard static threshold result
+    result.pop('threshold_failure', None)
 
     # Optional auto-promote: PROMOTE_BASELINE=1 overwrites baseline cells
     # where the current run is >1% better.
@@ -996,7 +988,11 @@ def _get_arg_value(cmd: List[str], name: str) -> Optional[str]:
 
 def _llm_build_engine_candidates(cmd: List[str],
                                  default: List[str]) -> List[str]:
-    """Per-rank engine name for a tensor-parallel build, else the default."""
+    """Engine name llm_build writes for ``cmd``, matching the builder."""
+    if "--specDraft" in cmd or "--eagleDraft" in cmd:
+        return ["spec_draft.engine"]
+    if "--specBase" in cmd or "--eagleBase" in cmd:
+        return ["spec_base.engine"]
     tp_size = int(_get_arg_value(cmd, "tpSize") or 1)
     tp_rank = int(_get_arg_value(cmd, "tpRank") or 0)
     if tp_size <= 1:
@@ -1004,10 +1000,9 @@ def _llm_build_engine_candidates(cmd: List[str],
     return [f"llm_world{tp_size}_rank{tp_rank}.engine"]
 
 
-def execute_build_test(
-        config: TestConfig, executable_files: Dict[str, str],
-        remote_config: Optional[RemoteConfig], logger,
-        env_config: Optional[EnvironmentConfig]) -> Dict[str, Any]:
+def execute_build_test(config: TestConfig, executable_files: Dict[str, str],
+                       remote_config: Optional[RemoteConfig], logger,
+                       env_config: EnvironmentConfig) -> Dict[str, Any]:
     """Execute build test for any model type"""
 
     # Generate all build commands
@@ -1022,14 +1017,32 @@ def execute_build_test(
             return run_with_trt_env(command, remote_config, timeout, logger,
                                     env_config)
 
-        if env_config and env_config.trt_package_dir:
+        if env_config.trt_package_dir:
             trtexec_path = os.path.join(env_config.trt_package_dir, 'bin',
                                         'trtexec')
+    settings = env_config.cache
+    store = None
+    if settings.mode != "off":
+        try:
+            store = settings.factory.create(
+                pathlib.Path(config.get_engine_base_dir()).parent,
+                remote_config is not None)
+        except (CacheError, OSError) as error:
+            if logger:
+                logger.warning("Engine cache storage unavailable: %s", error)
+            settings = settings.model_copy(update={"mode": "off"})
     engine_cache = EngineBundleCache(config,
                                      commands,
+                                     settings,
+                                     store,
+                                     env_config.cuda_version,
+                                     env_config.trt_version,
+                                     env_config.trt_rtx_version,
+                                     env_config.lunowud,
                                      logger,
                                      remote_runner=remote_runner,
-                                     trtexec_path=trtexec_path)
+                                     trtexec_path=trtexec_path,
+                                     recorder=env_config.telemetry.recorder())
     if engine_cache.restore_bundle():
         return {
             'success': True,
@@ -1064,7 +1077,8 @@ def execute_build_test(
         engine_dir = next((arg.split('=', 1)[1]
                            for arg in cmd if arg.startswith('--engineDir=')),
                           None)
-        engines_before = _engine_files(engine_dir) if cache_enabled else set()
+        engines_before = (_engine_files(engine_dir) if cache_enabled
+                          and remote_config is None else set())
         if engine_dir and not cache_enabled:
             skip = False
             for engine_filename in engine_candidates:
@@ -1094,14 +1108,23 @@ def execute_build_test(
                 'test_type': TaskType.BUILD.value
             }
 
-        if (cache_enabled and engine_dir
-                and not _engine_files(engine_dir) - engines_before):
-            return {
-                'success': False,
-                'error': f"{task_name} produced no TensorRT engine",
-                'output': '\n'.join(all_outputs),
-                'test_type': TaskType.BUILD.value
-            }
+        if cache_enabled and engine_dir:
+            if remote_config is not None:
+                # The host's NFS directory cache can lag the remote builder.
+                engine_created = any(
+                    check_file_exists(os.path.join(engine_dir, name),
+                                      remote_config, logger)
+                    for name in engine_candidates)
+            else:
+                engine_created = bool(
+                    _engine_files(engine_dir) - engines_before)
+            if not engine_created:
+                return {
+                    'success': False,
+                    'error': f"{task_name} produced no TensorRT engine",
+                    'output': '\n'.join(all_outputs),
+                    'test_type': TaskType.BUILD.value
+                }
 
     if engine_cache is not None and engine_cache.enabled:
         engine_cache.publish_bundle()
@@ -1291,6 +1314,7 @@ def execute_inference_test(
                 'output': '\n'.join(all_outputs),
                 'test_type': TaskType.INFERENCE.value
             }
+
 
     # Calculate metrics based on dataset type
     final_result = {

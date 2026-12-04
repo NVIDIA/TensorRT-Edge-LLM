@@ -77,6 +77,12 @@ and action models on NVIDIA edge platforms.
 
 .. toctree::
    :maxdepth: 2
+   :caption: Tech Blogs
+
+   user_guide/tech_blogs/speculative-decoding-method-comparison.md
+
+.. toctree::
+   :maxdepth: 2
    :caption: Software Design
 
    developer_guide/software-design/checkpoint-export.md

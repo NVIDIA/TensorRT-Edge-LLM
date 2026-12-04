@@ -69,7 +69,8 @@ def _compatible_tokenizer_assets():
                 "byte_fallback": True,
                 "merges": ["a b"],
                 "vocab": {
-                    f"token_{token_id}": token_id
+                    _SPECIAL_TOKENS.get(token_id, f"token_{token_id}"):
+                    token_id
                     for token_id in range(262144)
                 },
             },
@@ -109,3 +110,14 @@ def create_conversion_paths(tmp_path):
     for name, value in _TOKENIZER_ASSETS.items():
         (tokenizer / name).write_text(value, encoding="utf-8")
     return checkpoint, tokenizer, tmp_path / "output"
+
+
+def reference_variant(variant=None):
+    """Bind public-model tokenizer metadata for converter contract fixtures."""
+    from experimental.checkpoint_converters.models.gemma4 import tokenizer
+    from experimental.checkpoint_converters.models.gemma4 import \
+        variant as variants
+    spec = variant or variants.E2B_IT_VARIANT
+    metadata = tokenizer.ModelTokenizer.from_assets(
+        _compatible_tokenizer_assets())
+    return spec.with_tokenizer(metadata, metadata.vocab_size)

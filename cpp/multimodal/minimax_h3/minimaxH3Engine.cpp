@@ -20,6 +20,7 @@
 #include "common/checkMacros.h"
 #include "common/logger.h"
 #include "common/trtInterop.h"
+#include "runtime/exec/trtEngineExecutor.h"
 
 #include <filesystem>
 #include <fstream>
@@ -52,7 +53,7 @@ MiniMaxH3Engine::MiniMaxH3Engine(std::string const& artifactDir, std::string con
     setNonBlockingAuxStreams(mContext.get(), mEngine.get(), mAuxStreams);
     if (mWeights.size() > 0)
     {
-        mWeights.bindToContext(*mEngine, *mContext, mComponent);
+        bindExternalWeights(mWeights, *mEngine, *mContext, mComponent);
     }
     LOG_INFO("Loaded MiniMax-H3 %s engine (%zu checkpoint weights, context memory %.1f MiB)", mComponent.c_str(),
         mWeights.size(), static_cast<double>(mEngine->getDeviceMemorySizeV2()) / (1024.0 * 1024.0));

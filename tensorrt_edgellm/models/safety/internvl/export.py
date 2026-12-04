@@ -67,50 +67,78 @@ def _load_visual_weights(model_dir: Path) -> dict:
         weights.update({
             key: value
             for key, value in tensors.items()
-            if key.startswith(("vision_model.", "mlp1.", "vision_tower.",
-                               "multi_modal_projector."))
+            if key.removeprefix("model.").startswith((
+                "vision_model.", "mlp1.", "vision_tower.",
+                "multi_modal_projector."))
         })
-    if any(key.startswith("vision_tower.") for key in weights):
-        weights = _map_hf_visual_weights(weights)
     return weights
 
 
+def _map_hf_visual_name(name: str) -> str:
+    name = name.removeprefix("model.")
+    if name.startswith("multi_modal_projector."):
+        part, separator, suffix = name[len("multi_modal_projector."
+                                           ):].partition(".")
+        projector = {"layer_norm": "0", "linear_1": "1", "linear_2": "3"}
+        return f"mlp1.{projector[part]}{separator}{suffix}"
+    if not name.startswith("vision_tower."):
+        return name
+    name = name.replace("vision_tower.", "vision_model.", 1)
+    for source, target in (
+        ("embeddings.cls_token", "embeddings.class_embedding"),
+        ("embeddings.patch_embeddings.projection.",
+         "embeddings.patch_embedding."),
+        ("embeddings.position_embeddings", "embeddings.position_embedding"),
+        ("encoder.layer.", "encoder.layers."),
+        (".attention.projection_layer", ".attn.proj"),
+        (".attention.", ".attn."),
+        (".layernorm_before", ".norm1"),
+        (".layernorm_after", ".norm2"),
+        (".lambda_1", ".ls1"),
+        (".lambda_2", ".ls2"),
+    ):
+        name = name.replace(source, target)
+    return name
+
+
+def _visual_model_config(model_config, weights: dict):
+    from .... import config as config_module
+
+    # Resolve exclusions and mixed precision in the checkpoint namespace before
+    # renaming modules; wildcard exclusions need not survive a name translation.
+    overrides = {}
+    for key in weights:
+        if not key.endswith(".weight"):
+            continue
+        source_name = key[:-len(".weight")]
+        name = config_module._normalize_module_name(source_name)
+        quant_type = config_module.module_quant_type(name, model_config)
+        if (source_name + ".weight_scale" not in weights
+                and name not in model_config.quant.layer_overrides):
+            quant_type = "fp16"
+        overrides[_map_hf_visual_name(name)] = quant_type
+    return dataclasses.replace(model_config,
+                               quant=dataclasses.replace(
+                                   model_config.quant,
+                                   excluded=[],
+                                   layer_overrides=overrides))
+
+
 def _map_hf_visual_weights(weights: dict) -> dict:
-    import torch
 
     mapped = {}
     qkv_groups = {}
-    projector = {"layer_norm": "0", "linear_1": "1", "linear_2": "3"}
     for key, tensor in weights.items():
-        if tensor.dtype not in (torch.float16, torch.bfloat16, torch.float32):
-            raise ValueError(
-                "Native HF Safety visual loading requires unquantized weights")
-        if key.startswith("multi_modal_projector."):
-            name, suffix = key[len("multi_modal_projector."):].split(".", 1)
-            mapped[f"mlp1.{projector[name]}.{suffix}"] = tensor
-            continue
-        name = key[len("vision_tower."):]
         match = re.fullmatch(
-            r"encoder\.layer\.(\d+)\.attention\.([qkv])_proj\.(weight|bias)",
-            name)
+            r"vision_tower\.encoder\.layer\.(\d+)\.attention\.([qkv])_proj\.(weight|bias)",
+            key.removeprefix("model."))
         if match:
             layer, projection, suffix = match.groups()
             qkv_groups.setdefault((layer, suffix), set()).add(projection)
-            mapped[
-                f"vision_model.encoder.layers.{layer}.attn.{projection}_proj.{suffix}"] = tensor
-            continue
-        name = name.replace("embeddings.cls_token",
-                            "embeddings.class_embedding")
-        name = name.replace("embeddings.patch_embeddings.projection.",
-                            "embeddings.patch_embedding.")
-        name = name.replace("embeddings.position_embeddings",
-                            "embeddings.position_embedding")
-        name = name.replace("encoder.layer.", "encoder.layers.")
-        name = name.replace(".attention.projection_layer.", ".attn.proj.")
-        name = name.replace(".layernorm_before.", ".norm1.")
-        name = name.replace(".layernorm_after.", ".norm2.")
-        name = name.replace(".lambda_1", ".ls1").replace(".lambda_2", ".ls2")
-        mapped[f"vision_model.{name}"] = tensor
+        name = _map_hf_visual_name(key)
+        if name in mapped:
+            raise ValueError(f"Duplicate Safety visual tensor: {name}")
+        mapped[name] = tensor
     for (layer, suffix), projections in qkv_groups.items():
         if projections != {"q", "k", "v"}:
             raise ValueError(f"Incomplete HF visual QKV at layer {layer}")
@@ -120,7 +148,7 @@ def _map_hf_visual_weights(weights: dict) -> dict:
 def _normalize_hf_visual_config(config: dict) -> dict:
     config = dict(config, vision_config=dict(config["vision_config"]))
     vision = config["vision_config"]
-    if (config.get("quantization_config") or vision.get("use_qk_norm", False)
+    if (vision.get("use_qk_norm", False)
             or config.get("projector_hidden_act", "gelu") != "gelu"
             or not vision.get("attention_bias", True)
             or not vision.get("use_mean_pooling", True)
@@ -142,14 +170,13 @@ def _export_visual(model_dir: Path, output_dir: Path, config: dict,
                    model_config, image_token_id) -> None:
     import torch
 
-    from .... import config as config_module
     from .. import onnx_export
     from . import modeling_visual, onnx_translation
 
     weights = _load_visual_weights(model_dir)
-    if not any(key.endswith(".weight_scale") for key in weights):
-        model_config = dataclasses.replace(model_config,
-                                           quant=config_module.QuantConfig())
+    model_config = _visual_model_config(model_config, weights)
+    if config.get("model_type") == "internvl":
+        weights = _map_hf_visual_weights(weights)
     model = modeling_visual.build_internvl_visual(config,
                                                   weights,
                                                   model_config,
@@ -193,6 +220,30 @@ def _export_visual(model_dir: Path, output_dir: Path, config: dict,
                 json.dump(image_processor, stream, indent=2)
 
 
+def _write_llm_runtime_config(model_dir: Path, llm_dir: Path, config: dict,
+                              image_token_id) -> None:
+    config_path = llm_dir / "config.json"
+    with config_path.open() as stream:
+        llm_config = json.load(stream)
+    if image_token_id is not None:
+        llm_config["image_token_id"] = image_token_id
+    if config["model_type"] == "internvl_chat":
+        import transformers
+
+        # The original chat provider stops at the tokenizer's conversation EOS,
+        # not the nested decoder's base-model EOS.
+        tokenizer = transformers.AutoTokenizer.from_pretrained(
+            str(model_dir), local_files_only=True, trust_remote_code=False)
+        if (tokenizer.eos_token_id is None
+                or tokenizer.eos_token_id == tokenizer.unk_token_id
+                or not 0 <= tokenizer.eos_token_id < llm_config["vocab_size"]):
+            raise ValueError(
+                "InternVL chat tokenizer requires a valid EOS token")
+        llm_config["eos_token_id"] = [tokenizer.eos_token_id]
+    with config_path.open("w") as stream:
+        json.dump(llm_config, stream, indent=2)
+
+
 def export_model(model_dir: Path,
                  output_dir: Path,
                  config: dict,
@@ -224,13 +275,7 @@ def export_model(model_dir: Path,
         translation_table=onnx_translation.get_custom_translation_table())
     del model
     image_token_id = _image_token_id(model_dir, config)
-    if image_token_id is not None:
-        config_path = llm_dir / "config.json"
-        with config_path.open() as stream:
-            llm_config = json.load(stream)
-        llm_config["image_token_id"] = image_token_id
-        with config_path.open("w") as stream:
-            json.dump(llm_config, stream, indent=2)
+    _write_llm_runtime_config(model_dir, llm_dir, config, image_token_id)
     if not skip_visual:
         _export_visual(model_dir, output_dir / "visual", config, model_config,
                        image_token_id)

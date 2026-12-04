@@ -126,16 +126,16 @@ TEST_F(LayerDebuggerForcedRows, DumpsNonContiguousResidentRowsInExecutionOrder)
 
     constexpr int32_t maxSlots = 3;
     rt::HybridCacheManager::Config config{};
-    config.layerTypes = {rt::HybridCacheManager::LayerType::kMamba, rt::HybridCacheManager::LayerType::kAttention};
+    config.layerIsAttention = {false, true};
     config.kvConfig
         = rt::KVCacheManager::Config{1, maxSlots, 32, {rt::KVLayerConfig{1, 64}}, trt_edgellm::DataType::kHALF};
-    config.mambaConfig.numRecurrentLayers = 1;
-    config.mambaConfig.maxBatchSize = maxSlots;
-    config.mambaConfig.recurrentStateNumHeads = 1;
-    config.mambaConfig.recurrentStateHeadDim = 1;
-    config.mambaConfig.recurrentStateSize = 2;
-    config.mambaConfig.convDim = 2;
-    config.mambaConfig.convKernel = 2;
+    config.recurrentConfig.numRecurrentLayers = 1;
+    config.recurrentConfig.maxBatchSize = maxSlots;
+    config.recurrentConfig.recurrentStateNumHeads = 1;
+    config.recurrentConfig.recurrentStateHeadDim = 1;
+    config.recurrentConfig.recurrentStateSize = 2;
+    config.recurrentConfig.convDim = 2;
+    config.recurrentConfig.convKernel = 2;
     config.maxBatchSize = maxSlots;
     rt::HybridCacheManager cacheManager(config, stream);
     rt::KVPageTable pageTable(maxSlots, /*maxPagesPerSeq=*/1, /*numPages=*/maxSlots);
@@ -224,6 +224,73 @@ TEST_F(LayerDebuggerForcedRows, DumpsNonContiguousResidentRowsInExecutionOrder)
     ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 }
 
+// Given a hybrid stack whose cache-bearing layers are interleaved with a standalone MLP/MoE layer
+//   (recurrent @0, bare MLP @1, attention @2) -- the Nemotron-H "M-M-" shape.
+// When the debugger dumps the per-layer states,
+// Then the dumped layers are renumbered densely over only the state-bearing layers: the attention
+//   layer is named layer_1 (its dense position after the bare MLP is skipped), not layer_2 (its
+//   absolute decoder index), so the engine dump lines up with golden_layer_dump.py, whose keys skip
+//   MLP/MoE layers. Absolute numbering here would desync the two sides and mispair every later layer.
+TEST_F(LayerDebuggerForcedRows, RenumbersDumpedLayersDenselyAcrossAStandaloneMlpLayer)
+{
+    trt_edgellm::test::setEnv("EDGELLM_DUMP_LOGITS_KVCACHE_LAYERS", "3");
+    cudaStream_t stream{};
+    ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+
+    constexpr int32_t maxSlots = 3;
+    rt::HybridCacheManager::Config config{};
+    config.layerIsAttention = {false, false, true};
+    config.layerIsRecurrent = {true, false, false};
+    config.kvConfig
+        = rt::KVCacheManager::Config{1, maxSlots, 32, {rt::KVLayerConfig{1, 64}}, trt_edgellm::DataType::kHALF};
+    config.recurrentConfig.numRecurrentLayers = 1;
+    config.recurrentConfig.maxBatchSize = maxSlots;
+    config.recurrentConfig.recurrentStateNumHeads = 1;
+    config.recurrentConfig.recurrentStateHeadDim = 1;
+    config.recurrentConfig.recurrentStateSize = 2;
+    config.recurrentConfig.convDim = 2;
+    config.recurrentConfig.convKernel = 2;
+    config.maxBatchSize = maxSlots;
+    rt::HybridCacheManager cacheManager(config, stream);
+    rt::KVPageTable pageTable(maxSlots, /*maxPagesPerSeq=*/1, /*numPages=*/maxSlots);
+    pageTable.setIdentity();
+
+    rt::Tensor logits({2, 4}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "logits");
+    CUDA_CHECK(cudaMemsetAsync(logits.rawPointer(), 0, logits.getMemoryCapacity(), stream));
+    auto debugger = rt::LayerDebugger::fromEnv();
+    ASSERT_NE(debugger, nullptr);
+    std::vector<rt::ResidentRef> const residents{{0, 1}, {2, 1}};
+    debugger->dumpRound(
+        cacheManager, pageTable, /*swaPageTable=*/nullptr, logits, {1, 1}, {0, 2}, residents, nullptr, 2, stream);
+    debugger->flush(stream);
+
+    std::filesystem::path dump;
+    for (auto const& entry : std::filesystem::directory_iterator(mDir))
+    {
+        if (entry.path().extension() == ".safetensors")
+        {
+            dump = entry.path();
+        }
+    }
+    ASSERT_FALSE(dump.empty());
+    std::vector<rt::Tensor> tensors;
+    ASSERT_TRUE(rt::safetensors::loadSafetensors(dump, tensors, stream));
+    auto hasTensor = [&](std::string const& name) {
+        return std::any_of(tensors.begin(), tensors.end(),
+            [&](rt::Tensor const& tensor) { return tensor.getName().find(name) != std::string::npos; });
+    };
+
+    EXPECT_TRUE(hasTensor("layer_0.recurrent_state")) << "the recurrent layer keeps dense index 0";
+    EXPECT_TRUE(hasTensor("layer_1.kv")) << "the attention layer takes the next dense index after the bare "
+                                            "MLP is skipped, not its absolute index 2";
+    EXPECT_FALSE(hasTensor("layer_2.kv")) << "absolute numbering would desync the engine dump from the golden, "
+                                             "whose keys skip the MLP layer";
+    EXPECT_FALSE(hasTensor("layer_1.recurrent_state")) << "the bare MLP layer consumes no dense index and dumps "
+                                                          "no state";
+
+    ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
 TEST_F(LayerDebuggerForcedRows, DumpsFullAndReducedKvLayersThroughTheirOwnNonIdentityPageTables)
 {
     trt_edgellm::test::setEnv("EDGELLM_DUMP_LOGITS_KVCACHE_LAYERS", "2");
@@ -236,7 +303,7 @@ TEST_F(LayerDebuggerForcedRows, DumpsFullAndReducedKvLayersThroughTheirOwnNonIde
     int32_t const swaPages = static_cast<int32_t>(rt::computeMinimumSwaPoolPages(maxSlots, rt::kTOKENS_PER_PAGE));
 
     rt::HybridCacheManager::Config config{};
-    config.layerTypes = {rt::HybridCacheManager::LayerType::kAttention, rt::HybridCacheManager::LayerType::kAttention};
+    config.layerIsAttention = {true, true};
     config.kvConfig = rt::KVCacheManager::Config{/*.numAttentionLayers=*/2,
         /*.maxBatchSize=*/maxSlots,
         /*.maxSequenceLength=*/maxSequenceLength,
@@ -245,8 +312,8 @@ TEST_F(LayerDebuggerForcedRows, DumpsFullAndReducedKvLayersThroughTheirOwnNonIde
         /*.numPages=*/fullPages,
         /*.numSwaPages=*/swaPages,
         /*.useBoundedSwaKVCache=*/true};
-    config.mambaConfig.numRecurrentLayers = 0;
-    config.mambaConfig.maxBatchSize = maxSlots;
+    config.recurrentConfig.numRecurrentLayers = 0;
+    config.recurrentConfig.maxBatchSize = maxSlots;
     config.maxBatchSize = maxSlots;
     rt::HybridCacheManager cacheManager(config, stream);
 

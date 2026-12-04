@@ -19,11 +19,13 @@
 
 #include "profiling/requestProfiler.h"
 #include "runtime/llmRuntimeUtils.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -144,15 +146,6 @@ void emitChunk(DecodingInferenceContext& context, int32_t row, tokenizer::Tokeni
 //! only that token (logprob 0) followed by filler entries with a negative id, which are left out.
 std::vector<LogprobEntry> logprobEntriesForStep(
     LogprobsSlot const& slot, int32_t step, int32_t topK, tokenizer::Tokenizer const& tokenizer);
-
-//! Fires `context.onTokenGenerated` for every token @p row appended since its previous callback
-//! emission. The seated prefill runs it for its one slot, so a sequence's first token reaches the
-//! callback the way every later one does.
-void emitTokenCallbackForSlot(DecodingInferenceContext& context, int32_t row);
-
-//! The batch form: every slot, in slot order. Speculative decoders and DiffusionGemma can accept
-//! more than one token in a single decode iteration.
-void emitTokenCallbacks(DecodingInferenceContext& context);
 
 /*! @brief Result of applyStopStringMatch. */
 struct StopMatchOutcome
@@ -336,29 +329,55 @@ struct VideoChunk
     int32_t fps{0};
 };
 
+//! The buffer of a chunk that MediaStreamChannel hands out through takeBuffer() and takes back through recycle()
+//! and rearm().
+inline std::string& chunkPayload(AudioChunk& chunk) noexcept
+{
+    return chunk.pcm16;
+}
+
+inline std::string& chunkPayload(VideoChunk& chunk) noexcept
+{
+    return chunk.rgb8;
+}
+
 //! Thread-safe MPSC queue carrying media chunks from a pipeline stage to a
 //! single consumer. push()/finish() are public (unlike StreamChannel's
 //! friend-guarded producer API) because producers are pipeline callbacks
 //! composed outside the runtime.
+//!
+//! A channel built with a depth queues that many chunks and keeps that many recycled payload buffers without
+//! allocating, so a producer that fills takeBuffer() and a consumer that recycle()s every chunk it pops stream
+//! off the heap once the buffers have grown to the largest chunk. The queue grows rather than hold up a producer
+//! that runs ahead of its consumer.
 template <typename Chunk>
 class MediaStreamChannel
 {
 public:
+    MediaStreamChannel() = default;
+
+    explicit MediaStreamChannel(size_t depth)
+        : mRing(depth)
+    {
+        mSpare.reserve(depth);
+    }
+
     //! Blocking pop; nullopt on timeout or terminal wake — combine with
     //! isFinished()/isCancelled(). A zero timeout is a non-blocking pop.
     std::optional<Chunk> waitPop(std::chrono::milliseconds timeout)
     {
         std::unique_lock<std::mutex> lock(mMutex);
         mCv.wait_for(lock, timeout, [this] {
-            return !mPending.empty() || mFinished.load(std::memory_order_acquire)
+            return mCount > 0 || mFinished.load(std::memory_order_acquire)
                 || mCancelled.load(std::memory_order_acquire);
         });
-        if (mPending.empty())
+        if (mCount == 0)
         {
             return std::nullopt;
         }
-        Chunk chunk = std::move(mPending.front());
-        mPending.pop_front();
+        Chunk chunk = std::move(mRing[mHead]);
+        mHead = (mHead + 1) % mRing.size();
+        --mCount;
         return chunk;
     }
 
@@ -372,43 +391,172 @@ public:
         return mCancelled.load(std::memory_order_acquire);
     }
 
-    //! Wakes a blocked waitPop; producers observe it via isCancelled().
+    //! Wakes a blocked waitPop and runs the onCancel hook; producers observe it via isCancelled().
     void cancel() noexcept
     {
         mCancelled.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            if (mOnCancel)
+            {
+                mOnCancel();
+            }
+        }
         mCv.notify_all();
+    }
+
+    //! Runs on cancel() under the channel lock, or at once if the channel is already cancelled, and may run
+    //! more than once. Clearing it waits out a call in progress. It must not throw or call into the channel.
+    void onCancel(std::function<void()> hook)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mOnCancel = std::move(hook);
+        if (mOnCancel && mCancelled.load(std::memory_order_acquire))
+        {
+            mOnCancel();
+        }
     }
 
     void push(Chunk chunk)
     {
         {
             std::lock_guard<std::mutex> lock(mMutex);
-            mPending.push_back(std::move(chunk));
+            if (mCount == mRing.size())
+            {
+                growRing();
+            }
+            mRing[(mHead + mCount) % mRing.size()] = std::move(chunk);
+            ++mCount;
         }
         mCv.notify_all();
     }
 
-    //! Idempotent end-of-stream marker.
-    void finish() noexcept
+    //! A buffer of @p bytes for a chunk's payload: one the consumer recycled when there is one, so its contents
+    //! are stale.
+    std::string takeBuffer(size_t bytes)
     {
-        mFinished.store(true, std::memory_order_release);
+        std::string buffer;
+        size_t largest = bytes;
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mLargestBuffer = std::max(mLargestBuffer, bytes);
+            largest = mLargestBuffer;
+            if (!mSpare.empty())
+            {
+                buffer = std::move(mSpare.back());
+                mSpare.pop_back();
+            }
+        }
+        if (buffer.capacity() < bytes)
+        {
+            // Replaced rather than grown, so nothing stale is copied and the size is exact; the largest chunk so
+            // far sets it, so this buffer does not have to be replaced again for a later chunk.
+            std::string replacement;
+            replacement.reserve(largest);
+            buffer.swap(replacement);
+        }
+        buffer.resize(bytes);
+        return buffer;
+    }
+
+    //! Hands a popped chunk's buffer back for takeBuffer(). It is freed instead when the channel already keeps
+    //! as many as its depth, or when it is smaller than the largest chunk so far, as an empty chunk's is:
+    //! takeBuffer() would only replace it.
+    void recycle(std::string buffer)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        keep(buffer);
+    }
+
+    //! Readies a finished or cancelled channel for another stream: whatever is still queued is dropped, its
+    //! buffers recycled, and the onCancel hook cleared. Only between streams, while nothing produces into the
+    //! channel or consumes from it.
+    void rearm()
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        while (mCount > 0)
+        {
+            keep(chunkPayload(mRing[mHead]));
+            mHead = (mHead + 1) % mRing.size();
+            --mCount;
+        }
+        mHead = 0;
+        mOnCancel = nullptr;
+        mReason.store(FinishReason::kNotFinished, std::memory_order_release);
+        mFinished.store(false, std::memory_order_release);
+        mCancelled.store(false, std::memory_order_release);
+    }
+
+    //! Idempotent end-of-stream marker: the first reason stands.
+    void finish(FinishReason reason = FinishReason::kEndId) noexcept
+    {
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            if (mFinished.load(std::memory_order_relaxed))
+            {
+                return;
+            }
+            mReason.store(reason, std::memory_order_release);
+            mFinished.store(true, std::memory_order_release);
+        }
         mCv.notify_all();
     }
 
+    //! kNotFinished until finish().
+    FinishReason finishReason() const noexcept
+    {
+        return mReason.load(std::memory_order_acquire);
+    }
+
 private:
+    //! recycle() with the lock held. A string no larger than a default-constructed one has no heap storage.
+    void keep(std::string& buffer)
+    {
+        if (mSpare.size() < mSpare.capacity() && buffer.capacity() >= mLargestBuffer
+            && buffer.capacity() > std::string().capacity())
+        {
+            mSpare.push_back(std::move(buffer));
+        }
+    }
+
+    //! Doubles the ring, keeping the queued chunks in order. Called with the lock held.
+    void growRing()
+    {
+        std::vector<Chunk> grown(std::max<size_t>(2 * mRing.size(), 4));
+        for (size_t index = 0; index < mCount; ++index)
+        {
+            grown[index] = std::move(mRing[(mHead + index) % mRing.size()]);
+        }
+        mRing = std::move(grown);
+        mHead = 0;
+    }
+
     mutable std::mutex mMutex;
     std::condition_variable mCv;
-    std::deque<Chunk> mPending;
+    //! Queued chunks, the oldest at mHead. A ring, so a steady stream reuses its slots.
+    std::vector<Chunk> mRing;
+    size_t mHead{0};
+    size_t mCount{0};
+    //! Buffers the consumer recycled; its capacity, fixed at construction, bounds how many are kept.
+    std::vector<std::string> mSpare;
+    size_t mLargestBuffer{0};
     std::atomic<bool> mFinished{false};
+    std::atomic<FinishReason> mReason{FinishReason::kNotFinished};
     std::atomic<bool> mCancelled{false};
+    std::function<void()> mOnCancel;
 };
 
+// Classes rather than aliases, so that headers can forward-declare them.
 class AudioStreamChannel final : public MediaStreamChannel<AudioChunk>
 {
+public:
+    using MediaStreamChannel<AudioChunk>::MediaStreamChannel;
 };
 
 class VideoStreamChannel final : public MediaStreamChannel<VideoChunk>
 {
+public:
+    using MediaStreamChannel<VideoChunk>::MediaStreamChannel;
 };
 
 /*!

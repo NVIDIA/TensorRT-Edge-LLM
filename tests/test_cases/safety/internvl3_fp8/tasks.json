@@ -1,0 +1,9 @@
+{
+  "red-panda-label": {"answers": ["red panda"]},
+  "giant-panda-label": {"answers": ["giant panda"]},
+  "dog-label": {"answers": ["dog"]},
+  "beach-caption": {
+    "required_any": [["woman", "person"], ["dog", "golden retriever"], ["beach", "sand", "shore"]],
+    "forbidden": ["cat", "snow", "skiing"]
+  }
+}

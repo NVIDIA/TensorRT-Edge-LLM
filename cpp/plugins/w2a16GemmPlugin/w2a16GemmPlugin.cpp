@@ -16,6 +16,7 @@
  */
 
 #include "w2a16GemmPlugin.h"
+#include "common/cudaUtils.h"
 #include "common/logger.h"
 #include "kernels/gemm/w2a16_cutedsl/cuteDslW2A16GemmRunner.h"
 #include <NvInfer.h>
@@ -33,7 +34,7 @@ namespace
 {
 constexpr char const* kPLUGIN_NAME = "W2A16GemmPlugin";
 constexpr char const* kPLUGIN_VERSION = "1";
-constexpr int32_t kMAX_M = 32768;
+constexpr int32_t kMAX_M = 65536; //!< The runner's admission bound (cuteDslW2A16GemmRunner.h).
 constexpr int32_t kNB_INPUTS = 4;
 constexpr int32_t kOUT_OUTPUT = kNB_INPUTS;
 
@@ -119,9 +120,10 @@ W2A16GemmPlugin::W2A16GemmPlugin(std::string const& name, PluginFieldCollection 
 void W2A16GemmPlugin::validateAttributes() const
 {
 #if defined(CUTE_DSL_W2A16_GEMM_ENABLED)
-    if (!CuteDslW2A16GemmRunner::canImplement(1, mGemmN, mGemmK, 121, 48))
+    if (!CuteDslW2A16GemmRunner::canImplement(1, mGemmN, mGemmK, getSMVersion()))
     {
-        throw std::invalid_argument("W2A16GemmPlugin requires N%8=0, N<=4194240 and K%256=0");
+        throw std::invalid_argument(
+            "W2A16GemmPlugin requires N%8=0, N<=4194240, K%256=0 and a GPU the W2A16 GEMM artifact was built for");
     }
 #else
     throw std::runtime_error("W2A16GemmPlugin requires ENABLE_CUTE_DSL=w2a16_gemm");
@@ -298,9 +300,9 @@ size_t W2A16GemmPlugin::getWorkspaceSize(DynamicPluginTensorDesc const* inputs, 
 #if defined(CUTE_DSL_W2A16_GEMM_ENABLED)
     if (inputs && nbInputs == kNB_INPUTS && nbOutputs == 1)
     {
-        // Scratch is not monotonic in M: split-K disappears once the grid reaches 48 CTAs.
+        // Scratch is not monotonic in M (split-K serves the small-M routes): take the maximum over the profile.
         int32_t const maxRows = getTokenCount(inputs[0].max);
-        for (int32_t m = 1; m <= std::min(maxRows, 48 * 16); ++m)
+        for (int32_t m = 1; m <= maxRows; ++m)
         {
             bytes = std::max(bytes, CuteDslW2A16GemmRunner::getWorkspaceSize(m, mGemmN, mGemmK));
         }

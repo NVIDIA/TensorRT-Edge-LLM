@@ -37,12 +37,11 @@ namespace
 HybridCacheManager::Config makeHybridConfig()
 {
     HybridCacheManager::Config config;
-    config.layerTypes = {HybridCacheManager::LayerType::kAttention, HybridCacheManager::LayerType::kMamba,
-        HybridCacheManager::LayerType::kAttention, HybridCacheManager::LayerType::kMamba};
+    config.layerIsAttention = {true, false, true, false};
     config.kvConfig = KVCacheManager::Config{/*.numAttentionLayers=*/2, /*.maxBatchSize=*/2,
         /*.maxSequenceLength=*/256, /*.layerConfigs=*/{KVLayerConfig{2, 4}, KVLayerConfig{1, 8}},
         /*.kvCacheType=*/DataType::kHALF, /*.numPages=*/8};
-    config.mambaConfig = MambaCacheManager::Config{/*.numRecurrentLayers=*/2, /*.maxBatchSize=*/2,
+    config.recurrentConfig = RecurrentCommitPolicy::Config{/*.numRecurrentLayers=*/2, /*.maxBatchSize=*/2,
         /*.recurrentStateNumHeads=*/2, /*.recurrentStateHeadDim=*/3, /*.recurrentStateSize=*/4,
         /*.convDim=*/5, /*.convKernel=*/6, /*.maxIntermediateSeqLen=*/0,
         /*.recurrentStateType=*/DataType::kHALF, /*.convStateType=*/DataType::kHALF};
@@ -67,6 +66,59 @@ TEST(HybridSnapshotStorageTests, ReportsExactBytesPerSlot)
     HybridCacheManager::Config const config = makeHybridConfig();
     EXPECT_EQ(HybridSnapshotStorage::recurrentBytesPerSlot(config), 216U);
     EXPECT_EQ(HybridSnapshotStorage::partialKvBytesPerSlot(config.kvConfig), 8192U);
+}
+
+// Given two standalone conv layers and two resident rows, when row 1 is captured, cleared and
+// restored through snapshot slot 0, then both histories return byte-exactly and row 0 is unchanged.
+TEST(HybridSnapshotStorageTests, StandaloneConvSnapshotPreservesOtherRows)
+{
+    cudaStream_t stream{};
+    CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    HybridCacheManager::Config config = makeHybridConfig();
+    config.layerIsAttention = {true, false, true, false};
+    config.layerIsRecurrent = {false, false, false, false};
+    config.recurrentConfig = {};
+    config.fixedStateSpecs
+        = {{StateKind::kConv, 1, Coords{5, 3}, DataType::kHALF}, {StateKind::kConv, 3, Coords{7, 3}, DataType::kHALF}};
+    {
+        HybridCacheManager cache(config, stream);
+        HybridSnapshotStorage storage(cache, 1, 1);
+        EXPECT_EQ(HybridSnapshotStorage::recurrentBytesPerSlot(config), (5U + 7U) * 3U * sizeof(half));
+        auto& states = cache.getFixedSizeStateManager();
+        for (int32_t i = 0; i < states.numStates(); ++i)
+        {
+            auto* data = static_cast<uint8_t*>(cache.getConvState(config.fixedStateSpecs[i].absLayerIdx).rawPointer());
+            size_t const bytes = states.stateBytesPerSlot(i);
+            CUDA_CHECK(cudaMemsetAsync(data, 0x31 + i, bytes, stream));
+            CUDA_CHECK(cudaMemsetAsync(data + bytes, 0x61 + i, bytes, stream));
+        }
+        storage.captureRecurrent(0, 1, stream);
+        cache.clearResidentSlot(1, stream);
+        for (int32_t i = 0; i < states.numStates(); ++i)
+        {
+            size_t const bytes = states.stateBytesPerSlot(i);
+            Tensor row({static_cast<int64_t>(bytes)}, DeviceType::kCPU, DataType::kUINT8);
+            CUDA_CHECK(cudaMemcpyAsync(row.rawPointer(), static_cast<uint8_t*>(states.state(i).rawPointer()) + bytes,
+                bytes, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            auto const* rowData = row.dataPointer<uint8_t>();
+            EXPECT_TRUE(std::all_of(rowData, rowData + bytes, [](uint8_t value) { return value == 0; }));
+        }
+        storage.restoreRecurrent(0, 1, stream);
+        for (int32_t i = 0; i < states.numStates(); ++i)
+        {
+            size_t const bytes = states.stateBytesPerSlot(i);
+            Tensor rows({static_cast<int64_t>(2 * bytes)}, DeviceType::kCPU, DataType::kUINT8);
+            CUDA_CHECK(cudaMemcpyAsync(
+                rows.rawPointer(), states.state(i).rawPointer(), 2 * bytes, cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            auto const* rowData = rows.dataPointer<uint8_t>();
+            EXPECT_TRUE(std::all_of(rowData, rowData + bytes, [i](uint8_t value) { return value == 0x31 + i; }));
+            EXPECT_TRUE(
+                std::all_of(rowData + bytes, rowData + 2 * bytes, [i](uint8_t value) { return value == 0x61 + i; }));
+        }
+    }
+    CUDA_CHECK(cudaStreamDestroy(stream));
 }
 
 // Given a cache manager carrying an auxiliary conv state, when the recurrent per-slot footprint is
@@ -144,9 +196,9 @@ TEST(HybridSnapshotStorageTests, RejectsLiveRecurrentShapeDrift)
     cudaStream_t stream{};
     HybridCacheManager::Config const config = makeHybridConfig();
     HybridCacheManager cacheManager(config, stream);
-    Tensor& recurrent = cacheManager.getMambaCacheManager().getRecurrentState(0);
-    ASSERT_TRUE(recurrent.reshape({config.mambaConfig.maxBatchSize, config.mambaConfig.recurrentStateNumHeads,
-        config.mambaConfig.recurrentStateHeadDim, config.mambaConfig.recurrentStateSize - 1}));
+    Tensor& recurrent = cacheManager.getRecurrentState(1);
+    ASSERT_TRUE(recurrent.reshape({config.recurrentConfig.maxBatchSize, config.recurrentConfig.recurrentStateNumHeads,
+        config.recurrentConfig.recurrentStateHeadDim, config.recurrentConfig.recurrentStateSize - 1}));
 
     EXPECT_THROW((void) HybridSnapshotStorage(cacheManager, 2, 2), std::runtime_error);
 }
@@ -173,15 +225,23 @@ TEST(HybridSnapshotStorageTests, CaptureAndRestoreAreByteExactWithExtraRetainedP
 
     int32_t constexpr kBatchSlot{1};
     int32_t constexpr kSnapshotSlot{1};
-    MambaCacheManager& mamba = cacheManager.getMambaCacheManager();
+    std::vector<int32_t> recurrentLayers;
+    for (int32_t i = 0; i < static_cast<int32_t>(config.layerIsAttention.size()); ++i)
+    {
+        if (!config.layerIsAttention[i])
+        {
+            recurrentLayers.push_back(i);
+        }
+    }
     size_t const recurrentBytes = static_cast<size_t>(2 * 3 * 4) * sizeof(half);
     size_t const convBytes = static_cast<size_t>(5 * 6) * sizeof(half);
-    for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
+    for (int32_t layer = 0; layer < static_cast<int32_t>(recurrentLayers.size()); ++layer)
     {
+        int32_t const absIdx = recurrentLayers[layer];
         uint8_t const recurrentPattern = static_cast<uint8_t>(0x31 + layer);
         uint8_t const convPattern = static_cast<uint8_t>(0x61 + layer);
-        auto* recurrent = static_cast<uint8_t*>(mamba.getRecurrentState(layer).rawPointer());
-        auto* conv = static_cast<uint8_t*>(mamba.getConvState(layer).rawPointer());
+        auto* recurrent = static_cast<uint8_t*>(cacheManager.getRecurrentState(absIdx).rawPointer());
+        auto* conv = static_cast<uint8_t*>(cacheManager.getConvState(absIdx).rawPointer());
         CUDA_CHECK(cudaMemsetAsync(recurrent + kBatchSlot * recurrentBytes, recurrentPattern, recurrentBytes, stream));
         CUDA_CHECK(cudaMemsetAsync(conv + kBatchSlot * convBytes, convPattern, convBytes, stream));
     }
@@ -191,12 +251,13 @@ TEST(HybridSnapshotStorageTests, CaptureAndRestoreAreByteExactWithExtraRetainedP
     storage.restoreRecurrent(kSnapshotSlot, kBatchSlot, stream);
     ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
 
-    for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
+    for (int32_t layer = 0; layer < static_cast<int32_t>(recurrentLayers.size()); ++layer)
     {
+        int32_t const absIdx = recurrentLayers[layer];
         std::vector<uint8_t> recurrentHost(recurrentBytes);
         std::vector<uint8_t> convHost(convBytes);
-        auto const* recurrent = static_cast<uint8_t const*>(mamba.getRecurrentState(layer).rawPointer());
-        auto const* conv = static_cast<uint8_t const*>(mamba.getConvState(layer).rawPointer());
+        auto const* recurrent = static_cast<uint8_t const*>(cacheManager.getRecurrentState(absIdx).rawPointer());
+        auto const* conv = static_cast<uint8_t const*>(cacheManager.getConvState(absIdx).rawPointer());
         ASSERT_EQ(cudaMemcpy(recurrentHost.data(), recurrent + kBatchSlot * recurrentBytes, recurrentBytes,
                       cudaMemcpyDeviceToHost),
             cudaSuccess);

@@ -20,6 +20,8 @@
 // Thor runs every token count on the UMMA kernels; only the fused AOT targets use the small-M kernels.
 #if defined(CUTE_DSL_W2A16_MOE_ENABLED) && defined(CUTE_DSL_W2A16_MOE_FUSED_ENABLED)
 
+#include "kernels/common/iq2XxsDecode.cuh"
+
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
@@ -53,28 +55,6 @@ constexpr int32_t kTWO_TILE_TILES_PER_CTA = 16;
 size_t alignUp(size_t value) noexcept
 {
     return (value + kALIGNMENT - 1) / kALIGNMENT * kALIGNMENT;
-}
-
-__device__ __forceinline__ void mmaBf16(float (&d)[4], uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0,
-    uint32_t b1, float c0, float c1, float c2, float c3)
-{
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-    asm volatile(
-        "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, "
-        "{%10, %11, %12, %13};"
-        : "=f"(d[0]), "=f"(d[1]), "=f"(d[2]), "=f"(d[3])
-        : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "f"(c0), "f"(c1), "f"(c2), "f"(c3));
-#endif
-}
-
-__device__ __forceinline__ void signedMagnitudes(uint4 const& magnitude, uint32_t signs7, uint32_t (&w)[4])
-{
-    uint32_t const signs = signs7 | ((__popc(signs7) & 1U) << 7);
-    // Each multiplier moves sign bits 2w and 2w+1 to bits 15 and 31 without overlapping partial products.
-    w[0] = magnitude.x ^ ((signs * 0x40008000U) & 0x80008000U);
-    w[1] = magnitude.y ^ ((signs * 0x10002000U) & 0x80008000U);
-    w[2] = magnitude.z ^ ((signs * 0x04000800U) & 0x80008000U);
-    w[3] = magnitude.w ^ ((signs * 0x01000200U) & 0x80008000U);
 }
 
 //! BF16 grid magnitudes from the packed layout's pair selectors: entry e holds four 16-bit selectors whose low and

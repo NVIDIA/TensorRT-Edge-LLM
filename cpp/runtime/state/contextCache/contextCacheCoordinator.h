@@ -376,8 +376,10 @@ private:
         std::vector<ContextCacheSequenceAdvance> const& advances, TokensPerDecodeStep tokensPerStep) const;
     void assertUniqueCompletedSlots(
         RequestHandle::Impl const& request, std::vector<int32_t> const& publishableCompletedSlots) const;
+    //! Optional borrowed input; passing a window does not copy its page bindings.
+    using OptionalSwaWindowInput = std::optional<std::reference_wrapper<SwaWindowState const>>;
     void publishReadyEndpoint(RequestHandle::Impl& request, int32_t slot, PublicationPoint point,
-        SwaWindowState const* swaWindowState = nullptr);
+        OptionalSwaWindowInput swaWindowState = std::nullopt);
     void reserveHybridCapture(RequestHandle::Impl& request, int32_t slot, int32_t exactLength, PublicationPoint point);
     void restoreHybridSequence(RequestHandle::Impl& request, int32_t sequenceIndex);
     void enqueueHybridCaptures(RequestHandle::Impl& request);
@@ -387,11 +389,12 @@ private:
     //! Shared non-paired decode growth; rows outside request.decodeParticipants keep their pages.
     ContextCacheCoordinatorStatus growDecodeWorkingSet(RequestHandle::Impl& request, DecodingKvHeadroom const& headroom,
         std::vector<int32_t> const* extraTokensPerSlot);
-    void publishSpecEndpoint(
-        RequestHandle::Impl& request, int32_t slot, int32_t commonStateLength, PublicationPoint point);
+    void publishSpecEndpoint(RequestHandle::Impl& request, int32_t slot, int32_t commonStateLength,
+        PublicationPoint point, OptionalSwaWindowInput swaWindowState = std::nullopt);
     void recordPublication(PublishStatus status) noexcept;
     //! Publish the frozen prefill endpoints, of every sequence or only those @p oldToNew retires.
-    void publishFrozenSpecPrefill(RequestHandle::Impl& request, std::vector<int32_t> const* oldToNew = nullptr);
+    void publishFrozenSpecPrefill(RequestHandle::Impl& request, SwaWindowStateView const* swaWindowStates = nullptr,
+        std::vector<int32_t> const* oldToNew = nullptr);
     RequestHandle::Impl& checkedImpl(RequestHandle& request) const;
     RequestHandle::Impl const& checkedImpl(RequestHandle const& request) const;
     bool isHybridDeployment() const noexcept;

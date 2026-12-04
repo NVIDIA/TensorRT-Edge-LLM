@@ -238,5 +238,24 @@ std::vector<TimingSample> const& Timer::getSamples() const
     return mSamples;
 }
 
+void Timer::absorb(Timer& other)
+{
+    if (&other == this)
+    {
+        return;
+    }
+    ELLM_CHECK(other.mActive.empty(), "Cannot hand over timings from inside a timed stage");
+    other.collect();
+    for (auto const& [stageId, data] : other.mTimingData)
+    {
+        auto& times = mTimingData[stageId].gpuTimesMs;
+        times.insert(times.end(), data.gpuTimesMs.begin(), data.gpuTimesMs.end());
+    }
+    mSamples.insert(mSamples.end(), other.mSamples.begin(), other.mSamples.end());
+    mAcceptanceSamples.insert(
+        mAcceptanceSamples.end(), other.mAcceptanceSamples.begin(), other.mAcceptanceSamples.end());
+    other.reset();
+}
+
 } // namespace timer
 } // namespace trt_edgellm

@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "runtime/exec/scheduledStep.h"
 #include "runtime/llmInferenceRuntime.h"
 #include "runtime/multiStage/stage.h"
 #include "runtime/multiStage/stageRegistry.h"
@@ -25,14 +26,17 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace trt_edgellm
 {
 namespace rt
 {
+
+class RuntimeSession;
+struct StepResult;
 
 /*!
  * @brief The backbone decode path, behind IStage.
@@ -59,8 +63,9 @@ namespace rt
  *   top_k                 defaults to 50
  *   spec_decode           {draft_top_k, draft_step, proposal_tokens, verify_tokens, dspark_w2_backend,
  *                         dspark_scheduler, dspark_confidence_threshold, dspark_min_proposal_len,
- *                         dspark_max_proposal_len}; present only for a speculative build, which emits no
- *                         hidden port, as in llm_inference. An absent count is resolved from the engines.
+ *                         dspark_max_proposal_len}; present only for a speculative build, whose base engine
+ *                         must write `accept_hidden_states` when the stage emits a hidden port. An absent
+ *                         count is resolved from the engines.
  *   lora_adapters         {name: path} LoRA weights a request may select
  *   context_cache         {enable_reuse, max_records, max_snapshots, encoder_cache_budget_bytes}
  *   visual_pruning        {algorithm, reduction_ratio, min_visual_tokens, pivot_image_tokens,
@@ -68,6 +73,14 @@ namespace rt
  *   ple                   {file, residency, cache_slots}
  *   runtime_cache         TRT-RTX runtime cache file
  *   offload_embedding     keep the embedding table in pinned host memory; defaults to false
+ *   incremental           decode one round per step through a RuntimeSession (one token, or the tokens a
+ *                         speculative round accepts) and publish the reply as it grows; defaults to
+ *                         false, which runs the whole decode loop in one step. A
+ *                         session serves no LoRA selection or trajectory, and the stage then publishes
+ *                         no prefill_embeds. A request that needs the session to
+ *                         itself -- guided decoding, or media under the visual pruner on a route that
+ *                         reads no hidden states -- runs in a cohort of its own, and so does one whose
+ *                         sampling differs from its cohort's where a speculative decoder would serve either.
  * A request's `sampling` input overrides the four sampling keys for that request.
  */
 class LlmRunner final : public multiStage::IStage
@@ -75,10 +88,12 @@ class LlmRunner final : public multiStage::IStage
 public:
     //! Builds the runtime preallocate() drives; the default loads the engines the config names.
     using RuntimeFactory
-        = std::function<std::unique_ptr<LLMInferenceRuntime>(DeploymentOptions const& deployment, cudaStream_t stream)>;
+        = std::function<std::shared_ptr<LLMInferenceRuntime>(DeploymentOptions const& deployment, cudaStream_t stream)>;
 
     explicit LlmRunner(multiStage::StageInitContext const& init);
-    LlmRunner(multiStage::StageInitContext const& init, RuntimeFactory makeRuntime);
+    //! @p closeSessionPerCohort for a runtime its caller also serves blocking requests on, which an open
+    //! runtime session refuses: the session closes when its cohort ends instead of waiting for the next one.
+    LlmRunner(multiStage::StageInitContext const& init, RuntimeFactory makeRuntime, bool closeSessionPerCohort = false);
     ~LlmRunner() override;
 
     void preallocate() override;
@@ -114,11 +129,11 @@ private:
         //! reusing a channel, so this one is rebuilt per request; see the note in prepare().
         std::shared_ptr<StreamChannel> cancelChannel;
         //! This member's batch-level settings, taken at admit(). Its requests and per-call vectors
-        //! stay empty; the members of a cohort have to agree on the rest.
+        //! stay empty; the members of a cohort have to agree on what batchDifference() compares.
         LLMGenerationRequest settings;
-        //! The request's own sampling seed, which the batching rule reads alongside the settings.
-        std::optional<uint64_t> requestSeed;
         std::vector<int32_t> outputIds; //!< Host payload behind the text port.
+        //! The text port's value, updated in place so a rebind per step allocates nothing.
+        multiStage::PortValue text{nullptr, {0}, multiStage::PortKind::kText, static_cast<int32_t>(sizeof(int32_t))};
         //! The runtime's decoded text, which can differ from the streamed pieces in leading spaces.
         std::string outputText;
         std::vector<int32_t> promptIds; //!< Host payload behind the prompt-id port.
@@ -132,18 +147,60 @@ private:
         bool ready{false};
         bool hiddenConsumed{false};
         bool generated{false};
+        //! outputIds holds the whole reply. Until then an incremental reply may still grow.
+        bool replyComplete{false};
+        //! Admitted into the session; its reply grows until replyComplete.
+        bool seated{false};
+        //! Its context step ran, so its window rows are this request's.
+        bool prefilled{false};
+        //! The session ended this member with an error.
+        bool runtimeFailed{false};
+        //! Needs the session to itself, so it shares no cohort.
+        bool exclusive{false};
     };
 
     Row& rowFor(multiStage::StageExecContext const& ctx);
     Row const& rowFor(multiStage::RequestSlot const& slot) const;
 
+    //! Select the members not yet decoded into mPacked; false when none is left. @p stream is their lane's.
+    bool selectCohort(std::vector<multiStage::StageExecContext*> const& members,
+        std::vector<multiStage::StageStatus>& statuses, cudaStream_t& stream);
+    //! Move the selected members' requests into mRequest.
+    void packCohort(std::vector<multiStage::StageExecContext*> const& members);
+    //! Hand the packed requests back to their rows, so each keeps its capacity.
+    void unpackCohort(std::vector<multiStage::StageExecContext*> const& members);
+    //! True when the packed members' route reads the prefill window.
+    bool capturesHidden(std::vector<multiStage::StageExecContext*> const& members) const;
+
+    //! One step of the session: the first admits every member and runs its context step, each later
+    //! one decodes a token for every member still resident.
+    void stepIncremental(
+        std::vector<multiStage::StageExecContext*> const& members, std::vector<multiStage::StageStatus>& statuses);
+    //! Admit @p member and run its context step; false when the member failed. @p sessionLost is set
+    //! when the session failed with it.
+    bool seatMember(multiStage::StageExecContext& member, bool& sessionLost);
+    //! Fold one step into the rows and the seats. False when the step failed.
+    bool commitStep(StepResult const& result);
+    //! Fill mPlan with one decode step over every resident, in the session's order.
+    void planDecode();
+    //! Run the step mPlan describes and commit it; false when it failed.
+    bool executePlan();
+    //! Step every resident out of the session: their channels are cancelled, so one step evicts them
+    //! as cancelled and files their replies. Closes the session if that fails.
+    void drainSession();
+
     //! Bind the hidden and embeds ports to this member's slice of the retained prefill window.
     //! @param decodeRow Row this member occupied in the batched step, not its batch slot.
     void publishPrefill(multiStage::StageExecContext& ctx, int32_t decodeRow);
+    //! Bind the hidden port to this member's rows of the capture window.
+    void publishCapture(multiStage::StageExecContext& ctx);
 
-    //! The batch-level settings @p ctx asks for, and the request's own seed in @p requestSeed.
-    LLMGenerationRequest batchSettings(
-        multiStage::StageExecContext const& ctx, std::optional<uint64_t>& requestSeed) const;
+    //! Whether a runtime session would take @p ctx's request beside its cohort; @p reason says why not.
+    //! Sets the row's exclusive flag.
+    bool admitsIntoSession(multiStage::StageExecContext const& ctx, Row& row, std::string& reason) const;
+
+    //! The batch-level settings @p ctx asks for.
+    LLMGenerationRequest batchSettings(multiStage::StageExecContext const& ctx) const;
 
     //! Take a request the caller already parsed, media and per-request options included.
     void adoptRequest(multiStage::StageExecContext const& ctx, Row& row, multiStage::PortValue const& value);
@@ -154,7 +211,7 @@ private:
     void bindMedia(multiStage::StageExecContext& ctx, LLMGenerationRequest::Request& request, Message& turn);
     void bindPixels(multiStage::StageExecContext& ctx, LLMGenerationRequest::Request& request, Message& turn);
 
-    void bindText(multiStage::StageExecContext& ctx);
+    void bindText(multiStage::StageExecContext& ctx, bool complete);
     //! Publish the prompt half of the token stream, captured by stepCohort(). The talker's prefill
     //! builders scan for the chat-template assistant segment, which lives in the prompt, not
     //! the generated tail.
@@ -172,7 +229,7 @@ private:
     std::vector<std::string> mHiddenPorts; //!< Hidden ports this deployment emits.
 
     RuntimeFactory mMakeRuntime;
-    std::unique_ptr<LLMInferenceRuntime> mRuntime;
+    std::shared_ptr<LLMInferenceRuntime> mRuntime;
     int32_t mHiddenSize{0};
 
     //! Sized by max_batch at preallocate(); a member's batchSlot indexes it.
@@ -186,6 +243,31 @@ private:
     float mTemperature{1.0F};
     float mTopP{1.0F};
     int64_t mTopK{1};
+
+    bool mIncremental{false};
+    //! Opened by the first incremental cohort on the thread that steps it, and kept across cohorts unless
+    //! mCloseSessionPerCohort. Closed after a failed step, or by reset() if residents remain that finish()
+    //! could not step out.
+    std::unique_ptr<RuntimeSession> mSession;
+    //! The thread that opened mSession; no other may step it.
+    std::thread::id mSessionThread;
+    bool mCloseSessionPerCohort{false};
+    //! A cohort member resident in mSession.
+    struct Seat
+    {
+        ResidentRef ref;
+        RequestId requestId{0};
+        int32_t batchSlot{0};
+        //! Positions with state behind them, advanced by what each step reports it ran.
+        int32_t committed{0};
+    };
+    std::vector<Seat> mSeats;
+    //! Set by a cohort's first step and cleared by reset(), so later steps decode.
+    bool mCohortSeated{false};
+    std::vector<ScheduledSequenceDescriptor> mPlan;
+    //! {max_batch, engine input length, hidden}: each member's prompt-time hidden states, by batch slot.
+    rt::Tensor mCaptureWindow;
+    std::vector<rt::Tensor> mCaptureViews;
 };
 
 std::unique_ptr<multiStage::IStage> createLlmRunner(multiStage::StageInitContext const& init);

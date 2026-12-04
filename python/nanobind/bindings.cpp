@@ -34,13 +34,15 @@
 #include "common/logger.h"
 #include "common/tensor.h"
 #include "common/trtUtils.h"
-#include "multimodal/qwen3_omni/code2WavRunner.h"
+#include "multimodal/qwen3_omni/talkerRunner.h"
+#include "multimodal/qwen3_omni/talkerRunnerKeys.h"
 #include "profiling/metrics.h"
 #include "runtime/audioLoader.h"
 #include "runtime/audioUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/imageUtils.h"
 #include "runtime/llmInferenceRuntime.h"
+#include "runtime/llmRunner.h"
 #include "runtime/llmRuntimeUtils.h"
 #include "runtime/melSpectrogram.h"
 #include "runtime/modelArtifacts.h"
@@ -49,7 +51,6 @@
 #ifdef EDGELLM_ENABLE_NEMOTRON_ASR
 #include "runtime/nemotronAsrRuntime.h"
 #endif
-#include "runtime/qwen3OmniTTSRuntime.h"
 #include "runtime/streaming.h"
 #include "scheduler/requestEngine.h"
 
@@ -62,6 +63,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -125,8 +127,7 @@ private:
     cudaStream_t mStream{nullptr};
 };
 
-//! Talker / streaming knobs for one Omni audio request. Defaults match
-//! examples/cpp/llm_inference.cpp.
+//! Talker knobs for one speech request. How often the vocoder runs is the stage graph's.
 struct OmniAudioParams
 {
     float talkerTemperature{0.9f};
@@ -135,119 +136,162 @@ struct OmniAudioParams
     float repetitionPenalty{1.05f};
     int32_t maxAudioLength{4096};
     std::string speakerName{""};
-    int32_t codecChunkFrames{10};      //!< Vocode every N Talker frames.
-    int32_t talkerPrefillThreshold{4}; //!< Thinker tokens before Talker prefill.
 };
 
-//! Convert a CPU-resident FP16/FP32 waveform tensor ([-1, 1]) to int16 PCM bytes.
-std::string waveformToPcm16(rt::Tensor const& waveform)
+//! Borrows @p value as the UTF-8 text of @p field; empty leaves the field unbound.
+void bindText(multiStage::PortBindings& payload, char const* field, std::string const& value)
 {
-    constexpr float kPcm16MaxAmplitude = 32767.0f;
-    ELLM_CHECK(waveform.getDeviceType() == rt::DeviceType::kCPU, "waveform must be CPU-resident");
-    int64_t const numDims = waveform.getShape().getNumDims();
-    int64_t const numSamples = waveform.getShape()[numDims - 1];
-    bool const isFP32 = (waveform.getDataType() == trt_edgellm::DataType::kFLOAT);
-    float const* fp32Data = isFP32 ? static_cast<float const*>(waveform.rawPointer()) : nullptr;
-    __half const* fp16Data = isFP32 ? nullptr : static_cast<__half const*>(waveform.rawPointer());
-
-    std::string out(static_cast<size_t>(numSamples) * sizeof(int16_t), '\0');
-    auto* dst = reinterpret_cast<int16_t*>(out.data());
-    for (int64_t i = 0; i < numSamples; ++i)
+    if (!value.empty())
     {
-        float const sample = isFP32 ? fp32Data[i] : __half2float(fp16Data[i]);
-        float const clamped = std::max(-1.0f, std::min(1.0f, sample));
-        dst[i] = static_cast<int16_t>(clamped * kPcm16MaxAmplitude);
+        payload.bind(field,
+            multiStage::PortValue{const_cast<char*>(value.data()), {static_cast<int64_t>(value.size())},
+                multiStage::PortKind::kText, /*elementBytes=*/1, /*complete=*/true});
     }
-    return out;
 }
 
-//! Build the RVQ-chunk callback shared by the Omni streaming and standalone
-//! TTS paths: transpose to layer-major, vocode, push PCM. `vocodeFailed` must
-//! outlive the generation call; once set, later chunks are skipped and the
-//! caller raises after generation returns.
-Qwen3OmniTTSRuntime::AudioChunkCallback makeChunkVocodeCallback(Code2WavRunner& code2wav, cudaStream_t stream,
-    std::shared_ptr<AudioStreamChannel> const& audioChannel, bool& vocodeFailed)
+//! @p params as the JSON object a request binds to request:sampling; the backbone reads none of these keys.
+std::string talkerSampling(OmniAudioParams const& params)
 {
-    return [&code2wav, stream, audioChannel, &vocodeFailed](
-               std::vector<std::vector<int32_t>> const& chunkCodes, bool isFinal) {
-        AudioChunk chunk;
-        chunk.isFinal = isFinal;
-        bool const skip = audioChannel->isCancelled() || vocodeFailed;
-        if (!skip && !chunkCodes.empty() && !chunkCodes[0].empty())
+    namespace keys = qwen3_omni::talker;
+    return nlohmann::json{{keys::kTalkerTemperatureKey, params.talkerTemperature},
+        {keys::kTalkerTopKKey, params.talkerTopK}, {keys::kTalkerTopPKey, params.talkerTopP},
+        {keys::kRepetitionPenaltyKey, params.repetitionPenalty}, {keys::kMaxAudioLengthKey, params.maxAudioLength}}
+        .dump();
+}
+
+//! The runtime the llm.backbone stage of a loading SpeechGraph runs; set only for the length of that load().
+std::mutex gSharedBackboneMutex;
+std::shared_ptr<LLMInferenceRuntime> gSharedBackbone;
+
+std::unique_ptr<multiStage::IStage> createSharedBackbone(multiStage::StageInitContext const& init)
+{
+    ELLM_CHECK(gSharedBackbone != nullptr, "this speech graph has no thinker runtime to run its llm.backbone stage");
+    return std::make_unique<LlmRunner>(
+        init, [runtime = gSharedBackbone](DeploymentOptions const&, cudaStream_t) { return runtime; },
+        /*closeSessionPerCohort=*/true);
+}
+
+//! builtinRunners() with llm.backbone running the caller's runtime instead of loading its engine again.
+multiStage::StageRegistry const& sharedBackboneRunners()
+{
+    static multiStage::StageRegistry const sRunners = [] {
+        auto const& builtin = multiStage::builtinRunners();
+        multiStage::StageRegistry runners;
+        for (auto const& name : builtin.names())
         {
-            size_t const numFrames = chunkCodes.size();
-            size_t const numLayers = chunkCodes[0].size();
-            std::vector<std::vector<int32_t>> transposed(numLayers, std::vector<int32_t>(numFrames));
-            for (size_t f = 0; f < numFrames; ++f)
+            auto entry = *builtin.find(name);
+            if (entry.decl.name == llmRunnerDeclaration().name)
             {
-                for (size_t l = 0; l < numLayers; ++l)
-                {
-                    transposed[l][f] = chunkCodes[f][l];
-                }
+                entry.create = &createSharedBackbone;
             }
-            audioUtils::AudioData chunkAudio;
-            if (code2wav.generateWaveform(transposed, chunkAudio, stream) && chunkAudio.hasWaveform)
+            runners.add(std::move(entry));
+        }
+        return runners;
+    }();
+    return sRunners;
+}
+
+/*!
+ * @brief The stage graph in an engine directory's multistage_config.json, serving one speech request at a time.
+ *
+ * Its llm.backbone stage, when it has one, runs @p backbone: the caller's text runtime, so the thinker engine is
+ * loaded once. The caller must not run that runtime while a request runs here.
+ */
+class SpeechGraph
+{
+public:
+    SpeechGraph(std::string const& configDir, std::shared_ptr<LLMInferenceRuntime> backbone)
+    {
+        std::lock_guard<std::mutex> lock(gSharedBackboneMutex);
+        gSharedBackbone = std::move(backbone);
+        try
+        {
+            mRuntime.load(configDir, mShared, &sharedBackboneRunners());
+        }
+        catch (...)
+        {
+            gSharedBackbone.reset();
+            throw;
+        }
+        gSharedBackbone.reset();
+    }
+
+    //! Runs one request: text to @p text when the graph has a backbone, PCM to @p audio. Cancelling @p audio
+    //! abandons the request in every stage.
+    void run(multiStage::PortBindings const& payload, std::shared_ptr<StreamChannel> const& text,
+        std::shared_ptr<AudioStreamChannel> const& audio)
+    {
+        std::lock_guard<std::mutex> lock(mRunMutex);
+        ELLM_CHECK(audio != nullptr, "audio_channel must not be null");
+        ELLM_CHECK(!audio->isFinished(), "audio_channel is already finished");
+        multiStage::Sinks sinks;
+        sinks.text = text;
+        sinks.audio = audio.get();
+        std::string error;
+        auto* slot = mRuntime.submit(payload, sinks, error);
+        if (slot == nullptr)
+        {
+            mRuntime.take();
+            audio->finish(FinishReason::kError);
+            throw std::runtime_error("request refused: " + error);
+        }
+        audio->onCancel([this, slot]() { mRuntime.cancel(*slot); });
+        std::vector<multiStage::Response> responses;
+        try
+        {
+            responses = mRuntime.run();
+        }
+        catch (...)
+        {
+            audio->onCancel(nullptr);
+            mRuntime.take();
+            audio->finish(FinishReason::kError);
+            throw;
+        }
+        audio->onCancel(nullptr);
+        mRuntime.take();
+        // A stage that never reached the audio terminal leaves it open.
+        audio->finish(responses.front().ok ? FinishReason::kEndId : FinishReason::kError);
+        ELLM_CHECK(responses.front().ok, "speech request failed: " + responses.front().error);
+    }
+
+    std::vector<std::string> speakerNames() const
+    {
+        for (auto const& stage : mRuntime.config().stages)
+        {
+            if (stage.runner == qwen3_omni::talker::kRunnerName)
             {
-                chunk.pcm16 = waveformToPcm16(*chunkAudio.waveform);
-                chunk.numFrames = static_cast<int32_t>(numFrames);
-            }
-            else
-            {
-                LOG_ERROR("Code2Wav vocoding failed on a %zu-frame chunk; aborting audio stream", numFrames);
-                vocodeFailed = true;
+                auto const* talker = dynamic_cast<qwen3_omni::TalkerRunner const*>(mRuntime.stage(stage.id));
+                ELLM_CHECK(talker != nullptr, "stage '" + stage.id + "' is not a talker");
+                return talker->speakerNames();
             }
         }
-        audioChannel->push(std::move(chunk));
-        if (isFinal)
-        {
-            audioChannel->finish();
-        }
-    };
-}
-
-//! Run one standalone TTS request (Qwen3-TTS-style: text → Talker →
-//! CodePredictor → Code2Wav → channel, no Thinker pass). Returns the number
-//! of codec frames generated. Shared by PyLLMRuntime and PyTTSRuntime.
-int32_t runStandaloneTTS(Qwen3OmniTTSRuntime& ttsRuntime, Code2WavRunner& code2wav, cudaStream_t stream,
-    std::string const& text, OmniAudioParams const& params, std::shared_ptr<AudioStreamChannel> const& audioChannel)
-{
-    ELLM_CHECK(audioChannel != nullptr, "audio_channel must not be null");
-    ELLM_CHECK(!audioChannel->isFinished(), "audio_channel is already finished");
-    ELLM_CHECK(params.codecChunkFrames > 0, "codec_chunk_frames must be > 0");
-
-    Qwen3OmniTTSRuntime::TalkerGenerationRequest talkerReq;
-    talkerReq.maxAudioLength = params.maxAudioLength;
-    talkerReq.talkerTemperature = params.talkerTemperature;
-    talkerReq.talkerTopK = params.talkerTopK;
-    talkerReq.talkerTopP = params.talkerTopP;
-    talkerReq.repetitionPenalty = params.repetitionPenalty;
-    talkerReq.speakerName = params.speakerName;
-    // TTS reads the text as assistant speech (see docs/…/tts.md input format).
-    Message message;
-    message.role = "assistant";
-    message.contents.push_back({"text", text});
-    talkerReq.messages.push_back(std::move(message));
-    talkerReq.streamingChunkFrames = params.codecChunkFrames;
-    bool vocodeFailed = false;
-    talkerReq.onChunkReady = makeChunkVocodeCallback(code2wav, stream, audioChannel, vocodeFailed);
-
-    Qwen3OmniTTSRuntime::TalkerGenerationResponse talkerResponse;
-    bool success = false;
-    try
-    {
-        success = ttsRuntime.handleAudioGeneration(talkerReq, talkerResponse, stream);
+        return {};
     }
-    catch (...)
+
+    //! Whether the graph runs a backbone, whose reply its talker speaks.
+    bool hasBackbone() const
     {
-        audioChannel->finish();
-        throw;
+        auto const& stages = mRuntime.config().stages;
+        return std::any_of(stages.begin(), stages.end(),
+            [](auto const& stage) { return stage.runner == llmRunnerDeclaration().name; });
     }
-    // Covers failure paths where the isFinal callback never fired.
-    audioChannel->finish();
-    ELLM_CHECK(success, "TTS generation failed");
-    ELLM_CHECK(!vocodeFailed, "Code2Wav vocoding failed mid-stream; audio output is incomplete");
-    return talkerResponse.batchRvqCodes.empty() ? 0 : static_cast<int32_t>(talkerResponse.batchRvqCodes[0].size());
-}
+
+    //! Whether the graph ends in an audio terminal.
+    bool speaks() const
+    {
+        auto const& stages = mRuntime.config().stages;
+        return std::any_of(stages.begin(), stages.end(), [](auto const& stage) {
+            return std::any_of(stage.emits.begin(), stage.emits.end(),
+                [](auto const& port) { return port.terminal && port.kind == multiStage::PortKind::kAudio; });
+        });
+    }
+
+private:
+    SharedResources mShared; //!< Outlives every stage that borrowed it.
+    multiStage::MultiStageRuntime mRuntime;
+    std::mutex mRunMutex; //!< One request runs at a time.
+};
 
 // Called synchronously by constructors while the Python caller holds the GIL.
 void checkLoadingSignals()
@@ -279,8 +323,8 @@ public:
         options.checkpointDir = checkpointDir;
         auto artifacts = ModelArtifacts::loadFromEngineDir(options.engineDir, options.draftingConfig,
             options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled, mStream.get(),
-            options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals);
-        mRuntime = std::make_unique<LLMInferenceRuntime>(std::move(artifacts), std::move(options), mStream.get());
+            options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals, options.requiresSeatedAdmission);
+        mRuntime = std::make_shared<LLMInferenceRuntime>(std::move(artifacts), std::move(options), mStream.get());
     }
 
     //! Speculative decoding constructor.
@@ -307,8 +351,8 @@ public:
         options.draftCheckpointDir = draftCheckpointDir;
         auto artifacts = ModelArtifacts::loadFromEngineDir(options.engineDir, options.draftingConfig,
             options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled, mStream.get(),
-            options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals);
-        mRuntime = std::make_unique<LLMInferenceRuntime>(std::move(artifacts), std::move(options), mStream.get());
+            options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals, options.requiresSeatedAdmission);
+        mRuntime = std::make_shared<LLMInferenceRuntime>(std::move(artifacts), std::move(options), mStream.get());
     }
 
     LLMGenerationResponse handleRequest(LLMGenerationRequest const& request)
@@ -326,90 +370,53 @@ public:
         return mRuntime->unavailableReason();
     }
 
-    //! Load the Qwen3-Omni audio-output stack (Talker + CodePredictor + Code2Wav).
-    //! tokenizerDir is normally the Thinker engine dir.
-    void loadOmni(std::string const& talkerEngineDir, std::string const& codePredictorEngineDir,
-        std::string const& code2wavEngineDir, std::string const& tokenizerDir, std::string const& checkpointDir)
+    //! Load the speech stage graph of @p configDir, whose backbone runs this runtime.
+    void loadOmni(std::string const& configDir)
     {
-        // Voice-clone reference encoders are not wired into the server yet.
-        mTtsRuntime = std::make_unique<Qwen3OmniTTSRuntime>(talkerEngineDir, codePredictorEngineDir, tokenizerDir,
-            /*cloneEncoderDir=*/"", mStream.get(), checkpointDir);
-        mCode2wavRunner = std::make_unique<Code2WavRunner>(code2wavEngineDir, mStream.get(), checkpointDir);
-        if (!mTtsRuntime->captureDecodingCUDAGraph(mStream.get()))
-        {
-            LOG_WARNING("CUDA graph capture failed for TTS decoding, proceeding without.");
-        }
+        auto speech = std::make_unique<SpeechGraph>(configDir, mRuntime);
+        ELLM_CHECK(speech->hasBackbone(), configDir + " holds a graph without a thinker; load it with TTSRuntime");
+        ELLM_CHECK(speech->speaks(), configDir + " holds a graph without an audio terminal; it serves text only");
+        mSpeech = std::move(speech);
     }
 
-    //! Thinker-Talker streaming generation. Text streams through the request's
-    //! stream_channels as usual; vocoded PCM chunks stream through audioChannel.
-    //! Runs synchronously — call from a worker thread and pop both channels.
-    LLMGenerationResponse handleRequestStreamingAudio(LLMGenerationRequest& request,
+    //! Thinker-talker generation. Text streams through the request's stream channel, PCM through
+    //! @p audioChannel. Runs synchronously: call from a worker thread and pop both channels.
+    void handleRequestStreamingAudio(LLMGenerationRequest const& request,
         std::shared_ptr<AudioStreamChannel> const& audioChannel, OmniAudioParams const& params)
     {
-        ELLM_CHECK(
-            mTtsRuntime != nullptr && mCode2wavRunner != nullptr, "Omni runtime not loaded. Call load_omni() first.");
-        ELLM_CHECK(audioChannel != nullptr, "audio_channel must not be null");
-        ELLM_CHECK(!audioChannel->isFinished(), "audio_channel is already finished");
-
-        request.generateAudio = true;
-
-        Qwen3OmniTTSRuntime::OmniGenerationRequest omniReq;
-        omniReq.talkerTemperature = params.talkerTemperature;
-        omniReq.talkerTopK = params.talkerTopK;
-        omniReq.talkerTopP = params.talkerTopP;
-        omniReq.repetitionPenalty = params.repetitionPenalty;
-        omniReq.maxAudioLength = params.maxAudioLength;
-        omniReq.speakerName = params.speakerName;
-
-        Qwen3OmniTTSRuntime::ThinkerTalkerStreamingConfig streamCfg;
-        streamCfg.talkerPrefillThreshold = params.talkerPrefillThreshold;
-        streamCfg.codecChunkFrames = params.codecChunkFrames;
-        bool vocodeFailed = false;
-        streamCfg.onAudioChunkReady
-            = makeChunkVocodeCallback(*mCode2wavRunner, mStream.get(), audioChannel, vocodeFailed);
-
-        LLMGenerationResponse thinkerResponse;
-        Qwen3OmniTTSRuntime::TalkerGenerationResponse talkerResponse;
-        bool success = false;
-        try
-        {
-            success = mTtsRuntime->handleStreamingGeneration(
-                *mRuntime, request, thinkerResponse, streamCfg, omniReq, talkerResponse, mStream.get());
-        }
-        catch (...)
-        {
-            audioChannel->finish();
-            throw;
-        }
-        // Covers failure paths where the isFinal callback never fired.
-        audioChannel->finish();
-        ELLM_CHECK(success, "Streaming Omni generation failed");
-        ELLM_CHECK(!vocodeFailed, "Code2Wav vocoding failed mid-stream; audio output is incomplete");
-        // success=false with zero frames is the legit degenerate case (thinker
-        // reply shorter than the prefill threshold) — deliver text with empty
-        // audio. With frames already emitted it means the Talker errored and
-        // the audio is truncated, which must not pass silently.
-        bool const talkerTruncated = !talkerResponse.success && !talkerResponse.numFramesPerSample.empty()
-            && talkerResponse.numFramesPerSample[0] > 0;
-        ELLM_CHECK(!talkerTruncated, "Talker generation failed mid-stream; audio output is truncated");
-        return thinkerResponse;
+        ELLM_CHECK(mSpeech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
+        ELLM_CHECK(request.requests.size() == 1, "a speech request holds one conversation");
+        multiStage::PortBindings payload;
+        payload.bind("request:llm_request",
+            multiStage::PortValue{const_cast<LLMGenerationRequest*>(&request), {1}, multiStage::PortKind::kRequest,
+                static_cast<int32_t>(sizeof(LLMGenerationRequest)), /*complete=*/true});
+        // The parsed request carries the conversation; the backbone's prompt edge only has to be bound.
+        std::string const prompt{"{}"};
+        bindText(payload, "request:messages", prompt);
+        bindText(payload, "request:voice", params.speakerName);
+        std::string const sampling = talkerSampling(params);
+        bindText(payload, "request:sampling", sampling);
+        auto const text = request.streamChannels.empty() ? nullptr : request.streamChannels.front();
+        mSpeech->run(payload, text, audioChannel);
     }
 
-    //! Standalone TTS on the loaded Omni stack: synthesize speech for `text`
-    //! directly, without a Thinker generation pass.
-    int32_t handleRequestTTS(
+    //! Say @p text with the loaded graph's talker; the thinker does not run.
+    void handleRequestTTS(
         std::string const& text, OmniAudioParams const& params, std::shared_ptr<AudioStreamChannel> const& audioChannel)
     {
-        ELLM_CHECK(
-            mTtsRuntime != nullptr && mCode2wavRunner != nullptr, "Omni runtime not loaded. Call load_omni() first.");
-        return runStandaloneTTS(*mTtsRuntime, *mCode2wavRunner, mStream.get(), text, params, audioChannel);
+        ELLM_CHECK(mSpeech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
+        multiStage::PortBindings payload;
+        bindText(payload, "request:speech", text);
+        bindText(payload, "request:voice", params.speakerName);
+        std::string const sampling = talkerSampling(params);
+        bindText(payload, "request:sampling", sampling);
+        mSpeech->run(payload, nullptr, audioChannel);
     }
 
     std::vector<std::string> getSpeakerNames() const
     {
-        ELLM_CHECK(mTtsRuntime != nullptr, "Omni runtime not loaded. Call load_omni() first.");
-        return mTtsRuntime->getSpeakerNames();
+        ELLM_CHECK(mSpeech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
+        return mSpeech->speakerNames();
     }
 
     std::vector<int32_t> countPromptTokens(LLMGenerationRequest const& request) const
@@ -455,9 +462,8 @@ public:
 private:
     CudaStreamWrapper mStream;
     std::unique_ptr<void, DlDeleter> mPluginHandle;
-    std::unique_ptr<LLMInferenceRuntime> mRuntime;
-    std::unique_ptr<Qwen3OmniTTSRuntime> mTtsRuntime;
-    std::unique_ptr<Code2WavRunner> mCode2wavRunner;
+    std::shared_ptr<LLMInferenceRuntime> mRuntime;
+    std::unique_ptr<SpeechGraph> mSpeech; //!< Destroyed first: its backbone stage shares mRuntime.
 };
 
 //! What one request produced at the terminals of a stage graph.
@@ -552,43 +558,36 @@ private:
     multiStage::MultiStageRuntime mRuntime;
 };
 
-//! TTS-only runtime for Qwen3-TTS-style deployments: Talker + CodePredictor +
-//! Code2Wav, no Thinker engine. An empty tokenizer_dir falls back to the
-//! talker dir, which carries the tokenizer files in the standard export
-//! layout.
+//! TTS-only runtime: the talker and vocoder stage graph of a qwen3_tts engine directory, no thinker.
 class PyTTSRuntime
 {
 public:
-    PyTTSRuntime(std::string const& talkerEngineDir, std::string const& codePredictorEngineDir,
-        std::string const& code2wavEngineDir, std::string const& tokenizerDir, std::string const& checkpointDir)
+    explicit PyTTSRuntime(std::string const& configDir)
     {
         mPluginHandle = loadEdgellmPluginLib();
-        std::string const& tokenizer = tokenizerDir.empty() ? talkerEngineDir : tokenizerDir;
-        mTtsRuntime = std::make_unique<Qwen3OmniTTSRuntime>(
-            talkerEngineDir, codePredictorEngineDir, tokenizer, /*cloneEncoderDir=*/"", mStream.get(), checkpointDir);
-        mCode2wavRunner = std::make_unique<Code2WavRunner>(code2wavEngineDir, mStream.get(), checkpointDir);
-        if (!mTtsRuntime->captureDecodingCUDAGraph(mStream.get()))
-        {
-            LOG_WARNING("CUDA graph capture failed for TTS decoding, proceeding without.");
-        }
+        mSpeech = std::make_unique<SpeechGraph>(configDir, nullptr);
     }
 
-    int32_t handleRequestTTS(
+    //! Synthesize speech for @p text; PCM chunks stream to @p audioChannel.
+    void handleRequestTTS(
         std::string const& text, OmniAudioParams const& params, std::shared_ptr<AudioStreamChannel> const& audioChannel)
     {
-        return runStandaloneTTS(*mTtsRuntime, *mCode2wavRunner, mStream.get(), text, params, audioChannel);
+        multiStage::PortBindings payload;
+        bindText(payload, "request:messages", text);
+        bindText(payload, "request:voice", params.speakerName);
+        std::string const sampling = talkerSampling(params);
+        bindText(payload, "request:sampling", sampling);
+        mSpeech->run(payload, nullptr, audioChannel);
     }
 
     std::vector<std::string> getSpeakerNames() const
     {
-        return mTtsRuntime->getSpeakerNames();
+        return mSpeech->speakerNames();
     }
 
 private:
-    CudaStreamWrapper mStream;
-    std::unique_ptr<void, DlDeleter> mPluginHandle;
-    std::unique_ptr<Qwen3OmniTTSRuntime> mTtsRuntime;
-    std::unique_ptr<Code2WavRunner> mCode2wavRunner;
+    std::unique_ptr<void, DlDeleter> mPluginHandle; //!< Outlives every engine the graph loads.
+    std::unique_ptr<SpeechGraph> mSpeech;
 };
 
 #ifdef EDGELLM_ENABLE_NEMOTRON_ASR
@@ -679,6 +678,7 @@ public:
         // Single rank only in this release: tensor-parallel deployments stay on the blocking path
         // until the session's step decisions reach the other ranks (see the IFB support matrix).
         DeploymentOptions options{};
+        options.requiresSeatedAdmission = true;
         options.engineDir = engineDir;
         options.multimodalEngineDir = multimodalEngineDir;
         options.loraWeightsMap = loraWeightsMap;
@@ -698,7 +698,7 @@ public:
         }
         auto artifacts = ModelArtifacts::loadFromEngineDir(options.engineDir, options.draftingConfig,
             options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled, mStream.get(),
-            options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals);
+            options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals, options.requiresSeatedAdmission);
         auto runtime = std::make_unique<LLMInferenceRuntime>(std::move(artifacts), std::move(options), mStream.get());
         // Capture happens here because after the constructor hands the runtime over, nothing but
         // the actor may touch it, and the actor has no pre-first-request hook to capture from.
@@ -1321,6 +1321,9 @@ NB_MODULE(_edgellm_runtime, m)
         .def_rw("audio_buffers", &LLMGenerationRequest::Request::audioBuffers)
         .def_rw("stop_strings", &LLMGenerationRequest::Request::stopStrings)
         .def_rw("logit_bias", &LLMGenerationRequest::Request::logitBias)
+        .def_rw("presence_penalty", &LLMGenerationRequest::Request::presencePenalty)
+        .def_rw("frequency_penalty", &LLMGenerationRequest::Request::frequencyPenalty)
+        .def_rw("repetition_penalty", &LLMGenerationRequest::Request::repetitionPenalty)
         .def_rw("guided_decoding", &LLMGenerationRequest::Request::guidedDecoding)
         .def_rw("sampling_seed", &LLMGenerationRequest::Request::samplingSeed);
 
@@ -1402,9 +1405,7 @@ NB_MODULE(_edgellm_runtime, m)
         .def_rw("talker_top_p", &OmniAudioParams::talkerTopP)
         .def_rw("repetition_penalty", &OmniAudioParams::repetitionPenalty)
         .def_rw("max_audio_length", &OmniAudioParams::maxAudioLength)
-        .def_rw("speaker_name", &OmniAudioParams::speakerName)
-        .def_rw("codec_chunk_frames", &OmniAudioParams::codecChunkFrames)
-        .def_rw("talker_prefill_threshold", &OmniAudioParams::talkerPrefillThreshold);
+        .def_rw("speaker_name", &OmniAudioParams::speakerName);
 
     // ========================================================================
     // Request / Response (continued)
@@ -1484,15 +1485,14 @@ NB_MODULE(_edgellm_runtime, m)
         .def("handle_request", &PyLLMRuntime::handleRequest, py::arg("request"),
             py::call_guard<py::gil_scoped_release>(), "Process a generation request and return the response")
         .def_prop_ro("unavailable_reason", &PyLLMRuntime::unavailableReason)
-        .def("load_omni", &PyLLMRuntime::loadOmni, py::arg("talker_engine_dir"), py::arg("code_predictor_engine_dir"),
-            py::arg("code2wav_engine_dir"), py::arg("tokenizer_dir"), py::arg("checkpoint_dir") = "",
-            "Load the Qwen3-Omni audio-output stack (Talker + CodePredictor + Code2Wav)")
+        .def("load_omni", &PyLLMRuntime::loadOmni, py::arg("config_dir"),
+            "Load the speech stage graph in config_dir/multistage_config.json; its backbone runs this runtime")
         .def("handle_request_streaming_audio", &PyLLMRuntime::handleRequestStreamingAudio, py::arg("request"),
             py::arg("audio_channel"), py::arg("params"), py::call_guard<py::gil_scoped_release>(),
             "Thinker-Talker streaming generation with PCM chunks pushed to audio_channel")
         .def("handle_request_tts", &PyLLMRuntime::handleRequestTTS, py::arg("text"), py::arg("params"),
             py::arg("audio_channel"), py::call_guard<py::gil_scoped_release>(),
-            "Standalone TTS on the loaded Omni stack; returns the number of codec frames generated")
+            "Say text with the loaded speech graph's talker, without running the thinker")
         .def("get_speaker_names", &PyLLMRuntime::getSpeakerNames)
         .def("count_prompt_tokens", &PyLLMRuntime::countPromptTokens, py::arg("request"),
             py::call_guard<py::gil_scoped_release>(), "Handle an explicit text token-count request")
@@ -1735,14 +1735,11 @@ NB_MODULE(_edgellm_runtime, m)
             "Run one prompt; style and sampling are JSON objects; audio and video attach those terminals");
 
     py::class_<PyTTSRuntime>(
-        m, "TTSRuntime", "TTS-only runtime (Qwen3-TTS-style): Talker + CodePredictor + Code2Wav, no Thinker engine")
-        .def(py::init<std::string const&, std::string const&, std::string const&, std::string const&,
-                 std::string const&>(),
-            py::arg("talker_engine_dir"), py::arg("code_predictor_engine_dir"), py::arg("code2wav_engine_dir"),
-            py::arg("tokenizer_dir") = "", py::arg("checkpoint_dir") = "", py::call_guard<py::gil_scoped_release>())
+        m, "TTSRuntime", "TTS-only runtime: the talker and vocoder stage graph in config_dir, no thinker")
+        .def(py::init<std::string const&>(), py::arg("config_dir"), py::call_guard<py::gil_scoped_release>())
         .def("handle_request_tts", &PyTTSRuntime::handleRequestTTS, py::arg("text"), py::arg("params"),
             py::arg("audio_channel"), py::call_guard<py::gil_scoped_release>(),
-            "Synthesize speech for text; PCM chunks stream to audio_channel; returns codec frame count")
+            "Synthesize speech for text; PCM chunks stream to audio_channel")
         .def("get_speaker_names", &PyTTSRuntime::getSpeakerNames);
 
 #ifdef EDGELLM_ENABLE_NEMOTRON_ASR
@@ -1829,7 +1826,8 @@ NB_MODULE(_edgellm_runtime, m)
             int64_t maxGenerateLength, bool applyChatTemplate, bool addGenerationPrompt, bool enableThinking,
             std::string const& loraWeightsName, bool disableSpecDecode,
             std::unordered_map<int32_t, float> const& logitBias, int32_t numLogprobs,
-            std::optional<GuidedDecodingParams> const& guidedDecoding) {
+            std::optional<GuidedDecodingParams> const& guidedDecoding, float presencePenalty, float frequencyPenalty,
+            float repetitionPenalty) {
             LLMGenerationRequest request;
             request.temperature = temperature;
             request.topP = topP;
@@ -1848,6 +1846,9 @@ NB_MODULE(_edgellm_runtime, m)
                 req.messages = messages;
                 req.logitBias = logitBias;
                 req.guidedDecoding = guidedDecoding;
+                req.presencePenalty = presencePenalty;
+                req.frequencyPenalty = frequencyPenalty;
+                req.repetitionPenalty = repetitionPenalty;
                 request.requests.push_back(std::move(req));
             }
             return request;
@@ -1857,5 +1858,6 @@ NB_MODULE(_edgellm_runtime, m)
         py::arg("add_generation_prompt") = true, py::arg("enable_thinking") = false, py::arg("lora_weights_name") = "",
         py::arg("disable_spec_decode") = false, py::arg("logit_bias") = std::unordered_map<int32_t, float>{},
         py::arg("num_logprobs") = 0, py::arg("guided_decoding") = std::optional<GuidedDecodingParams>{},
+        py::arg("presence_penalty") = 0.0f, py::arg("frequency_penalty") = 0.0f, py::arg("repetition_penalty") = 1.0f,
         "Create a generation request from a batch of message lists.");
 }

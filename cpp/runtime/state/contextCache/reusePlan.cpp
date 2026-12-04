@@ -20,6 +20,7 @@
 #include "common/checkMacros.h"
 #include "runtime/config/llmEngineConfig.h"
 #include "runtime/state/contextCache/blockIndex.h"
+#include "runtime/state/contextCache/blockTree.h"
 #include "runtime/state/contextCache/cacheRecord.h"
 
 #include <algorithm>
@@ -50,7 +51,7 @@ int64_t validateAndCountInputPages(
 } // namespace
 
 ReusePlan makeVanillaReusePlan(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
-    int32_t pageSize, BaseBlockIndex const& index, ContextCacheLookupPolicy lookupPolicy)
+    int32_t pageSize, BlockTree const& index, ContextCacheLookupPolicy lookupPolicy)
 {
     ELLM_CHECK(lookupPolicy == ContextCacheLookupPolicy::kUseCache || lookupPolicy == ContextCacheLookupPolicy::kBypass,
         "Context cache plan has an invalid lookup policy");

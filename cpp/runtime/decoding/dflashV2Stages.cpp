@@ -193,9 +193,9 @@ void DFlashDecoder::initializeDFlash2(
     // model and EAGLE/MTP drafts.
     auto& kvMgr = mDraftCacheManager.getKVCacheManager();
     int32_t localAttnIdx = 0;
-    for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(draftCfg.layerTypes.size()); ++absIdx)
+    for (LayerSpec const& spec : draftCfg.layers)
     {
-        if (draftCfg.layerTypes[absIdx] != HybridCacheManager::LayerType::kAttention)
+        if (!spec.isAttention())
         {
             continue;
         }
@@ -241,6 +241,7 @@ void DFlashDecoder::initializeDFlash2(
     mTreeNodeScores = Tensor({maxBatch, mBlockDraft.verifyTokenCount}, DeviceType::kGPU, trt_edgellm::DataType::kFLOAT,
         "DFlash2::treeNodeScores");
     mValidCounts = Tensor({maxBatch}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "DFlash2::validCounts");
+    mHostValidCounts = Tensor({maxBatch}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "DFlash2::hostValidCounts");
     Coords const tableShape{maxBatch, proposalLen, supportK, mBlockDraft.candidateTopK};
     mTreeCandidateTokenIds
         = Tensor(tableShape, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "DFlash2::treeCandidateTokenIds");

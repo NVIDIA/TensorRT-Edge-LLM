@@ -100,6 +100,10 @@ public:
     SwaKVCacheStatus prepareDecodeStep(RequestHandle& request, ExternalPageLifecycle const& lifecycle = {},
         std::vector<int32_t> const* advanceCounts = nullptr);
     SwaKVCacheStatus completeDecodeStep(RequestHandle& request, ExternalPageLifecycle const& lifecycle = {});
+    SwaKVCacheStatus prepareDecodeStep(
+        RequestHandle& request, int32_t appendTokens, ExternalPageLifecycle const& lifecycle = {});
+    SwaKVCacheStatus completeDecodeStep(RequestHandle& request, std::vector<SwaCommitFrontier> const& frontiers,
+        ExternalPageLifecycle const& lifecycle = {});
     SwaKVCacheStatus beginBatchCompaction(
         RequestHandle& request, std::vector<int32_t> const& oldToNew, int32_t newBatchSize, Tensor& deviceBatchMapping);
     SwaKVCacheStatus compactBatch(RequestHandle& request);
@@ -130,6 +134,8 @@ private:
     int32_t mPageSize{};
     int32_t mWindowSize{};
     int32_t mPrivatePagesPerSequence{};
+    int32_t mMaxAppendTokens{1};
+    int32_t mPublicationLag{};
     std::vector<PageId> mFreePages;
     cudaStream_t mStream{};
     StreamSynchronizer mSynchronizer;

@@ -18,6 +18,7 @@
 #include "runtime/state/contextCache/reusePlan.h"
 
 #include "runtime/state/contextCache/blockIndex.h"
+#include "runtime/state/contextCache/blockTree.h"
 #include "runtime/state/contextCache/cacheRecord.h"
 #include "runtime/state/contextCache/resourcePools.h"
 #include "runtime/state/contextCache/specStatePlan.h"
@@ -137,7 +138,7 @@ void expectRecordEqual(CacheRecord const& actual, CacheRecord const& expected)
 }
 
 ReusePlan makeEagleReusePlan(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
-    BaseBlockIndex const& baseIndex, SpecStateIndex const& specIndex, CacheRecordStore const& records,
+    BlockTree const& baseIndex, SpecStateIndex const& specIndex, CacheRecordStore const& records,
     ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kUseCache)
 {
     SpecReuseContract const contract{/*ownsPagedSpecState=*/true, /*futureDependencyTokens=*/1};
@@ -150,7 +151,7 @@ ReusePlan makeEagleReusePlan(std::vector<BlockHash> const& inputFullBlockHashes,
 
 TEST(ContextCacheReusePlanTests, MissAllocatesEveryInputPage)
 {
-    BaseBlockIndex index;
+    BlockTree index;
 
     EXPECT_THROW((void) makeVanillaReusePlan({}, 1, 0, index), std::runtime_error);
     EXPECT_THROW((void) makeVanillaReusePlan({}, 1, -1, index), std::runtime_error);
@@ -180,7 +181,7 @@ TEST(ContextCacheReusePlanTests, MissAllocatesEveryInputPage)
 
 TEST(ContextCacheReusePlanTests, FullBlocksReuseAndPartialTailGetsPrivatePage)
 {
-    BaseBlockIndex index;
+    BlockTree index;
     EXPECT_TRUE(index.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(index.insert(kHASH_B, 7).inserted);
 
@@ -203,7 +204,7 @@ TEST(ContextCacheReusePlanTests, FullBlocksReuseAndPartialTailGetsPrivatePage)
 
 TEST(ContextCacheReusePlanTests, MatchStopsBeforeAnIndexHole)
 {
-    BaseBlockIndex index;
+    BlockTree index;
     EXPECT_TRUE(index.insert(kHASH_A, 11).inserted);
     EXPECT_TRUE(index.insert(kHASH_C, 13).inserted);
 
@@ -221,7 +222,7 @@ TEST(ContextCacheReusePlanTests, MatchStopsBeforeAnIndexHole)
 
 TEST(ContextCacheReusePlanTests, ExactBlockAlignedInputRewindsOneFullPage)
 {
-    BaseBlockIndex index;
+    BlockTree index;
     EXPECT_TRUE(index.insert(kHASH_A, 17).inserted);
     EXPECT_TRUE(index.insert(kHASH_B, 19).inserted);
 
@@ -389,7 +390,7 @@ TEST(ContextCacheReusePlanTests, PlanningDoesNotChangePoolRefsOrRecordRecency)
     }
     records.touch(first.id);
 
-    BaseBlockIndex index;
+    BlockTree index;
     EXPECT_TRUE(index.insert(kHASH_A, basePageA.index).inserted);
     EXPECT_TRUE(index.insert(kHASH_B, basePageB.index).inserted);
 
@@ -423,7 +424,7 @@ TEST(ContextCacheReusePlanTests, PlanningDoesNotChangePoolRefsOrRecordRecency)
 
 TEST(ContextCacheReusePlanTests, SpecPlanningIgnoresBaseOnlyHits)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 5).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 7).inserted);
     SpecStateIndex specIndex;
@@ -445,7 +446,7 @@ TEST(ContextCacheReusePlanTests, SpecPlanningIgnoresBaseOnlyHits)
 
 TEST(ContextCacheReusePlanTests, SpecPlanningUsesOneCoherentPathAndOneFullPageReplay)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 17).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 19).inserted);
     SpecStateIndex specIndex;
@@ -470,7 +471,7 @@ TEST(ContextCacheReusePlanTests, SpecPlanningUsesOneCoherentPathAndOneFullPageRe
 
 TEST(ContextCacheReusePlanTests, SpecPlanningExactInputRewindsOneFullPage)
 {
-    BaseBlockIndex baseIndex;
+    BlockTree baseIndex;
     EXPECT_TRUE(baseIndex.insert(kHASH_A, 31).inserted);
     EXPECT_TRUE(baseIndex.insert(kHASH_B, 37).inserted);
     SpecStateIndex specIndex;

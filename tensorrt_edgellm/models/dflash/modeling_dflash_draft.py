@@ -44,6 +44,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from ...config import ModelConfig, _is_gemma4_model_type
+from ...dflash import DFlashVersion
 from ..default.modeling_default import OnnxSpec, RMSNorm
 # yapf: disable
 from ..gemma4.modeling_gemma4_text import (Gemma4MLP, Gemma4RMSNorm,
@@ -152,6 +153,9 @@ class DFlashCachedAttention(nn.Module):
                                         == "sliding_attention" else -1)
         self.attention_scale = config.attention_scaling
         self.hidden_size = config.hidden_size
+        self._contiguous_query_swa = (self.sliding_window_size > 0 and
+                                      config.dflash_version == DFlashVersion.V2
+                                      and bool(config.dflash2_is_causal))
 
         prefix = f"layers.{layer_idx}.self_attn"
         self.q_proj = make_linear(config,
@@ -287,7 +291,8 @@ class DFlashCachedAttention(nn.Module):
             skip_softmax_prefill_input=0,
             attention_mask=attention_mask,
             attention_pos_id=attention_pos_id,
-            qkv_scales=[1.0, 1.0, 1.0])
+            qkv_scales=[1.0, 1.0, 1.0],
+            enable_contiguous_query_swa=int(self._contiguous_query_swa))
 
         # attn_4d: [B, BS, Hq, D] -> [B, BS, Hq*D]
         attn_output = attn_4d.reshape(B, BS, self.num_heads * self.head_dim)
@@ -296,12 +301,13 @@ class DFlashCachedAttention(nn.Module):
         return attn_output, present_kv
 
     def _ragged_attention_kwargs(self) -> dict:
-        if not self._attention_sinks_list:
-            return {}
-        return {
-            "attention_sinks": self._attention_sinks_list,
-            "enable_attention_sink": 1,
-        }
+        kwargs = {}
+        if self._contiguous_query_swa:
+            kwargs["enable_contiguous_query_swa"] = 1
+        if self._attention_sinks_list:
+            kwargs["attention_sinks"] = self._attention_sinks_list
+            kwargs["enable_attention_sink"] = 1
+        return kwargs
 
     def forward_ragged(self, hidden_states: torch.Tensor,
                        h_delta: torch.Tensor, past_key_value: torch.Tensor,

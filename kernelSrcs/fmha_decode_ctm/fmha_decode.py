@@ -2994,8 +2994,8 @@ def _build_single(D=D_DEFAULT, kv_dtype="fp16"):
                 # Spread fold (D = 512): the arrival ticket doubles as a folder
                 # rank -- the first min(o_blocks, live) arrivals each take one
                 # 128-elem d-block of the output and spin until the whole group
-                # has arrived.  Every CTA of the launch is resident (grid <= SM
-                # count, one CTA per SM by smem), so the spin cannot deadlock.
+                # has arrived.  The launch is cooperative with grid <= SM count,
+                # so every CTA is resident and the spin cannot deadlock.
                 # At o_blocks <= 2 the fold stays on the LAST arrival: two blocks
                 # do not repay the spin, the extra CTA barriers and the departure
                 # atomic.
@@ -4088,23 +4088,48 @@ def _build_single(D=D_DEFAULT, kv_dtype="fp16"):
         # fp16: `qk_scale` is the plain 1/sqrt(D) and log2(e) folds in here.
         # e4m3: the host already folded k_scale * log2(e) / sqrt(D); the device
         # multiplies in the per-head Q dequant scalar.
+        # A multi-split global join (unclustered e4m3, the fp16 D = 512 spread
+        # fold) spins until the whole group has arrived, so its launch is
+        # cooperative: a grid on another stream must not hold the SMs the rest
+        # need.  The host keeps the grid within the SM count whenever splits > 1.
         if cutlass.const_expr(fp8):
             # When the plan deals <= _mc(D) splits the splits of one (b, kv-head)
             # group launch as one CTA cluster (csplit == splits) so the split-K
             # join can ride the cluster interconnect instead of L2; wider plans
             # launch unclustered (csplit == 1) and keep the global join.
-            decode(
-                mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
-                qk_scale, v_scale, MAXP, gqa, window, has_sink, hk_shift,
-            ).launch(
-                grid=[HKV, splits, B], block=[256, 1, 1],
-                cluster=[1, csplit, 1], stream=stream,
-            )
+            if csplit == 1 and splits > 1:
+                decode(
+                    mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
+                    qk_scale, v_scale, MAXP, gqa, window, has_sink, hk_shift,
+                ).launch(
+                    grid=[HKV, splits, B], block=[256, 1, 1],
+                    cooperative=True, stream=stream,
+                )
+            else:
+                decode(
+                    mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
+                    qk_scale, v_scale, MAXP, gqa, window, has_sink, hk_shift,
+                ).launch(
+                    grid=[HKV, splits, B], block=[256, 1, 1],
+                    cluster=[1, csplit, 1], stream=stream,
+                )
         else:
-            decode(
-                mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
-                qk_scale * Float32(log2_e), v_scale, MAXP, gqa, window, has_sink, hk_shift,
-            ).launch(grid=[HKV, splits, B], block=[256, 1, 1], stream=stream)
+            if cutlass.const_expr(spread_fold):
+                if splits > 1:
+                    decode(
+                        mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
+                        qk_scale * Float32(log2_e), v_scale, MAXP, gqa, window, has_sink, hk_shift,
+                    ).launch(grid=[HKV, splits, B], block=[256, 1, 1], cooperative=True, stream=stream)
+                else:
+                    decode(
+                        mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
+                        qk_scale * Float32(log2_e), v_scale, MAXP, gqa, window, has_sink, hk_shift,
+                    ).launch(grid=[HKV, splits, B], block=[256, 1, 1], stream=stream)
+            else:
+                decode(
+                    mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mSKT, tma_k, tma_v,
+                    qk_scale * Float32(log2_e), v_scale, MAXP, gqa, window, has_sink, hk_shift,
+                ).launch(grid=[HKV, splits, B], block=[256, 1, 1], stream=stream)
 
     return launch
 
@@ -7682,6 +7707,15 @@ def _build_tree(D=D_DEFAULT, kv_dtype=KV_DTYPE_DEFAULT):
                     RBM, GQM, SPLM,
                 ).launch(grid=[HKV, splits, (B * RB) << DSH], block=[cta_threads, 1, 1],
                          cluster=[1, clu_ext2, 1], stream=stream)
+            elif splits > 1:
+                # Unclustered, the distributed fold spins on its siblings: cooperative,
+                # as in the single-token launcher.
+                decode(
+                    mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mTM, tma_k,
+                    qk_scale * Float32(log2_e), v_scale, MAXP, gqa, W, CQ, SNK, S, MW, RB, DSH,
+                    RBM, GQM, SPLM,
+                ).launch(grid=[HKV, splits, (B * RB) << DSH], block=[cta_threads, 1, 1],
+                         cooperative=True, stream=stream)
             else:
                 decode(
                     mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mTM, tma_k,
@@ -7693,12 +7727,20 @@ def _build_tree(D=D_DEFAULT, kv_dtype=KV_DTYPE_DEFAULT):
             # Narrow ignores DSH: fp16 D <= 128 has no shard (host passes 0);
             # e4m3 bakes `dsh_ways` from D (host passes log2(dsh_ways), which
             # is what this grid and the semaphore extent above imply).
-            decode(
-                mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mTM, tma_k,
-                qk_scale * Float32(log2_e), v_scale, MAXP, gqa, W, CQ, SNK, S, MW, RB, DSH,
-                RBM, GQM, SPLM,
-            ).launch(grid=[HKV, splits, B * RB * dsh_ways], block=[cta_threads, 1, 1],
-                     stream=stream)
+            if splits > 1:
+                decode(
+                    mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mTM, tma_k,
+                    qk_scale * Float32(log2_e), v_scale, MAXP, gqa, W, CQ, SNK, S, MW, RB, DSH,
+                    RBM, GQM, SPLM,
+                ).launch(grid=[HKV, splits, B * RB * dsh_ways], block=[cta_threads, 1, 1],
+                         cooperative=True, stream=stream)
+            else:
+                decode(
+                    mQ, mPT, mSL, mSNK, mO, mWS, mWH, mSEM, mTM, tma_k,
+                    qk_scale * Float32(log2_e), v_scale, MAXP, gqa, W, CQ, SNK, S, MW, RB, DSH,
+                    RBM, GQM, SPLM,
+                ).launch(grid=[HKV, splits, B * RB * dsh_ways], block=[cta_threads, 1, 1],
+                         stream=stream)
 
     return launch
 

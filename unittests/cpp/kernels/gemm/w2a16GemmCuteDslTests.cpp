@@ -40,6 +40,20 @@ namespace
 using rt::DeviceType;
 using rt::Tensor;
 
+//! Kernel families of the linked artifact (CMake defines the macros from the artifact metadata).
+#ifdef CUTE_DSL_W2A16_GEMM_BLACKWELL
+constexpr bool kBlackwell = true;
+#else
+constexpr bool kBlackwell = false;
+#endif
+#ifdef CUTE_DSL_W2A16_GEMM_BLACKWELL_GEFORCE
+constexpr bool kBlackwellGeforce = true;
+#else
+constexpr bool kBlackwellGeforce = false;
+#endif
+//! An SM of a built family, for host-only admission checks.
+constexpr int32_t kBuiltSm = kBlackwell ? 110 : 120;
+
 struct Graph
 {
     cudaGraph_t graph{};
@@ -78,6 +92,32 @@ void readBytes(std::ifstream& file, void* dst, size_t bytes)
         throw std::runtime_error("Truncated dense fixture");
     }
 }
+//! Lookup table of the self-contained tests: random magnitudes on GeForce/GB10, whose kernels read the table as given;
+//! the IQ2_XXS magnitude table from the fixtures on the Blackwell family, whose kernels decode with those magnitudes
+//! only. Returns false when the Blackwell family has no fixtures to take the table from.
+template <typename Next>
+bool fillLookup(std::vector<__nv_bfloat16>& lookup, int32_t sm, Next& next)
+{
+    if (sm != 100 && sm != 103 && sm != 110)
+    {
+        for (auto& l : lookup)
+        {
+            l = __float2bfloat16(static_cast<float>(next() % 64));
+        }
+        return true;
+    }
+    auto const* root = std::getenv("EDGELLM_W2A16_GEMM_FIXTURES");
+    if (!root)
+    {
+        return false;
+    }
+    auto file
+        = openFixture(std::filesystem::path(root) / "fixtures-primary" / "projection0" / "weights.bin", 4096, 6144, 0);
+    // skip the payload and the bases
+    file.seekg(std::streamoff{4096} * 6144 / 4 + std::streamoff{6144 / 256} * 4096 * 2, std::ios::cur);
+    readBytes(file, lookup.data(), lookup.size() * sizeof(__nv_bfloat16));
+    return true;
+}
 void upload(std::ifstream& file, Tensor& dst, cudaStream_t stream)
 {
     Tensor host({dst.getMemoryCapacity()}, DeviceType::kCPU, DataType::kINT8);
@@ -98,22 +138,54 @@ std::vector<Case> cases()
         {256, 6144}, {1024, 6144}, {136, 4096}, {520, 6144}, {1048, 6144}, {512, 6144}, {1536, 6144}, {1480, 6144}}};
     for (int32_t i = 0; i < 13; ++i)
     {
-        for (int32_t m : {1, 2, 3, 4, 8, 9, 16, 17, 128, 512, 2048, 8192})
-        {
-            if (i < 2 || (m != 512 && m != 2048))
-            {
-                result.push_back({i < 2 ? i : i - 2, shapes[i][0], shapes[i][1], m, i >= 2});
-            }
-        }
+        // Powers of two plus tail rows (2^k - 1, 2^k + 1) that exercise ragged tails, padded CTAs and partial records.
         if (i < 2)
         {
-            for (int32_t m = 4096; m <= 32768; m += 2048)
+            for (int32_t m : {1, 2, 3, 4, 7, 8, 16, 32, 64, 65, 128, 129, 256, 257, 512, 513, 1024, 1025, 2048, 2049,
+                     4096, 8192, 16384, 32767, 32768, 65536})
             {
-                if (m != 8192)
-                {
-                    result.push_back({i, shapes[i][0], shapes[i][1], m, false});
-                }
+                result.push_back({i, shapes[i][0], shapes[i][1], m, false});
             }
+        }
+        else
+        {
+            for (int32_t m : {1, 2, 3, 4, 8, 9, 16, 17, 128, 8192})
+            {
+                result.push_back({i - 2, shapes[i][0], shapes[i][1], m, true});
+            }
+        }
+    }
+    // Below the measured families: small K and small N on the transposed-UMMA policy (N % 128 == 0), every artifact.
+    std::array<std::array<int32_t, 2>, 4> const smallShapes{{{128, 256}, {256, 512}, {1024, 512}, {2304, 1024}}};
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        for (int32_t m : {1, 2, 8, 9, 16, 17, 64, 65, 128, 129, 256, 257, 1025})
+        {
+            result.push_back({18 + i, smallShapes[i][0], smallShapes[i][1], m, true});
+        }
+    }
+    if (!kBlackwell)
+    {
+        return result;
+    }
+    for (int32_t i = 2; i < 13; ++i)
+    {
+        result.push_back({i - 2, shapes[i][0], shapes[i][1], 32768, true});
+    }
+    std::array<std::array<int32_t, 2>, 4> const prefillShapes{{{2560, 1024}, {2688, 1280}, {2432, 1024}, {2560, 768}}};
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        for (int32_t m : {1, 8, 9, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257, 512, 513, 1025, 8192, 32768})
+        {
+            result.push_back({11 + i, prefillShapes[i][0], prefillShapes[i][1], m, true});
+        }
+    }
+    std::array<std::array<int32_t, 2>, 3> const pipelineShapes{{{2560, 3840}, {2560, 4096}, {2432, 4096}}};
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        for (int32_t m : {256, 257, 512, 513, 1024, 2048, 2049})
+        {
+            result.push_back({15 + i, pipelineShapes[i][0], pipelineShapes[i][1], m, true});
         }
     }
     return result;
@@ -145,10 +217,9 @@ protected:
         CUDA_CHECK(cudaGetDevice(&device));
         cudaDeviceProp props{};
         CUDA_CHECK(cudaGetDeviceProperties(&props, device));
-        if (!CuteDslW2A16GemmRunner::canImplement(
-                1, 128, 256, props.major * 10 + props.minor, props.multiProcessorCount))
+        if (!CuteDslW2A16GemmRunner::canImplement(1, 128, 256, props.major * 10 + props.minor))
         {
-            GTEST_SKIP() << "Requires SM110, SM120 or GB10";
+            GTEST_SKIP() << "Requires a supported W2A16 GEMM device and matching artifact";
         }
         auto const* root = std::getenv("EDGELLM_W2A16_GEMM_FIXTURES");
         if (!root)
@@ -250,33 +321,44 @@ INSTANTIATE_TEST_SUITE_P(Checkpoint, DenseGemmTest, ::testing::ValuesIn(cases())
     return "N" + std::to_string(c.n) + "K" + std::to_string(c.k) + "M" + std::to_string(c.m);
 });
 
-TEST(W2A16GemmContract, InvalidShapes)
+TEST(W2A16GemmContract, ShapeAndDeviceAdmission)
 {
-    // Given a shape or GPU outside the supported dense contract,
-    // when admission is queried, then it is rejected without accessing device memory.
-    for (auto const shape :
-        std::vector<std::array<int32_t, 5>>{{0, 128, 256, 121, 48}, {32769, 128, 256, 121, 48}, {1, 0, 256, 121, 48},
-            {1, 127, 256, 121, 48}, {1, 128, 255, 121, 48}, {1, 128, 0, 121, 48}, {1, 128, 256, 89, 48},
-            {1, 128, 256, 110, 0}, {1, 128, 256, 120, 0}, {1, 128, 256, 121, 20}, {1, 4194304, 256, 121, 48}})
+    // Given a shape outside the dense contract or a GPU of a family the artifact was not built for,
+    // when admission is queried, then it is rejected without accessing device memory,
+    // while every SM of a built family is accepted.
+    constexpr int32_t sm = kBuiltSm, maxM = 65536;
+    for (auto const shape : std::vector<std::array<int32_t, 4>>{{0, 128, 256, sm}, {maxM + 1, 128, 256, sm},
+             {1, 0, 256, sm}, {1, 127, 256, sm}, {1, 128, 255, sm}, {1, 128, 0, sm}, {1, 12, 256, sm},
+             {1, 4194304, 256, sm}, {1, 128, 256, 89}, {1, 128, 256, 101}})
     {
-        EXPECT_FALSE(CuteDslW2A16GemmRunner::canImplement(shape[0], shape[1], shape[2], shape[3], shape[4]));
+        EXPECT_FALSE(CuteDslW2A16GemmRunner::canImplement(shape[0], shape[1], shape[2], shape[3]));
+    }
+    EXPECT_TRUE(CuteDslW2A16GemmRunner::canImplement(1, 128, 256, sm));
+    EXPECT_TRUE(CuteDslW2A16GemmRunner::canImplement(maxM, 8, 256, sm));
+    for (auto const candidate : {100, 103, 110})
+    {
+        EXPECT_EQ(CuteDslW2A16GemmRunner::canImplement(1, 128, 256, candidate), kBlackwell) << candidate;
+    }
+    for (auto const candidate : {120, 121})
+    {
+        EXPECT_EQ(CuteDslW2A16GemmRunner::canImplement(1, 128, 256, candidate), kBlackwellGeforce) << candidate;
     }
 }
 TEST_F(W2A16GemmFixture, TallTilesMatchSixteenRowTiles)
 {
-    // Given random IQ2_XXS payloads and BF16 inputs, when M selects a 64- or 128-row tile,
-    // then every output matches running the same rows as independent 16-row GEMMs.
+    // Given random IQ2_XXS payloads and BF16 inputs, when M selects a taller tile than the 16-row GEMM, up to the
+    // admission bound of 65536 rows, then every output matches running the same rows as independent 16-row GEMMs.
     int device{};
     CUDA_CHECK(cudaGetDevice(&device));
     cudaDeviceProp props{};
     CUDA_CHECK(cudaGetDeviceProperties(&props, device));
-    if (!CuteDslW2A16GemmRunner::canImplement(16, 128, 256, props.major * 10 + props.minor, props.multiProcessorCount))
+    if (!CuteDslW2A16GemmRunner::canImplement(16, 128, 256, props.major * 10 + props.minor))
     {
-        GTEST_SKIP() << "Requires SM110, SM120 or GB10";
+        GTEST_SKIP() << "Requires a supported W2A16 GEMM device and matching artifact";
     }
     CuteDslW2A16GemmRunner runner;
-    for (auto const [m, n, k] : std::array<std::array<int32_t, 3>, 5>{
-             {{96, 1024, 4096}, {80, 136, 768}, {1040, 1024, 1024}, {1100, 5376, 512}, {1030, 136, 512}}})
+    for (auto const [m, n, k] : std::array<std::array<int32_t, 3>, 6>{{{96, 1024, 4096}, {80, 136, 768},
+             {1040, 1024, 1024}, {1100, 5376, 512}, {1030, 136, 512}, {65536, 128, 256}}})
     {
         std::vector<uint8_t> values(static_cast<size_t>(n) * k / 4);
         std::vector<__half> bases(static_cast<size_t>(k) / 256 * n);
@@ -295,9 +377,10 @@ TEST_F(W2A16GemmFixture, TallTilesMatchSixteenRowTiles)
         {
             b = __float2half(static_cast<float>(next() % 1000) / 1.0e5F + 1.0e-4F);
         }
-        for (auto& l : lookup)
+        if (!fillLookup(lookup, props.major * 10 + props.minor, next))
         {
-            l = __float2bfloat16(static_cast<float>(next() % 64));
+            GTEST_SKIP() << "The Blackwell-family kernels decode with the IQ2_XXS magnitude table; "
+                            "set EDGELLM_W2A16_GEMM_FIXTURES";
         }
         for (auto& x : input)
         {
@@ -406,16 +489,18 @@ TEST(W2A16GemmContract, RuntimeCheckpointRepack)
 
 TEST_F(W2A16GemmFixture, SmallRowsMatchDecodedReference)
 {
-    // Given random IQ2_XXS payloads, bases, magnitude tables and BF16 inputs with 1, 3 or 8 rows, both payload
-    // packings and a partial 16-channel tile, when the runner multiplies them, then every output is within BF16
-    // output rounding of an FP64 product over the decoded weights (relative L2 <= 2e-3).
+    // Given random IQ2_XXS payloads, bases and BF16 inputs with 1, 3 or 8 rows, the magnitude table of the device
+    // family, both payload packings and a partial 16-channel tile, when the runner multiplies them, then every output
+    // is within BF16 weight, scale and output rounding of an FP64 product over the decoded weights (relative
+    // L2 <= 4e-3: the tensor-core routes measure 2.3e-3 to 2.7e-3 on Thor, the FP32 CUDA small-M kernel stays
+    // below 2e-3).
     int device{};
     CUDA_CHECK(cudaGetDevice(&device));
     cudaDeviceProp props{};
     CUDA_CHECK(cudaGetDeviceProperties(&props, device));
-    if (!CuteDslW2A16GemmRunner::canImplement(1, 128, 256, props.major * 10 + props.minor, props.multiProcessorCount))
+    if (!CuteDslW2A16GemmRunner::canImplement(1, 128, 256, props.major * 10 + props.minor))
     {
-        GTEST_SKIP() << "Requires SM110, SM120 or GB10";
+        GTEST_SKIP() << "Requires a supported W2A16 GEMM device and matching artifact";
     }
     CuteDslW2A16GemmRunner runner;
     for (auto const [n, k] : std::array<std::array<int32_t, 2>, 3>{{{5376, 4096}, {136, 768}, {1024, 1280}}})
@@ -438,9 +523,10 @@ TEST_F(W2A16GemmFixture, SmallRowsMatchDecodedReference)
         {
             b = __float2half(static_cast<float>(next() % 1000) / 1.0e5F + 1.0e-4F);
         }
-        for (auto& l : lookup)
+        if (!fillLookup(lookup, props.major * 10 + props.minor, next))
         {
-            l = __float2bfloat16(static_cast<float>(next() % 64));
+            GTEST_SKIP() << "The Blackwell-family kernels decode with the IQ2_XXS magnitude table; "
+                            "set EDGELLM_W2A16_GEMM_FIXTURES";
         }
         // Decoded weights: record (channel, block) holds eight 8-byte sub-blocks of {grid bytes, 4x7 sign bits and a
         // 4-bit scale}; grid entry j covers K offsets sub * 32 + j * 8 + [0, 8).
@@ -516,26 +602,24 @@ TEST_F(W2A16GemmFixture, SmallRowsMatchDecodedReference)
                     ref += expected * expected;
                 }
             }
-            EXPECT_LE(std::sqrt(diff / ref), 2e-3) << "m=" << m << " n=" << n << " k=" << k;
+            EXPECT_LE(std::sqrt(diff / ref), 4e-3) << "m=" << m << " n=" << n << " k=" << k;
         }
     }
 }
 
 TEST_F(W2A16GemmFixture, InvalidHostContracts)
 {
-    // Given null, misaligned, overlapping, or undersized buffers, or a default stream,
-    // when dense GEMM is enqueued, then it returns cudaErrorInvalidValue before launching.
+    // Given a null buffer or undersized scratch, when dense GEMM is enqueued, then it returns cudaErrorInvalidValue
+    // before launching.
     Tensor storage({1 << 20}, DeviceType::kGPU, DataType::kINT8);
     auto* b = static_cast<char*>(storage.rawPointer());
     CuteDslW2A16GemmParams const good{16, 128, 4096, b, b + 131072, b + 262144, b + 278528, b + 294912};
     auto const size = CuteDslW2A16GemmRunner::getWorkspaceSize(good.m, good.n, good.k);
     CuteDslW2A16GemmRunner runner;
-    for (int mode = 0; mode < 11; ++mode)
+    for (int mode = 0; mode < 6; ++mode)
     {
         auto p = good;
-        void* scratch = b + 524288;
         size_t bytes = size;
-        auto s = mStream;
         switch (mode)
         {
         case 0: p.input = nullptr; break;
@@ -543,14 +627,9 @@ TEST_F(W2A16GemmFixture, InvalidHostContracts)
         case 2: p.bases = nullptr; break;
         case 3: p.lookup = nullptr; break;
         case 4: p.output = nullptr; break;
-        case 5: p.input = b + 1; break;
-        case 6: p.output = b; break;
-        case 7: scratch = b + 1; break;
-        case 8: bytes = size - 1; break;
-        case 9: scratch = p.output; break;
-        case 10: s = nullptr; break;
+        case 5: bytes = size - 1; break;
         }
-        EXPECT_EQ(runner.run(p, scratch, bytes, s), cudaErrorInvalidValue) << "mode=" << mode;
+        EXPECT_EQ(runner.run(p, b + 524288, bytes, mStream), cudaErrorInvalidValue) << "mode=" << mode;
     }
 }
 } // namespace

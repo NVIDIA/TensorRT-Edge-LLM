@@ -78,6 +78,14 @@ Any backbone method can be combined with any lm_head method.  Examples:
 - `nvfp4` backbone + `int4_awq` lm_head → INT4 lm_head
 - `fp8` backbone + `fp8` lm_head + `fp8` kv_cache → full FP8
 
+FP8 is not supported for original InternVL checkpoints with
+`model_type: internvl_chat`, such as `OpenGVLab/InternVL3-1B`. For FP8
+quantization, use an HF-native `internvl` checkpoint such as
+[`OpenGVLab/InternVL3-1B-hf`](https://huggingface.co/OpenGVLab/InternVL3-1B-hf).
+This restriction also applies to component-only FP8 quantization and
+mixed-precision quantization requests that include FP8. Existing FP16 and
+pre-quantized INT4-AWQ export paths remain available for the original layout.
+
 The token embedding is independently selectable. For a checkpoint with a tied
 token embedding and LM head, the workflow separates
 their storage before exporting the embedding and linear-layer layouts. The

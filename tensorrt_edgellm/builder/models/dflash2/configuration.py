@@ -20,7 +20,9 @@ replaces the candidate selector with the candidate-lattice head.
 
 import dataclasses
 
-from tensorrt_edgellm.dflash import DFlashContract, DFlashVersion
+from tensorrt_edgellm.dflash import (DFlashContract, DFlashVersion,
+                                     load_raw_config_json,
+                                     resolve_dflash_hc_tap_mode)
 
 from ...core import config as core_config
 from ...core import contracts
@@ -78,16 +80,11 @@ def _validate_contract(draft) -> None:
     if draft.dflash_version != DFlashVersion.V2:
         raise ValueError(
             "DFlash2 draft checkpoint requires architecture DFlash2DraftModel")
-    if draft.dflash2_is_causal:
-        raise ValueError("DFlash2 draft checkpoint requires is_causal=false")
     if not draft.dflash2_target_layer_ids:
         raise ValueError(
             "DFlash2 draft requires dflash_config.target_layer_ids")
-    if (draft.num_hidden_layers != _EXPECTED_DRAFT_LAYERS
-            or len(draft.dflash2_target_layer_ids) != _EXPECTED_DRAFT_LAYERS):
-        raise ValueError(
-            "DFlash2 production checkpoint requires exactly five draft layers "
-            "and exactly five target-layer IDs")
+    if draft.num_hidden_layers < 1:
+        raise ValueError("DFlash2 draft requires at least one draft layer")
     if len(set(draft.dflash2_target_layer_ids)) != len(
             draft.dflash2_target_layer_ids):
         raise ValueError("DFlash2 target-layer IDs must be unique")
@@ -201,6 +198,11 @@ def configure_base(config,
     config.dflash_target_layer_ids = list(draft.dflash2_target_layer_ids)
     config.dflash_block_size = draft.dflash2_block_size
     config.dflash_mask_token_id = draft.dflash2_mask_token_id
+    base_raw = load_raw_config_json(config.model_dir) or {
+        "model_type": config.raw_root_model_type or config.root_model_type,
+    }
+    draft_raw = load_raw_config_json(paired_draft_dir)
+    config.dflash_hc_tap_mode = resolve_dflash_hc_tap_mode(base_raw, draft_raw)
 
 
 def configure_draft(config, *, paired_target=None, **kwargs) -> None:

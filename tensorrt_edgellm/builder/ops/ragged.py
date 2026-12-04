@@ -35,6 +35,8 @@ class RaggedDecoderInputs:
     context_sequence_count_carrier: Any
     kv_page_table: Any
     spec_verify_layout: Any = None
+    swa_kv_page_table: Any = None
+    swa_kv_cache_mode: Any = None
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -48,10 +50,17 @@ class RaggedDecoderInputs:
         values = {
             name: inputs[name]
             for name in cls.__dataclass_fields__
-            if name not in ("logits_indices", "spec_verify_layout")
+            if name not in ("logits_indices", "spec_verify_layout",
+                            "swa_kv_page_table", "swa_kv_cache_mode")
         }
         values["logits_indices"] = inputs.get("logits_indices")
         values["spec_verify_layout"] = inputs.get("spec_verify_layout")
+        values["swa_kv_page_table"] = inputs.get("swa_kv_page_table")
+        values["swa_kv_cache_mode"] = inputs.get("swa_kv_cache_mode")
+        if (values["swa_kv_page_table"]
+                is None) != (values["swa_kv_cache_mode"] is None):
+            raise ValueError(
+                "SWA page table and mode must be supplied together")
         return cls(**values)
 
 

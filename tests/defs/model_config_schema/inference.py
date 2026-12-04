@@ -78,8 +78,10 @@ class GenerateInference(InferenceScenario):
     checks: Optional[MetricChecks] = None
     warmup: Optional[NonnegativeInt] = None
     multistage_parity: bool = False
+    enable_action_cuda_graph: Optional[pydantic.StrictBool] = None
 
-    @pydantic.field_validator("input_file", "checks")
+    @pydantic.field_validator("input_file", "checks",
+                              "enable_action_cuda_graph")
     @classmethod
     def supplied_value(cls, value):
         return reject_null(value)
@@ -164,6 +166,7 @@ class IfbTraceInference(InferenceScenario):
 
 class IfbServerInference(InferenceScenario):
     scenario: Literal["ifb_server"]
+    scheduling_mode: Literal["mixed", "prefillFirst"] = "mixed"
 
 
 class MediaIpcServerInference(InferenceScenario):

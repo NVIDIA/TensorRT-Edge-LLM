@@ -398,14 +398,15 @@ def _quantized_checkpoint(test_param: str, test_logger,
         yield None
         return
 
-    test_cache_dir = os.environ.get("TEST_CACHE_DIR")
-    if not test_cache_dir:
+    job_workspace_root = env_config.job_workspace_root
+    if not job_workspace_root:
         raise ValueError(
-            "TEST_CACHE_DIR is required for checkpoint quantization exports")
-    os.makedirs(test_cache_dir, exist_ok=True)
+            "JOB_WORKSPACE_ROOT is required for checkpoint quantization exports"
+        )
+    os.makedirs(job_workspace_root, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix=prefix,
-                                     dir=test_cache_dir) as scratch_dir:
+                                     dir=job_workspace_root) as scratch_dir:
         quant_config = TestConfig.from_param_string(
             test_param, model_type, TaskType.EXPORT,
             replace(env_config, onnx_dir=scratch_dir))

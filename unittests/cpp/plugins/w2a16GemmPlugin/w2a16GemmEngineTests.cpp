@@ -19,6 +19,7 @@
 #include "common/cudaUtils.h"
 #include "common/tensor.h"
 #include "common/trtInterop.h"
+#include "kernels/gemm/w2a16_cutedsl/cuteDslW2A16GemmRunner.h"
 #include "scratchDir.h"
 #include "testPluginLoader.h"
 #include <NvInfer.h>
@@ -85,14 +86,9 @@ class W2A16GemmEngineTest : public ::testing::TestWithParam<EngineCase>
 protected:
     void SetUp() override
     {
-        int device{};
-        cudaDeviceProp props{};
-        CUDA_CHECK(cudaGetDevice(&device));
-        CUDA_CHECK(cudaGetDeviceProperties(&props, device));
-        if (props.major != 12 || (props.minor != 0 && props.minor != 1)
-            || (props.minor == 1 && props.multiProcessorCount != 48))
+        if (!CuteDslW2A16GemmRunner::canImplement(kMAX_M, GetParam().n, kK, getSMVersion()))
         {
-            GTEST_SKIP() << "Requires SM120 or GB10";
+            GTEST_SKIP() << "The linked W2A16 GEMM artifact does not cover this GPU";
         }
         auto const* root = std::getenv("EDGELLM_W2A16_GEMM_FIXTURES");
         if (!root)
@@ -190,9 +186,9 @@ protected:
 
 TEST_P(W2A16GemmEngineTest, ReloadDynamicShapesAndGraphReplay)
 {
-    // Given an SM120 or GB10 W2A16 single-layer engine, a dynamic profile and independent reference fixtures,
-    // when the saved engine is reloaded and M changes, including split-K shapes, then inference and
-    // CUDA Graph replay produce finite outputs with relative L2 <= 0.01 and cosine >= 0.999.
+    // Given a W2A16 single-layer engine on a GPU the linked artifact covers (Thor, SM120, GB10), a dynamic profile
+    // and independent reference fixtures, when the saved engine is reloaded and M changes, including split-K shapes,
+    // then inference and CUDA Graph replay produce finite outputs with relative L2 <= 0.01 and cosine >= 0.999.
     saveEngine();
     std::ifstream file(mDir / "dense.engine", std::ios::binary | std::ios::ate);
     ELLM_CHECK(file && file.tellg() > 0, "Cannot read saved engine");

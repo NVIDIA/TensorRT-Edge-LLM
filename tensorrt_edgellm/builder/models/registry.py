@@ -111,6 +111,27 @@ FAMILIES: Tuple[ModelFamily, ...] = (
         },
     ),
     ModelFamily(
+        "lfm2",
+        {"lfm2": _set(Component.LLM)},
+        {Component.LLM: _component("lfm2.modeling_lfm2", "Lfm2ForCausalLM")},
+    ),
+    ModelFamily(
+        "lfm3",
+        {"lfm3": _set(Component.LLM)},
+        {Component.LLM: _component("lfm3.modeling_lfm3", "Lfm3ForCausalLM")},
+    ),
+    ModelFamily(
+        "lfm3_vl",
+        {"lfm3_vl": _set(Component.LLM, Component.VISUAL)},
+        {
+            Component.LLM:
+            _component("lfm3.modeling_lfm3", "Lfm3ForCausalLM"),
+            Component.VISUAL:
+            _component("lfm3_vl.modeling_lfm3_vl_visual",
+                       "Lfm3VlVisualEncoder"),
+        },
+    ),
+    ModelFamily(
         "mistral",
         {"mistral": _set(Component.LLM)},
         {

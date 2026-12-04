@@ -70,9 +70,7 @@ std::optional<ManagedKVCacheRequest> ManagedKVCacheRequest::begin(ContextCacheCo
     std::optional<BoundedSwaKVPageManager::RequestHandle> swaRequest;
     if (swaPageManager != nullptr)
     {
-        ELLM_CHECK(!speculativeRequest && tokenStateContract == DecodingTokenStateContract::kCommittedPlusLookahead
-                && headroom.baseExtraTokens == 1 && headroom.draftExtraTokens == 0,
-            "Bounded SWA KV cache supports only vanilla one-token decode");
+        ELLM_CHECK(headroom.baseExtraTokens > 0, "Bounded SWA requires a positive target append reservation");
         ELLM_CHECK(context.activeBatchSize > 0
                 && context.rawBatchedInputIds.size() == static_cast<size_t>(context.activeBatchSize),
             "Bounded SWA admission requires one raw input per active sequence");
@@ -85,7 +83,14 @@ std::optional<ManagedKVCacheRequest> ManagedKVCacheRequest::begin(ContextCacheCo
         }
         swaRequest.emplace(std::move(*admitted.request));
     }
-    return ManagedKVCacheRequest(std::move(contextRequest), swaPageManager, std::move(swaRequest), speculativeRequest);
+    ManagedKVCacheRequest result(std::move(contextRequest), swaPageManager, std::move(swaRequest), speculativeRequest);
+    result.mTokenStateContract = tokenStateContract;
+    if (swaPageManager != nullptr)
+    {
+        result.mFinishedBeforeDecode.reserve(static_cast<size_t>(context.activeBatchSize));
+        result.mSwaFrontiers.reserve(static_cast<size_t>(context.activeBatchSize));
+    }
+    return result;
 }
 
 std::optional<ManagedKVCacheRequest> ManagedKVCacheRequest::begin(ContextCacheCoordinator& contextCache,
@@ -290,10 +295,11 @@ bool ManagedKVCacheRequest::prepareDecodeStep(DecodingInferenceContext const& co
     {
         return true;
     }
-    ELLM_CHECK(headroom.baseExtraTokens == 1 && headroom.draftExtraTokens == 0,
-        "Bounded SWA decode headroom changed after admission");
-    return swaOperationSucceeded(
-        mBoundedSwaPageManager->prepareDecodeStep(swaRequest(), swaPageLifecycle(), baseExtraPerSlot),
+    mFinishedBeforeDecode.assign(
+        context.finishedStates.begin(), context.finishedStates.begin() + context.activeBatchSize);
+    return swaOperationSucceeded(baseExtraPerSlot != nullptr
+            ? mBoundedSwaPageManager->prepareDecodeStep(swaRequest(), swaPageLifecycle(), baseExtraPerSlot)
+            : mBoundedSwaPageManager->prepareDecodeStep(swaRequest(), headroom.baseExtraTokens, swaPageLifecycle()),
         "decode preparation");
 }
 
@@ -308,11 +314,42 @@ bool ManagedKVCacheRequest::prepareDecodeStep(
 bool ManagedKVCacheRequest::completeDecodeStep(
     DecodingInferenceContext const& context, std::vector<int32_t> const& commonStateLengths)
 {
-    if (hasBoundedSwa()
-        && !swaOperationSucceeded(
-            mBoundedSwaPageManager->completeDecodeStep(swaRequest(), swaPageLifecycle()), "decode completion"))
+    if (hasBoundedSwa())
     {
-        return false;
+        bool const fullyCommitted = mTokenStateContract == DecodingTokenStateContract::kFullyCommitted;
+        ELLM_CHECK(mFinishedBeforeDecode.size() == static_cast<size_t>(context.activeBatchSize)
+                && context.committedLengths.size() >= mFinishedBeforeDecode.size()
+                && (fullyCommitted || context.pendingTokens.size() >= mFinishedBeforeDecode.size())
+                && (commonStateLengths.empty() || commonStateLengths.size() == mFinishedBeforeDecode.size()),
+            "Bounded SWA completion frontiers do not match the prepared batch");
+        mSwaFrontiers.clear();
+        for (int32_t slot = 0; slot < context.activeBatchSize; ++slot)
+        {
+            int32_t const lookahead = fullyCommitted ? 0 : std::max(1, context.pendingTokens[slot]);
+            auto const& state = mBoundedSwaPageManager->state(swaRequest(), slot);
+            int32_t const physical
+                = mFinishedBeforeDecode[slot] ? state.roundOldEndpoint : context.committedLengths[slot];
+            int64_t visible = static_cast<int64_t>(context.rawBatchedInputIds[slot].size())
+                + context.currentGenerateLengths[slot] - lookahead;
+            if (static_cast<size_t>(slot) < context.prunedPrefillTokens.size())
+            {
+                visible -= context.prunedPrefillTokens[slot];
+            }
+            if (mFinishedBeforeDecode[slot])
+            {
+                visible = std::min<int64_t>(visible, physical);
+            }
+            int32_t const common = commonStateLengths.empty() ? physical : commonStateLengths[slot];
+            ELLM_CHECK(visible >= 0 && visible <= physical && common >= 0 && common <= physical,
+                "Bounded SWA visible/common endpoint exceeds materialized target KV");
+            mSwaFrontiers.push_back({physical, std::min(static_cast<int32_t>(visible), common)});
+        }
+        if (!swaOperationSucceeded(
+                mBoundedSwaPageManager->completeDecodeStep(swaRequest(), mSwaFrontiers, swaPageLifecycle()),
+                "decode completion"))
+        {
+            return false;
+        }
     }
     if (!hasContextReuse())
     {

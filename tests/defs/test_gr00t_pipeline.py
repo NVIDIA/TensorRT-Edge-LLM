@@ -350,7 +350,11 @@ def _infer(test_param: str, env_config: EnvironmentConfig,
     reference = json.loads((dataset / "dataset_reference.json").read_text())
     binary = os.path.join(env_config.build_dir, "bin",
                           "gr00t_policy_inference")
-    work = os.path.join(engine_dir, "_lite_accuracy" if accuracy else "_lite")
+    # engine_dir is the shared, read-only engines/ bundle -- scratch work for
+    # this run's per-sample inputs/outputs goes under the writable, per-case
+    # test_log_dir instead.
+    work = os.path.join(env_config.test_log_dir,
+                        "_lite_accuracy" if accuracy else "_lite")
     mkdir = _run(f"mkdir -p {shlex.quote(work)}", env_config, remote_config,
                  test_logger, 30)
     if not mkdir["success"]:
@@ -434,7 +438,9 @@ def test_inference(test_param: str, env_config: EnvironmentConfig,
                           "engine bundle (run test_engine_build first)")
     binary = os.path.join(env_config.build_dir, "bin",
                           "gr00t_policy_inference")
-    work = os.path.join(engine_dir, "_smoke")
+    # Same rationale as _infer(): engine_dir is read-only, so the synthetic
+    # smoke-test inputs/outputs go under test_log_dir instead.
+    work = os.path.join(env_config.test_log_dir, "_smoke")
     os.makedirs(work, exist_ok=True)
 
     policy = _load_policy(engine_dir, remote_config)
@@ -464,7 +470,7 @@ def test_inference_canonical(test_param: str, env_config: EnvironmentConfig,
     assert test_param == f"{BUILD_CASE}-canonical"
     engine_dir = _require(_workspace(env_config, "engine"),
                           "engine bundle (run test_engine_build first)")
-    work = os.path.join(engine_dir, "_canonical")
+    work = os.path.join(env_config.test_log_dir, "_canonical")
     os.makedirs(work, exist_ok=True)
     binary = os.path.join(env_config.build_dir, "bin",
                           "gr00t_policy_inference")

@@ -46,6 +46,28 @@ The model class names were checked against the upstream [Transformers model sour
 </details>
 
 <details>
+<summary><b>LiquidAI LFM3</b></summary>
+
+`model_type: lfm3`; text input to text output.
+
+**Original:**
+
+- [LiquidAI/LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B)
+
+**Support limits:**
+
+- Support is limited to this dense checkpoint and FP16 execution, including
+  the language-model head, KV cache, and convolution state. The general dense
+  family and precision coverage does not apply to other LFM3 variants.
+- Supported workflows are ONNX export, engine build, and inference;
+  [checkpoint-direct builds](direct-engine-builder.md), including weightless
+  engines and refit; and the [OpenAI-compatible server](../examples/server.md).
+- Quantization, speculative decoding, tensor parallelism, LoRA, and MoE
+  variants are not covered by this entry.
+
+</details>
+
+<details>
 <summary><b>Mistral</b></summary>
 
 `model_type: mistral`; text input to text output.
@@ -186,9 +208,18 @@ and produces text.
 - [Qwen/Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B), [nvidia/Qwen3.6-35B-A3B-NVFP4](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4)
 - [Qwen/Qwen3.5-122B-A10B](https://huggingface.co/Qwen/Qwen3.5-122B-A10B), [nvidia/Qwen3.5-122B-A10B-NVFP4](https://huggingface.co/nvidia/Qwen3.5-122B-A10B-NVFP4)
 
-`model_type: qwen4_exp` (Qwen3.8-Flash-Next) accepts text and image/video input and produces text. Recommend to use the experimental builder rather than the ONNX export path: it is much faster and needs far less memory for this model. On Jetson Thor the 47.7 GiB n-gram table only fits with `--ple-residency cached`.
+`model_type: qwen4_exp` (Qwen3.8-Flash-Next) accepts text and image/video input and produces text. Recommend to use the experimental builder rather than the ONNX export path: it is much faster and needs far less memory for this model. On Jetson Thor the 47.7 GiB n-gram table only fits with `--ple-residency cached`. Speculative decoding supports the embedded MTP head and the DFlash2 draft listed under [DFlash2 Draft Models](#dflash2-draft-models), both through the experimental builder.
 
 - [nvidia/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4)
+
+</details>
+
+<details>
+<summary><b>Qwen4</b></summary>
+
+`model_type: qwen4_moe` (Qwen4-35B-A3B); accepts text and image/video input and produces text. The chat template and `tokenizer.json` come from the checkpoint's `tokenizer-compat/` directory. Speculative decoding supports the embedded MTP head and the DFlash2 draft listed under [DFlash2 Draft Models](#dflash2-draft-models) through both the experimental builder and the ONNX exporter.
+
+- [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4)
 
 </details>
 
@@ -200,6 +231,11 @@ InternVL uses `model_type: internvl_chat` or `internvl`; Phi-4 Multimodal uses
 text; Phi-4 also accepts audio.
 
 **InternVL:**
+
+FP8 is not supported for the original `internvl_chat` layout. For FP8
+quantization, use the HF-native `internvl` layout, such as
+`OpenGVLab/InternVL3-1B-hf`. This restriction does not remove original-layout
+FP16 or existing pre-quantized INT4-AWQ support.
 
 - [OpenGVLab/InternVL3-1B-hf](https://huggingface.co/OpenGVLab/InternVL3-1B-hf), [OpenGVLab/InternVL3-2B-hf](https://huggingface.co/OpenGVLab/InternVL3-2B-hf)
 - [OpenGVLab/InternVL3-8B-hf](https://huggingface.co/OpenGVLab/InternVL3-8B-hf)
@@ -408,6 +444,8 @@ DDTree verification with `--spec-draft-top-k` up to the checkpoint
 |---|---|
 | [RedHatAI/Qwen3-8B-speculator.dflash2](https://huggingface.co/RedHatAI/Qwen3-8B-speculator.dflash2) | [Qwen/Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B), including matched NVFP4 or INT4 quantized checkpoints |
 | [z-lab/Qwen3.8-27B-DFlash2](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2) | [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), including matched NVFP4 or INT4 quantized checkpoints |
+| [incoai/Qwen3.8-Flash-Next-DFlash2](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2) | [nvidia/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4) |
+| [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) | [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) or [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) |
 | [incoai/Muse-Glimmer-30B-DFlash2](https://huggingface.co/incoai/Muse-Glimmer-30B-DFlash2) | [meta-models/Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B) or [RadixArk/Muse-Glimmer-NVFP4](https://huggingface.co/RadixArk/Muse-Glimmer-NVFP4) |
 
 ### LiLiCorr Draft Models

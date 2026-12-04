@@ -62,7 +62,8 @@ if TYPE_CHECKING:
 
 from .checkpoint.checkpoint_utils import load_checkpoint_config_dicts
 from .checkpoint.component_prefixes import VISUAL_PREFIXES
-from .dflash import DFlashVersion, resolve_dflash_contract
+from .dflash import (DFLASH_HC_TAP_STREAM_MEAN, DFlashVersion,
+                     resolve_dflash_contract)
 
 # ---------------------------------------------------------------------------
 # Quantization type constants
@@ -106,6 +107,7 @@ LAYER_ATTN = "attention"
 LAYER_MAMBA = "mamba"
 LAYER_MLP = "mlp"
 LAYER_GDN = "gdn"  # GatedDeltaNet linear attention (Qwen3.5)
+LAYER_CONV = "conv"
 LAYER_MOE = "moe"
 
 _VALID_ATTENTION_LAYER_TYPES = ("sliding_attention", "full_attention")
@@ -236,6 +238,12 @@ def _runtime_rope_config_from_params(llm_dict: Dict[str, Any],
         "max_position_embeddings":
         int(llm_dict.get("max_position_embeddings", 4096)),
     }
+    if (llm_dict.get("model_type") == "lfm3"
+            and out["partial_rotary_factor"] < 1.0
+            and out["rope_scaling"].get("rope_type", "default") == "default"):
+        # LFM3 retains full-head frequency spacing and leaves the tail unrotated.
+        out["rope_scaling"].update(type="proportional",
+                                   rope_type="proportional")
     return out
 
 
@@ -331,6 +339,8 @@ def _get_attention_scaling(llm_dict: Dict[str, Any], head_dim: int,
 
 
 def _get_rms_norm_eps(llm_dict: Dict[str, Any], model_type: str) -> float:
+    if model_type in ("lfm2", "lfm3"):
+        return float(llm_dict.get("norm_eps", 1e-5))
     if str(model_type).lower().startswith("nemotron_h"):
         return llm_dict.get(
             "rms_norm_eps",
@@ -525,6 +535,15 @@ def module_quant_group_size(module_name: str,
 
 
 @dataclass
+class ShortConvConfig:
+    """Geometry of a standalone depthwise causal convolution."""
+
+    dim: int
+    kernel: int
+    bias: bool = False
+
+
+@dataclass
 class MambaConfig:
     """Mamba-layer hyper-parameters for hybrid models."""
 
@@ -704,6 +723,7 @@ class ModelConfig:
     # Muse-Glimmer: eps for the post-attention / post-FFN sandwich norms
     # (None -> fall back to rms_norm_eps).
     post_norm_eps: Optional[float] = None
+    use_sandwich_norm: bool = False
     # Weight dtype in the checkpoint
     torch_dtype: str = "bfloat16"
     # When True, embed_tokens and lm_head share the same weight tensor
@@ -756,6 +776,7 @@ class ModelConfig:
     mamba_cfg: Optional[MambaConfig] = None
     # ------------------------------------------ gdn / hybrid config
     gdn_cfg: Optional[GdnConfig] = None
+    short_conv_cfg: Optional[ShortConvConfig] = None
     # ------------------------------------------ gated attention (Qwen3.5)
     attn_output_gate: bool = False
     # ------------------------------------------ gated residual (Qwen4-Exp)
@@ -869,6 +890,7 @@ class ModelConfig:
     dflash2_selector_top_k: int = 16
     dflash2_output_multiplier: float = 1.0
     dflash2_final_logit_softcapping: float = 0.0
+    dflash_hc_tap_mode: str = DFLASH_HC_TAP_STREAM_MEAN
     # ------------------------------------------ Domino config
     # Domino keeps the DFlash V1 draft ABI and adds a runtime causal
     # correction head (GRU over realized-token embeddings + a rank-proj_dim
@@ -1125,6 +1147,11 @@ class ModelConfig:
         return sum(1 for t in self.layer_types if t == LAYER_GDN)
 
     @property
+    def num_conv_layers(self) -> int:
+        """Number of standalone convolution layers, excluding mixer convs."""
+        return self.layer_types.count(LAYER_CONV)
+
+    @property
     def num_mlp_layers(self) -> int:
         return sum(1 for t in self.layer_types if t == LAYER_MLP)
 
@@ -1270,6 +1297,7 @@ class ModelConfig:
                                      layer_types,
                                      model_dir=model_dir)
         gdn_cfg = _parse_gdn_cfg(llm_dict, layer_types)
+        short_conv_cfg = _parse_short_conv_cfg(llm_dict, layer_types)
         has_qk_norm = _detect_has_qk_norm(model_dir, model_type)
         has_value_norm = _get_has_value_norm(llm_dict, model_type)
         default_attention_scale_value = float(
@@ -1494,6 +1522,8 @@ class ModelConfig:
             post_norm_eps=(float(llm_dict["post_norm_eps"])
                            if llm_dict.get("post_norm_eps") is not None else
                            None),
+            use_sandwich_norm=bool(
+                llm_dict.get("use_sandwich_norm", model_type == "lfm3")),
             torch_dtype=llm_dict.get("torch_dtype",
                                      llm_dict.get("dtype", "bfloat16")),
             tie_word_embeddings=llm_dict.get("tie_word_embeddings", False),
@@ -1508,6 +1538,7 @@ class ModelConfig:
             quant=quant,
             mamba_cfg=mamba_cfg,
             gdn_cfg=gdn_cfg,
+            short_conv_cfg=short_conv_cfg,
             attn_output_gate=bool(llm_dict.get("attn_output_gate", False)),
             hc_count=int(llm_dict.get("hc_count", 0)),
             hc_lowrank=int(llm_dict.get("hc_lowrank", 0)),
@@ -2046,9 +2077,8 @@ def make_dflash2_draft_config(
             "DFlash2 draft checkpoint requires architecture DFlash2DraftModel")
 
     config = make_dflash_draft_config(draft_dir, default_attention_scale)
-    if config.num_hidden_layers != 5:
-        raise ValueError(
-            "DFlash2 production checkpoint requires exactly five draft layers")
+    if config.num_hidden_layers < 1:
+        raise ValueError("DFlash2 draft requires at least one draft layer")
 
     return replace(
         config,
@@ -2541,6 +2571,17 @@ def _parse_layer_types(config: dict) -> List[str]:
     attention layers.
     """
     raw = config.get("layers_block_type") or config.get("layer_types")
+    model_type = config.get("model_type")
+    if model_type in ("lfm2", "lfm3"):
+        allowed = ("conv", "full_attention")
+        if model_type == "lfm3":
+            allowed += ("sliding_attention", )
+        if (not isinstance(raw, list)
+                or len(raw) != config["num_hidden_layers"]
+                or any(t not in allowed for t in raw)):
+            raise ValueError(
+                f"{model_type.upper()} requires one of {allowed} per layer")
+        return list(raw)
     if raw is not None:
         is_nemotron_h = _is_nemotron_h_config(config)
         return [_canonical_layer_type(bt, is_nemotron_h) for bt in raw]
@@ -2552,6 +2593,20 @@ def _parse_layer_types(config: dict) -> List[str]:
         ]
     n = config["num_hidden_layers"]
     return [LAYER_ATTN] * n
+
+
+def _parse_short_conv_cfg(config: dict,
+                          layer_types: List[str]) -> Optional[ShortConvConfig]:
+    """Parse standalone convolution without constructing mixer geometry."""
+    if LAYER_CONV not in layer_types:
+        return None
+    dim = int(config.get("conv_dim", config["hidden_size"]))
+    kernel = int(config.get("conv_L_cache", 0))
+    if dim != config["hidden_size"] or dim <= 0 or kernel <= 0:
+        raise ValueError(
+            "Standalone convolution requires conv_dim == hidden_size and conv_L_cache > 0"
+        )
+    return ShortConvConfig(dim, kernel, bool(config.get("conv_bias", False)))
 
 
 def _parse_puzzle_block_configs(config: dict,

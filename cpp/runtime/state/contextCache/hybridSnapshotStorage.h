@@ -18,6 +18,7 @@
 #pragma once
 
 #include "common/tensor.h"
+#include "runtime/fixedSizeStateManager.h"
 #include "runtime/hybridCacheManager.h"
 #include "runtime/state/contextCache/contextCacheTypes.h"
 
@@ -96,10 +97,11 @@ private:
     int32_t mRecurrentSlotCount{};
     int32_t mPartialKvSlotCount{};
     int32_t mBoundaryHiddenDim{};
-    std::vector<Tensor> mRecurrentSnapshots;
-    std::vector<Tensor> mConvSnapshots;
-    //! One slab per auxiliary conv state, parallel to the cache manager's own ordering.
-    std::vector<Tensor> mAuxConvSnapshots;
+    //! One slot per checkpoint, holding every per-slot state in canonical recurrent-axis order:
+    //! each recurrent layer's mixer then conv state, then every auxiliary conv state. Its spec list
+    //! is always populated so the live-only zero path can walk the states, but it allocates no slabs
+    //! when no recurrent snapshot slots were requested.
+    FixedSizeStateManager mSnapshotStates;
     std::vector<Tensor> mPartialKvSnapshots;
     std::vector<Tensor> mDraftPartialKvSnapshots;
     //! One [recurrentSlotCount, boundaryHiddenDim] slab holding each checkpoint's saved boundary hidden state.

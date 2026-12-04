@@ -64,6 +64,7 @@ bool ActionBuilder::build()
         return false;
     }
 
+    makeEmptyShapeInputDynamic(*network, binding_names::kContextSequenceCountCarrier);
     LOG_DEBUG("%s", printNetworkInfo(network.get(), "Action").c_str());
 
     auto config = createBuilderConfig(builder.get());
@@ -306,8 +307,8 @@ bool ActionBuilder::setupPagedActionOptimizationProfile(
     int32_t const denoisePhaseExtent = static_cast<int32_t>(rt::ExecutionPhase::kDiffusionDenoise);
     result &= setOptimizationProfile(profile, binding_names::kExecutionPhaseMarker, createDims({denoisePhaseExtent}),
         createDims({denoisePhaseExtent}), createDims({denoisePhaseExtent}));
-    result &= setOptimizationProfile(
-        profile, binding_names::kContextSequenceCountCarrier, createDims({0}), createDims({0}), createDims({0}));
+    result &= setOptimizationProfile(profile, binding_names::kContextSequenceCountCarrier, createDims({0}),
+        createDims({0}), createDims({emptyShapeInputProfileMax()}));
 
     // noise_trajectory: [batch, num_waypoints, 2]
     result &= setOptimizationProfile(profile, binding_names::kNoiseTrajectory, createDims({1, mNumDiffusionTokens, 2}),

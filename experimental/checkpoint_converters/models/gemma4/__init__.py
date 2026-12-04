@@ -20,10 +20,11 @@ from .flax_adapter import (Gemma4FlaxAdapter, validate_mapping_plan,
                            validate_target_coverage)
 from .schema import (GEMMA_REVISION, HF_REVISIONS, ROUNDING_POLICY,
                      SOURCE_DTYPE, SUPPORTED_DTYPE, SUPPORTED_VARIANT,
-                     SUPPORTED_VARIANTS, TARGET_DTYPE, TOKENIZER_FILES,
-                     Gemma4ConversionRequest, check_installed_revision,
-                     process_tokenizer_asset, validate_tokenizer_assets)
+                     SUPPORTED_VARIANTS, TARGET_DTYPE, Gemma4ConversionRequest,
+                     check_installed_revision)
 from .source import Gemma4OrbaxCheckpointReader
+from .tokenizer import (TOKENIZER_FILES, ModelTokenizer,
+                        validate_tokenizer_assets)
 from .variant import (A4B_26B_IT_VARIANT, E2B_IT_VARIANT, VARIANTS,
                       AttentionType, Gemma4VariantSpec, KvSharingSpec, MoeSpec,
                       PleSpec, validate_hf_config)
@@ -43,6 +44,7 @@ __all__ = [
     "HF_REVISIONS",
     "KvSharingSpec",
     "MoeSpec",
+    "ModelTokenizer",
     "PleSpec",
     "ROUNDING_POLICY",
     "SOURCE_DTYPE",
@@ -53,7 +55,6 @@ __all__ = [
     "TOKENIZER_FILES",
     "VARIANTS",
     "check_installed_revision",
-    "process_tokenizer_asset",
     "validate_hf_config",
     "validate_mapping_plan",
     "validate_rule_contracts",

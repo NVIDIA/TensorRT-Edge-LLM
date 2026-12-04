@@ -16,8 +16,10 @@ import os
 import pathlib
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
@@ -83,43 +85,30 @@ def _tee_line_to_process_stdout(text: str) -> None:
             pass
 
 
+_command_adapter = None
+_command_recorder = None
+
+
+def configure_commands(recorder, adapter=None):
+    """Install execution services selected by test setup, without executor discovery."""
+    global _command_adapter, _command_recorder
+    _command_adapter, _command_recorder = adapter, recorder
+
+
 def run_command(cmd, remote_config, timeout=300, logger=None, env_vars=None):
-    """Record commands without changing their result or exception contract."""
-    if not os.environ.get("CI_JOB_ID") or os.name == "nt":
-        return _run_command(cmd, remote_config, timeout, logger, env_vars)
-    root = pathlib.Path(__file__).resolve().parents[1]
-    target_root = remote_config.remote_workspace if remote_config else str(
-        root)
-    target_scripts = str(
-        pathlib.PurePosixPath(target_root) / ".gitlab/ci/scripts")
-    executable = pathlib.PurePosixPath(cmd[0]).name
-    building = executable in {"cmake", "make", "ninja"}
-    script = "ci_build_command.sh" if building else "ci_run.sh"
-    command = ["bash", target_scripts + "/" + script]
-    if not building:
-        command += [
-            "0", ("Remote " if remote_config else "Local ") + executable, "--"
-        ]
-    command += cmd
-    command = [
-        "bash", "-c", 'if [ -r "$1" ]; then exec bash "$@"; fi; '
-        f'shift {1 if building else 4}; exec "$@"', "ci-wrapper", *command[1:]
-    ]
-    environment = dict(env_vars or {})
-    environment["CI_RUN_QUIET"] = "1"
-    if remote_config:
-        for name in ("CI_JOB_ID", "CI_PROJECT_ID", "CI_PIPELINE_SOURCE",
-                     "CI_MERGE_REQUEST_IID",
-                     "CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "CI_COMMIT_BRANCH",
-                     "CI_COMMIT_REF_PROTECTED", "EDGE_LLM_CI_CACHE_ROOT",
-                     "EDGE_LLM_ENGINE_CACHE_MODE",
-                     "EDGE_LLM_ENGINE_CACHE_EPOCH", "EDGE_LLM_STABILITY_COLD",
-                     "CI_SERVER_CACHE_ENABLED", "EDGELLM_CCACHE_MODE",
-                     "CI_TELEMETRY_ENABLED", "CI_CCACHE_ENABLE_QNX"):
-            if name in os.environ:
-                environment[name] = os.environ[name]
-        environment.update(CI_PROJECT_DIR=target_root, CI_CACHE_REMOTE="1")
-    return _run_command(command, remote_config, timeout, logger, environment)
+    """Run a local command or SSH operation and observe its completed outcome."""
+    from infra.telemetry import command
+    started = time.time()
+    result = (_command_adapter(_run_command, cmd, remote_config, timeout,
+                               logger, env_vars) if _command_adapter else
+              _run_command(cmd, remote_config, timeout, logger, env_vars))
+    if _command_recorder is not None:
+        command.record(_command_recorder,
+                       ("Remote " if remote_config else "Local ") +
+                       pathlib.PurePosixPath(cmd[0]).name,
+                       "success" if result["success"] else "failure",
+                       result["returncode"], started, time.time())
+    return result
 
 
 def _run_command(cmd: List[str],
@@ -180,23 +169,40 @@ def _run_command(cmd: List[str],
                                    stderr=subprocess.STDOUT,
                                    text=True,
                                    bufsize=1,
-                                   env=local_env)
+                                   env=local_env,
+                                   start_new_session=True)
 
         output_lines = []
-        # Real-time line-by-line output
-        for line in iter(process.stdout.readline, ''):
-            line = line.rstrip('\n')
-            output_lines.append(line)
-            if logger:
-                logger.info(f"  {line}")
-            _tee_line_to_process_stdout(line)
+        # readline() blocks until the child writes or exits, so the deadline must
+        # be enforced from another thread for a hung child to time out.
+        timed_out = threading.Event()
 
+        def _kill_on_timeout():
+            timed_out.set()
+            # process.kill() only signals the direct child; a grandchild
+            # (e.g. a server subprocess a driver script started) survives
+            # as an orphan. start_new_session=True makes this its own
+            # process group, so killing the group reaches everyone.
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        watchdog = threading.Timer(timeout, _kill_on_timeout)
+        watchdog.daemon = True
+        watchdog.start()
         try:
-            returncode = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            raise
+            for line in iter(process.stdout.readline, ''):
+                line = line.rstrip('\n')
+                output_lines.append(line)
+                if logger:
+                    logger.info(f"  {line}")
+                _tee_line_to_process_stdout(line)
+            returncode = process.wait()
+        finally:
+            watchdog.cancel()
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(final_cmd, timeout)
         success = returncode == 0
         combined_output = '\n'.join(output_lines)
 
@@ -217,16 +223,21 @@ def _run_command(cmd: List[str],
             'combined_output': combined_output
         }
 
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
         error_msg = f"Command timed out after {timeout}s: {cmd_display}"
+        output = "\n".join(output_lines) or error.output or ""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
         if logger:
             logger.error(error_msg)
+            if output:
+                logger.info(output)
         return {
             'success': False,
             'returncode': -1,
-            'output': '',
+            'output': output,
             'error': error_msg,
-            'combined_output': error_msg
+            'combined_output': output + error_msg
         }
     except Exception as e:
         error_msg = f"Command execution failed: {str(e)}"

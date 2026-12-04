@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Bounded checkpoint metadata for PLE row pools, native F16 or sharded FP8."""
+"""Bounded checkpoint metadata for PLE row pools, single-tensor or sharded."""
 
 import json
 import math
@@ -25,6 +25,8 @@ from typing import BinaryIO, Tuple
 GEMMA_PLE_TENSOR_SUFFIX = "embed_tokens_per_layer.weight"
 NGRAM_SHARD_PATTERN = re.compile(
     r"^(?P<prefix>.*\.ngram_embedding)(?:\.shard_(?P<index>\d+))?\.weight$")
+#: N-gram table storage dtypes and their element sizes in bytes.
+NGRAM_TABLE_DTYPES = {"F8_E4M3": 1, "F16": 2, "BF16": 2}
 _MAX_HEADER_BYTES = 16 * 1024 * 1024
 
 
@@ -273,13 +275,13 @@ def ngram_table_keys(weight_map):
 
 
 def ngram_shard_identities(model_dir):
-    """Read the bounded identity samples of the n-gram table shards, in row order."""
+    """Read the bounded identity samples of the n-gram table shards, in row order.
+
+    Returns the identities and the FP8 dequantization scale, or ``None`` for an unquantized table.
+    """
     directory = Path(model_dir)
     weight_map = safetensors_weight_map(directory)
     prefix, keys = ngram_table_keys(weight_map)
-    scale_key = prefix + ".weight_scale"
-    if scale_key not in weight_map:
-        raise ValueError(f"Missing n-gram dequantization scale: {scale_key}")
 
     identities = []
     for key in keys:
@@ -298,6 +300,11 @@ def ngram_shard_identities(model_dir):
             "samples":
             read_ple_samples(path, offset, byte_count),
         })
+    if identities[0]["dtype"] != "F8_E4M3":
+        return identities, None
+    scale_key = prefix + ".weight_scale"
+    if scale_key not in weight_map:
+        raise ValueError(f"Missing n-gram dequantization scale: {scale_key}")
     scale_path = checkpoint_shard_path(directory, weight_map[scale_key])
     with scale_path.open("rb") as source:
         scale_record, scale_offset, scale_bytes = _tensor_record(
@@ -336,10 +343,11 @@ def ngram_hash_constant_keys(model_dir):
 
 
 def make_ngram_pool_metadata(model_dir, embed_dim, heads):
-    """Describe the sharded FP8 n-gram table as ``ple_pool`` metadata.
+    """Describe the sharded n-gram table as ``ple_pool`` metadata.
 
-    The pool holds the checkpoint's FP8 rows verbatim, so the source conversion is a raw copy and
-    the checkpoint's ``weight_scale`` is what the gather applies after dequantizing.
+    An FP8 pool holds the checkpoint's rows verbatim, so the source conversion is a raw copy and
+    the checkpoint's ``weight_scale`` is what the gather applies after dequantizing. A BF16 or F16
+    table fills an F16 pool through the runtime's conversion, at unit scale.
     """
     if heads <= 0 or embed_dim <= 0 or embed_dim % heads:
         raise ValueError(
@@ -347,14 +355,17 @@ def make_ngram_pool_metadata(model_dir, embed_dim, heads):
         )
     row_width = embed_dim // heads
     identities, scale = ngram_shard_identities(model_dir)
+    dtype = identities[0]["dtype"]
     shards = []
     row_count = 0
     total_bytes = 0
     for identity in identities:
-        if (identity["dtype"] != "F8_E4M3" or len(identity["shape"]) != 2
+        if (identity["dtype"] != dtype or dtype not in NGRAM_TABLE_DTYPES
+                or len(identity["shape"]) != 2
                 or identity["shape"][1] != row_width
                 or identity["shape"][0] <= 0
-                or identity["bytes"] != identity["shape"][0] * row_width):
+                or identity["bytes"] != identity["shape"][0] * row_width *
+                NGRAM_TABLE_DTYPES[dtype]):
             raise ValueError(f"Invalid n-gram shard {identity['tensor_key']}: "
                              f"{identity['dtype']} {identity['shape']}")
         shard = {
@@ -366,17 +377,18 @@ def make_ngram_pool_metadata(model_dir, embed_dim, heads):
         shards.append(shard)
         row_count += shard["rows"]
         total_bytes += shard["bytes"]
-    if not math.isfinite(scale) or scale <= 0:
+    fp8 = dtype == "F8_E4M3"
+    if fp8 and (not math.isfinite(scale) or scale <= 0):
         raise ValueError(f"Invalid n-gram dequantization scale: {scale}")
     return {
         "row_count": row_count,
         "row_width": row_width,
-        "dtype": "F8_E4M3",
-        "scale": scale,
+        "dtype": "F8_E4M3" if fp8 else "F16",
+        "scale": scale if fp8 else 1.0,
         "heads": heads,
         "hash_constants": ngram_hash_constant_keys(model_dir),
         "source": {
-            "dtype": "F8_E4M3",
+            "dtype": dtype,
             "bytes": total_bytes,
             "scale": 1.0,
             "shards": shards,

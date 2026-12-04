@@ -20,6 +20,7 @@ Weights are loaded only via :func:`loader.load_weights`.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -27,6 +28,8 @@ import os
 import re
 import shutil
 from typing import TYPE_CHECKING, Any, Dict, Tuple
+
+from .model_types import canonical_config
 
 if TYPE_CHECKING:
     from ..models.default.modeling_default import CausalLM
@@ -262,11 +265,31 @@ def load_checkpoint_config_dicts(
                 raw = json.load(_f)
         except (OSError, ImportError, ValueError):
             pass
+    source_raw = raw
+    raw = canonical_config(raw)
 
     try:
-        config = AutoConfig.from_pretrained(model_dir, trust_remote_code=True)
-        root = config.to_dict()
-    except (ValueError, OSError, AttributeError) as exc:
+        if raw.get("model_type") == "lfm3_vl":
+            # The bundled provider config requires a newer Transformers version.
+            config = root = copy.deepcopy(raw)
+        elif raw is not source_raw:
+            # Transformers may not know the checkpoint's own model type.
+            config = AutoConfig.for_model(**copy.deepcopy(raw))
+            root = config.to_dict()
+        else:
+            # local_files_only stops transformers from writing Hub-cache
+            # bookkeeping into model_dir/.cache, which fails on a
+            # read-only or NFS-mounted checkpoint.
+            config = AutoConfig.from_pretrained(
+                model_dir,
+                trust_remote_code=True,
+                local_files_only=os.path.isdir(model_dir))
+            root = config.to_dict()
+    except (ValueError, OSError, AttributeError, KeyError) as exc:
+        # Transformers 5.17 expects RoPE for LFM3 convolution layers too.
+        if isinstance(exc, KeyError) and not (raw.get("model_type") == "lfm3"
+                                              and exc.args == ("conv", )):
+            raise
         # Unknown / not-yet-registered model type — fall back to raw JSON.
         # transformers' RoPE validation raises AttributeError for DeepSpec
         # Gemma4 drafts that mix scalar and per-layer-type rope_parameters.
@@ -834,7 +857,7 @@ def build_runtime_llm_config_dict(
         or attention_layer_types or config.indexer_head_dim > 0)
     if _emit_kv_table:
         from ..config import (_VALID_ATTENTION_LAYER_TYPES, LAYER_ATTN,
-                              LAYER_GDN, LAYER_MAMBA)
+                              LAYER_CONV, LAYER_GDN, LAYER_MAMBA)
 
         gemma4_kv_layer_config = None
         if attention_layer_types:
@@ -861,6 +884,9 @@ def build_runtime_llm_config_dict(
                         "head_dim": config.kv_pool_head_dim,
                     }
                 kv_layer_configs.append(layer_config)
+            elif lt == LAYER_CONV:
+                normalized_layer_types.append("conv")
+                kv_layer_configs.append(None)
             elif lt in (LAYER_MAMBA, LAYER_GDN):
                 normalized_layer_types.append("mamba")
                 kv_layer_configs.append(None)
@@ -986,6 +1012,8 @@ def build_runtime_llm_config_dict(
                 "conv_kernel_size": config.dflash2_conv_kernel_size,
                 "conv_group_size": config.dflash2_conv_group_size,
             })
+            if config.dflash_base and getattr(config, "hc_count", 1) > 1:
+                dflash["hc_tap_mode"] = config.dflash_hc_tap_mode
             if not is_lilicorr:
                 dflash.update({
                     "selector_rank": config.dflash2_selector_rank,
@@ -1108,6 +1136,27 @@ def build_runtime_llm_config_dict(
     # validator cross-checks the config dtype against the engine binding at
     # init, so a drift would fail loudly at load time; this keeps both sides
     # pinned to one source.
+    if config.short_conv_cfg is not None:
+        sc = config.short_conv_cfg
+        dtype = _torch_dtype_to_config_str(model.CONV_STATE_DTYPE)
+        out.update(num_conv_only_layers=config.num_conv_layers,
+                   num_linear_attn_layers=0,
+                   conv_dim=sc.dim,
+                   conv_kernel=sc.kernel,
+                   conv_state_dtype=dtype,
+                   use_rope=config.num_attn_layers > 0)
+        out["layers"] = [{
+            "states": [{
+                "kind": "conv",
+                "shape": [sc.dim, sc.kernel],
+                "dtype": dtype
+            }]
+        } if layer_type == "conv" else {
+            "kv": kv,
+            "states": []
+        } for layer_type, kv in zip(out["layer_types"],
+                                    out["kv_layer_configs"])]
+
     if out.get("num_linear_attn_layers", 0) > 0:
         for attr, key in (("RECURRENT_STATE_DTYPE", "recurrent_state_dtype"),
                           ("CONV_STATE_DTYPE", "conv_state_dtype")):
@@ -1120,6 +1169,58 @@ def build_runtime_llm_config_dict(
                     f"the dtype of the dummy state tensor its export_onnx "
                     f"builds and the dtype mandated by the plugin schema.")
             out[key] = _torch_dtype_to_config_str(torch_dtype)
+
+    # Dense per-layer routing table for a heterogeneous hybrid stack that interleaves standalone
+    # MLP/MoE layers between the cache-bearing ones (Nemotron-H). The compact layer_types /
+    # kv_layer_configs above drop those bare layers, so their count no longer equals
+    # num_hidden_layers and the runtime cannot recover absolute indices to route recurrent state:
+    # it leaves its derived table empty and the recurrent cache fails to initialize. Emit the dense
+    # native schema the runtime parses as the source of truth -- one entry per absolute decoder
+    # layer, a bare {"idx": i} for an MLP/MoE slot -- gated to exactly the stack the compact table
+    # cannot describe, so pure-attention and pure-recurrent models keep their existing path.
+    if _emit_kv_table and len(
+            config.layer_types) != len(normalized_layer_types):
+        attention_types = (LAYER_ATTN, ) + _VALID_ATTENTION_LAYER_TYPES
+        # Mamba2 is the only mixer with B/C groups, so a positive group count names the kind; this
+        # mirrors the runtime's buildLayerSpecs selector and parseStateKind token spellings.
+        mixer_kind = ("mamba2" if out.get("recurrent_state_num_groups", 0) > 0
+                      else "gdn")
+        dense_layers: list = []
+        compact_idx = 0
+        for layer_idx, lt in enumerate(config.layer_types):
+            if lt in attention_types:
+                dense_layers.append({
+                    "idx": layer_idx,
+                    "kv": dict(kv_layer_configs[compact_idx]),
+                })
+                compact_idx += 1
+            elif lt in (LAYER_MAMBA, LAYER_GDN):
+                dense_layers.append({
+                    "idx":
+                    layer_idx,
+                    "states": [
+                        {
+                            "kind":
+                            mixer_kind,
+                            "shape": [
+                                out["recurrent_state_num_heads"],
+                                out["recurrent_state_head_dim"],
+                                out["recurrent_state_size"],
+                            ],
+                            "dtype":
+                            out["recurrent_state_dtype"],
+                        },
+                        {
+                            "kind": "conv",
+                            "shape": [out["conv_dim"], out["conv_kernel"]],
+                            "dtype": out["conv_state_dtype"],
+                        },
+                    ],
+                })
+                compact_idx += 1
+            else:
+                dense_layers.append({"idx": layer_idx})
+        out["layers"] = dense_layers
 
     if world_size > 1 or tp_size > 1:
         # Rank-local fields are emitted throughout this function. Capture
@@ -1348,7 +1449,7 @@ def write_runtime_artifacts(model: "CausalLM",
 
     from tensorrt_edgellm._safetensors_io import save_file
 
-    from ..chat_template import write_chat_template
+    from ..chat_template import provider_compat_dir, write_chat_template
 
     os.makedirs(out_dir, exist_ok=True)
 
@@ -1503,10 +1604,16 @@ def write_runtime_artifacts(model: "CausalLM",
             shutil.copy2(src, os.path.join(out_dir, fname))
             logger.info("Copied %s", fname)
 
+    tok_json_dst = os.path.join(out_dir, "tokenizer.json")
+    compat_dir = provider_compat_dir(model_dir) if model_dir else None
+    if (not os.path.exists(tok_json_dst) and compat_dir is not None
+            and (compat_dir / "tokenizer.json").is_file()):
+        shutil.copy2(compat_dir / "tokenizer.json", tok_json_dst)
+        logger.info("Copied tokenizer.json from %s", compat_dir)
+
     # If tokenizer.json is missing but vocab.json+merges.txt exist (GPT-2
     # format, used by Qwen3-ASR/TTS), generate tokenizer.json using the
     # transformers library so the C++ runtime can load it.
-    tok_json_dst = os.path.join(out_dir, "tokenizer.json")
     if not os.path.exists(tok_json_dst) and model_dir:
         vocab_src = os.path.join(model_dir, "vocab.json")
         merges_src = os.path.join(model_dir, "merges.txt")

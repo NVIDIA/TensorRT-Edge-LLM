@@ -172,6 +172,14 @@ def main(argv=None, *, prog="tensorrt-edgellm-quantize"):
         help=("Gemma4 int4_awq/nvfp4 only: force-quantize down_proj to 4-bit. "
               "Off by default -- down_proj stays fp16 to preserve accuracy."))
     llm_parser.add_argument(
+        "--quantize-gemma4-ple-projection",
+        "--quantize_gemma4_ple_projection",
+        action="store_true",
+        help=("Include the shared Gemma4 E2B PLE projection in the selected "
+              "backbone quantization recipe. The projection stays FP16 by "
+              "default."),
+    )
+    llm_parser.add_argument(
         "--token-embedding-quantization",
         "--token_embedding_quantization",
         default=None,
@@ -238,6 +246,7 @@ def main(argv=None, *, prog="tensorrt-edgellm-quantize"):
             num_samples=args.num_samples,
             fuse_gdn_qkvzba_scales=args.fuse_gdn_qkvzba_scales,
             quantize_gemma4_down_proj=args.quantize_gemma4_down_proj,
+            quantize_gemma4_ple_projection=args.quantize_gemma4_ple_projection,
             keep_last_layer_fp16=args.keep_last_layer_fp16,
         )
     elif args.command == "draft":

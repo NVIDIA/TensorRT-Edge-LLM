@@ -38,8 +38,10 @@
 #                       (default: <repo>/tests/test_cases/ragged_batch.json).
 #   --build-dir DIR     CMake build dir with the llm_build/llm_inference binaries and
 #                       the plugin .so (default: <repo>/build).
-#   --python BIN        Python used for the golden + ONNX export (default: python3,
+#   --python BIN        Python used for ONNX export and comparison (default: python3,
 #                       i.e. the active venv; needs torch + transformers + the TRT wheel).
+#   --golden-python BIN Python used only for the HF reference (default: $EDGE_LLM_GOLDEN_PYTHON,
+#                       or --python when unset).
 #   --workdir DIR       Where to put intermediates (default: a fresh mktemp dir).
 #   --keep              Do not delete the workdir on exit (for debugging).
 #   --cos X             Min cosine similarity threshold (default: 0.99).
@@ -154,6 +156,7 @@ NUM_LAYERS=4
 INPUT_FILE="${REPO}/tests/test_cases/ragged_batch.json"
 BUILD_DIR="${REPO}/build"
 PYBIN="python3"
+GOLDEN_PYBIN="${EDGE_LLM_GOLDEN_PYTHON:-}"
 WORKDIR=""
 KEEP=0
 COS=0.99
@@ -188,6 +191,7 @@ while [[ $# -gt 0 ]]; do
     --input-file)  INPUT_FILE="$2"; shift 2 ;;
     --build-dir)   BUILD_DIR="$2"; shift 2 ;;
     --python)      PYBIN="$2"; shift 2 ;;
+    --golden-python) GOLDEN_PYBIN="$2"; shift 2 ;;
     --workdir)     WORKDIR="$2"; shift 2 ;;
     --keep)        KEEP=1; shift ;;
     --cos)         COS="$2"; shift 2 ;;
@@ -212,6 +216,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
   esac
 done
+
+GOLDEN_PYBIN="${GOLDEN_PYBIN:-${PYBIN}}"
 
 LLM_BUILD="${BUILD_DIR}/bin/llm_build"
 LLM_INFER="${BUILD_DIR}/bin/llm_inference"
@@ -373,6 +379,7 @@ if [[ "${CONTEXT_REUSE}" -eq 1 ]]; then
   echo "[few-layer] cache       : context reuse ON vs a golden that prefills every request in full"
 fi
 echo "[few-layer] python      : ${PYBIN}"
+echo "[few-layer] golden python: ${GOLDEN_PYBIN}"
 echo "[few-layer] workdir     : ${WORKDIR}"
 [[ -n "${TARGET_SM}" ]] && echo "[few-layer] target SM   : ${TARGET_SM}"
 [[ "${TRT_NATIVE_MOE}" -eq 1 ]] && echo "[few-layer] MoE arm     : TRT-native TRT_MoE (IMoELayer -> Myelin), not the MoE plugins"
@@ -404,7 +411,7 @@ if [[ -n "${SHARED_GOLDEN}" && -f "${SHARED_GOLDEN}" ]]; then
   echo "[few-layer] golden cache hit: ${SHARED_GOLDEN}"
   cp "${SHARED_GOLDEN}" "${GOLDEN}"
 else
-  "${PYBIN}" "${REPO}/tests/golden_layer_dump.py" \
+  "${GOLDEN_PYBIN}" "${REPO}/tests/golden_layer_dump.py" \
     --ckpt "${MODEL}" \
     --input-file "${INPUT_FILE}" \
     --num-layers "${NUM_LAYERS}" \

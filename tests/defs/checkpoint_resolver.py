@@ -35,6 +35,7 @@ CHECKPOINTS_BY_ID = {}
 PRIVATE_CHECKPOINT_IDS = frozenset()
 
 
+
 @contextmanager
 def _exclusive_file_lock(lock_file):
     if os.name == "nt":
@@ -346,6 +347,10 @@ def resolve_checkpoint(
     ordered_roots = (tuple(reversed(torch_roots)) if checkpoint_id
                      in PRIVATE_CHECKPOINT_IDS else torch_roots)
     found = _find_in_roots(declared_paths, ordered_roots)
+    if found:
+        return found
+
+    found = _find_in_roots(checkpoint.get("managed", ()), managed_roots)
     if found:
         return found
 

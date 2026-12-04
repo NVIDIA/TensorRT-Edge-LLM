@@ -165,3 +165,25 @@ def phase_shapes(optimum: int) -> ShapeRange:
 def fixed_shape(shape: Shape) -> ShapeRange:
     """Return a fixed-capacity profile range."""
     return shape, shape, shape
+
+
+def empty_shape_input_range() -> ShapeRange:
+    """Profile a shape-only input that is always bound empty.
+
+    TensorRT 10.13 and 10.14 fail to build an NVFP4 network in which a plugin
+    reads a tensor that is empty over a whole profile, so the max is 1 there.
+    The runtime still binds length 0.
+    """
+    import tensorrt as trt
+
+    trt_major, trt_minor = (int(p) for p in trt.__version__.split(".")[:2])
+    max_extent = 1 if trt_major == 10 and trt_minor in (13, 14) else 0
+    return (0, ), (0, ), (max_extent, )
+
+
+def empty_shape_input_dims() -> Shape:
+    """Declare a shape-only input that is always bound empty.
+
+    It is dynamic only when empty_shape_input_range() allows a nonzero max.
+    """
+    return (-1, ) if empty_shape_input_range()[2][0] else (0, )

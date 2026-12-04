@@ -231,6 +231,29 @@ Use incremental rebuilds only for the developer inner loop. If variants are
 removed or renamed, or if an artifact will be published for CI/release, perform
 a clean full-matrix rebuild so stale archive members cannot be retained.
 
+### TensorRT-RTX on Windows ARM64
+
+Use a separate virtual environment with CUDA 13 and the Visual Studio ARM64
+tools for Windows ARM64 (WoA) artifacts. This target requires the public
+CuTe DSL development package `4.9.0.dev1`:
+
+```powershell
+python -m venv .venv-cutedsl-rtx-woa
+.venv-cutedsl-rtx-woa\Scripts\Activate.ps1
+python -m pip install "nvidia-cutlass-dsl[cu13]==4.9.0.dev1" cupy-cuda13x==14.2.0
+cmake -E env CUTE_DSL_VERSION=4.9.0.dev1 python kernelSrcs/build_cutedsl.py --gpu_arch sm_121 --arch aarch64 --cuda-version 13 --output_dir cpp/kernels/cuteDSLArtifact/rtx --clean
+```
+
+RTX Spark uses SM121; the generator selects the `sm_121a` compile target.
+For CMake builds, use `CMAKE_CUDA_ARCHITECTURES=121a` if specifying the
+architecture explicitly. Generated artifacts go under
+`cpp/kernels/cuteDSLArtifact/rtx/windows/aarch64/<artifact_tag>/`.
+CMake uses `IS_TRT_RTX` from `FindTensorRT.cmake` and the Windows ARM64 target
+to select this directory. If artifacts are missing, its diagnostic supplies
+the generation command with the `CUTE_DSL_VERSION` override and output root
+shown above. Other targets retain their existing compiler pin and
+artifact directories. WoA runtime wheels are available for CPython 3.11–3.14.
+
 ## Script Options
 
 | Flag | Default | Description |

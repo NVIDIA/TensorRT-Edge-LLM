@@ -226,6 +226,9 @@ edgellm_add_unit_test(
   cpp/runtime/weight)
 target_include_directories(unitTestRuntime PRIVATE ${ONNX_PARSER_INCLUDE_DIR})
 target_link_libraries(unitTestRuntime PRIVATE edgellmBuilder)
+if(EDGELLM_BACKEND_TEMPLATE)
+  target_compile_definitions(unitTestRuntime PRIVATE EDGELLM_BACKEND_TEMPLATE=1)
+endif()
 
 edgellm_add_unit_test(NAME unitTestScheduler DIRS cpp/scheduler)
 edgellm_add_unit_test(NAME unitTestRuntimeMultiStage DIRS
@@ -257,18 +260,20 @@ edgellm_add_unit_test(NAME unitTestW2A16GemmPlugin DIRS
 
 # CuTe DSL AOT wrappers lower extended launches through the runtime's
 # _cudaLaunchKernelEx entry point. Intercept it only when MoE grouped-GEMM
-# artifacts (the NVFP4 MoE group or the Thor NVFP4-A16 MoE group) are linked so
-# ordinary and QNX unit-test builds do not acquire a dependency on that private
-# runtime symbol. CUDA 12.0--12.6 already use this linker seam for the CuTe DSL
-# compatibility shim; both MoE groups target CUDA 12.8+ and therefore have no
-# competing wrapper.
+# artifacts (the NVFP4 MoE group, the Thor NVFP4-A16 MoE group or the SM12x
+# fused NVFP4 MoE group) are linked so ordinary and QNX unit-test builds do not
+# acquire a dependency on that private runtime symbol. CUDA 12.0--12.6 already
+# use this linker seam for the CuTe DSL compatibility shim; the MoE groups
+# target CUDA 12.8+ and therefore have no competing wrapper.
 get_target_property(_moe_unit_test_definitions unitTestKernelsMoe
                     COMPILE_DEFINITIONS)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
    AND CUDA_CTK_VERSION VERSION_GREATER_EQUAL 12.8
    AND ("CUTE_DSL_NVFP4_MOE_ENABLED" IN_LIST _moe_unit_test_definitions
         OR "CUTE_DSL_NVFP4_A16_BLACKWELL_MOE_ENABLED" IN_LIST
-           _moe_unit_test_definitions))
+           _moe_unit_test_definitions
+        OR "CUTE_DSL_NVFP4_FUSED_MOE_ENABLED" IN_LIST _moe_unit_test_definitions
+       ))
   target_compile_definitions(unitTestKernelsMoe
                              PRIVATE EDGELLM_TEST_WRAP_CUTEDSL_LAUNCH)
   target_link_options(unitTestKernelsMoe PRIVATE
@@ -353,6 +358,16 @@ else()
   set_property(GLOBAL APPEND PROPERTY EDGELLM_REGISTERED_TEST_DIRS
                                       experimental_models/gr00t_n1d7)
 endif()
+
+if(EDGELLM_BUILD_CUDA_CHECK_TESTS)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_subdirectory(cudaStub)
+  add_dependencies(unitTests safetyCudaUnitTest)
+endif()
+set_property(
+  GLOBAL APPEND
+  PROPERTY EDGELLM_REGISTERED_TEST_DIRS cudaStub
+           cudaStub/edgellm_cuda_check/src cudaStub/edgellm_cuda_check/probes)
 
 # ---------------------------------------------------------------------------
 # Every test source must belong to a group.

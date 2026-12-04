@@ -18,6 +18,7 @@
 // Block-diffusion decoding assembled around a substitute engine.
 
 #include "profiling/timer.h"
+#include "sampler/penaltyKernels.h"
 #include "substituteEngine.h"
 #include <tuple>
 
@@ -91,6 +92,36 @@ TEST_F(BlockDiffusionAssemblyTest, SelectsTheDiffusionStrategyAndSizesTheRoundTo
     // diffusion is the registry's default decoder rather than a speculative one. The behavioral test below is what
     // separates it from the vanilla decoder that occupies the same slot.
     EXPECT_STREQ(runtime.getSpeculativeDecodingStrategyName(), "vanilla");
+}
+
+// Given a block-diffusion deployment, whose canvas sampling has none of the logits hooks penalties apply at
+// When a request sets any one of the three penalties, and when a request keeps them at their defaults
+// Then the penalized requests are rejected before anything runs instead of generating with the penalty ignored, and
+//      the default one generates
+TEST_F(BlockDiffusionAssemblyTest, RejectsPenaltiesItWouldIgnore)
+{
+    auto withPenalties = [](PenaltyParams const& params) {
+        auto request = makeGreedyRequest("a", kCanvasLength);
+        request.requests[0].presencePenalty = params.presence;
+        request.requests[0].frequencyPenalty = params.frequency;
+        request.requests[0].repetitionPenalty = params.repetition;
+        return request;
+    };
+    for (PenaltyParams const& params :
+        {PenaltyParams{0.5F, 0.0F, 1.0F}, PenaltyParams{0.0F, 0.5F, 1.0F}, PenaltyParams{0.0F, 0.0F, 1.5F}})
+    {
+        auto engine = makeEngine();
+        auto& mock = *engine;
+        auto runtime = makeRuntime(makeVanillaArtifacts(mModelDir, std::move(engine), mStream));
+        EXPECT_CALL(mock, execute(::testing::_)).Times(0);
+        rt::LLMGenerationResponse response;
+        EXPECT_FALSE(runtime.handleRequest(withPenalties(params), response, mStream));
+        EXPECT_TRUE(response.outputIds.empty());
+    }
+
+    auto runtime = makeRuntime(makeVanillaArtifacts(mModelDir, makeEngine(), mStream));
+    rt::LLMGenerationResponse response;
+    EXPECT_TRUE(runtime.handleRequest(withPenalties(PenaltyParams{}), response, mStream));
 }
 
 TEST_F(BlockDiffusionAssemblyTest, SizesSharedContextMemoryFromTheExecutorItWasGiven)

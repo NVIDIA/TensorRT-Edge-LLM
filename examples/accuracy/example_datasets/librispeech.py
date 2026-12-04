@@ -215,7 +215,7 @@ def convert_librispeech_dataset(
         config: DatasetConfig,
         dataset_name_or_dir: str = "openslr/librispeech_asr",
         output_dir: Union[str, os.PathLike] = "librispeech_clean_test",
-        split: str = "test.clean",
+        split: str = "test",
         config_name: str = "clean",
         max_samples: Optional[int] = None,
         dataset_subdir: Optional[str] = None,

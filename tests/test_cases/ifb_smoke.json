@@ -1,6 +1,6 @@
 {
     "name": "ifb_smoke",
-    "description": "Quick-tier IFB trace. s0 prefills alone (no decode in flight: one-step prefill); s1 is a >512-token prompt arriving while s0 decodes, so mixed mode chunks it (512 + a non-page-aligned final chunk); s2 is cancelled right after submission (queued/prefill); s4 is cancelled mid-decode; s5-s7 reuse the slots freed by s0/s4 (8 requests over time on B=4); the run ends with a pure-decode tail.",
+    "description": "Quick-tier IFB trace. s0 prefills alone (no decode in flight: one-step prefill); s1 is a >512-token prompt arriving while s0 decodes, so mixed mode chunks it (512 + a non-page-aligned final chunk); s2 is cancelled right after submission (queued/prefill); s4 is cancelled mid-decode; s5-s7 reuse the slots freed by s0/s4 (8 requests over time on B=4); the run ends with a pure-decode tail. s1 (repetition 1.3, presence 0.5), s5 (frequency 1.0) and s6 (presence 1.0) set penalties; the rest keep the defaults.",
     "num_logprobs": 20,
     "engine": {
         "max_batch_size": 4
@@ -32,6 +32,8 @@
         },
         {
             "id": "s1_long_chunked",
+            "repetition_penalty": 1.3,
+            "presence_penalty": 0.5,
             "messages": [
                 {
                     "role": "user",
@@ -138,6 +140,7 @@
         },
         {
             "id": "s5_reuse",
+            "frequency_penalty": 1.0,
             "messages": [
                 {
                     "role": "user",
@@ -158,6 +161,7 @@
         },
         {
             "id": "s6_reuse",
+            "presence_penalty": 1.0,
             "messages": [
                 {
                     "role": "user",

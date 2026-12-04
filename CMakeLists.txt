@@ -22,6 +22,7 @@ option(ENABLE_EXPERIMENTAL_WEIGHTLESS
 option(EDGELLM_SAFETY_ONLY_PACKAGE
        "Build only the Safety Runtime against a safety-only dependency package"
        OFF)
+option(IS_QNX_SAFE "Target the QNX Safety platform" OFF)
 option(EDGELLM_PYTHON_ONLY_WHEEL
        "Configure only the Python sources for the wheel fan-in base" OFF)
 
@@ -52,7 +53,7 @@ endif()
 
 project(
   tensorrt_edgellm_sdk
-  VERSION 0.12.0
+  VERSION 0.12.1
   LANGUAGES ${_edgellm_languages})
 
 if(EDGELLM_PYTHON_ONLY_WHEEL)
@@ -85,6 +86,17 @@ endif()
 option(ENABLE_COVERAGE "Enable gcov code coverage instrumentation" OFF)
 option(ENABLE_NVTX_PROFILING "Enable NVTX profiling support" OFF)
 option(BUILD_UNIT_TESTS "Enable building unit tests" OFF)
+option(EDGELLM_BUILD_CUDA_CHECK_TESTS
+       "Build the standard CUDA interposer and its isolated unit tests" OFF)
+if(EDGELLM_BUILD_CUDA_CHECK_TESTS)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "CUDA interposer tests currently require Linux")
+  endif()
+  if(NOT BUILD_UNIT_TESTS)
+    message(
+      FATAL_ERROR "EDGELLM_BUILD_CUDA_CHECK_TESTS requires BUILD_UNIT_TESTS=ON")
+  endif()
+endif()
 option(ENABLE_CUTEDSL_MODULE_TEST_HOOK
        "Enable deterministic CuTe DSL module-load failure injection" OFF)
 option(BUILD_EXPERIMENTAL_MODELS "Enable building experimental models" OFF)

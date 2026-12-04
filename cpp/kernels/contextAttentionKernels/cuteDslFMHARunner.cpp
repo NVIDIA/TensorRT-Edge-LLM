@@ -65,14 +65,6 @@ detail::LazyKernelModule<fmha_d256_Kernel_Module_t> CuteDslFMHARunner::sLLM_d256
 detail::LazyKernelModule<fmha_d64_sw_Kernel_Module_t> CuteDslFMHARunner::sLLM_d64_sw{};
 detail::LazyKernelModule<fmha_d128_sw_Kernel_Module_t> CuteDslFMHARunner::sLLM_d128_sw{};
 detail::LazyKernelModule<fmha_d256_sw_Kernel_Module_t> CuteDslFMHARunner::sLLM_d256_sw{};
-// LLM skip-softmax (BLASST, FP16 causal)
-detail::LazyKernelModule<fmha_d64_skipsoftmax_Kernel_Module_t> CuteDslFMHARunner::sLLM_d64_skipsoftmax{};
-detail::LazyKernelModule<fmha_d128_skipsoftmax_Kernel_Module_t> CuteDslFMHARunner::sLLM_d128_skipsoftmax{};
-detail::LazyKernelModule<fmha_d256_skipsoftmax_Kernel_Module_t> CuteDslFMHARunner::sLLM_d256_skipsoftmax{};
-detail::LazyKernelModule<fmha_d64_skipsoftmax_paged_Kernel_Module_t> CuteDslFMHARunner::sLLM_d64_skipsoftmax_paged{};
-detail::LazyKernelModule<fmha_d128_skipsoftmax_paged_Kernel_Module_t> CuteDslFMHARunner::sLLM_d128_skipsoftmax_paged{};
-detail::LazyKernelModule<fmha_d256_skipsoftmax_paged_Kernel_Module_t> CuteDslFMHARunner::sLLM_d256_skipsoftmax_paged{};
-detail::LazyKernelModule<fmha_d512_skipsoftmax_paged_Kernel_Module_t> CuteDslFMHARunner::sLLM_d512_skipsoftmax_paged{};
 // LLM (FP8 input, FP16 output)
 detail::LazyKernelModule<fmha_d64_fp8_Kernel_Module_t> CuteDslFMHARunner::sLLM_d64_fp8{};
 detail::LazyKernelModule<fmha_d128_fp8_Kernel_Module_t> CuteDslFMHARunner::sLLM_d128_fp8{};
@@ -178,27 +170,11 @@ bool CuteDslFMHARunner::preflightLlm(cudaStream_t stream, int32_t slidingWindowS
     bool const useSlidingWindow = slidingWindowSize < INT_MAX;
     bool const enableSkipSoftmax = shouldDispatchSkipSoftmax(skipSoftmaxScaleTable, skipSoftmaxScaleTableLen);
 
-    if (enableSkipSoftmax)
+    if (enableSkipSoftmax && (fp8Input || useSlidingWindow))
     {
-        if (fp8Input || useSlidingWindow)
-        {
-            LOG_ERROR("CuTe DSL LLM FMHA: skip-softmax variant is FP16 causal only (fp8Input=%s, sw=%s)",
-                fp8Input ? "true" : "false", useSlidingWindow ? "true" : "false");
-            return false;
-        }
-        switch (mHeadDim)
-        {
-        case 64:
-            return preflightVariant<fmha_d64_skipsoftmax_Kernel_Module_Load, fmha_d64_skipsoftmax_Kernel_Module_Unload>(
-                sLLM_d64_skipsoftmax, "fmha_d64_skipsoftmax", stream);
-        case 128:
-            return preflightVariant<fmha_d128_skipsoftmax_Kernel_Module_Load,
-                fmha_d128_skipsoftmax_Kernel_Module_Unload>(sLLM_d128_skipsoftmax, "fmha_d128_skipsoftmax", stream);
-        case 256:
-            return preflightVariant<fmha_d256_skipsoftmax_Kernel_Module_Load,
-                fmha_d256_skipsoftmax_Kernel_Module_Unload>(sLLM_d256_skipsoftmax, "fmha_d256_skipsoftmax", stream);
-        default: LOG_ERROR("CuTe DSL LLM FMHA: unsupported head_dim=%d", mHeadDim); return false;
-        }
+        LOG_ERROR("CuTe DSL LLM FMHA: skip-softmax is FP16 causal only (fp8Input=%s, sw=%s)",
+            fp8Input ? "true" : "false", useSlidingWindow ? "true" : "false");
+        return false;
     }
 
     if (fp8Input)
@@ -251,6 +227,9 @@ bool CuteDslFMHARunner::preflightLlm(cudaStream_t stream, int32_t slidingWindowS
 bool CuteDslFMHARunner::preflightPaged(cudaStream_t stream, int32_t slidingWindowSize, bool fp8Input, bool isCausal,
     int32_t const* skipSoftmaxScaleTable, int32_t skipSoftmaxScaleTableLen, bool useBidirectional)
 {
+    // The FP16 causal module serves dense and skip alike; the table only matters at runPaged().
+    (void) skipSoftmaxScaleTable;
+    (void) skipSoftmaxScaleTableLen;
     bool const useSlidingWindow = slidingWindowSize < INT_MAX;
 
     if (useBidirectional)
@@ -286,32 +265,6 @@ bool CuteDslFMHARunner::preflightPaged(cudaStream_t stream, int32_t slidingWindo
                   sLLM_d256_dense_paged, "fmha_d256_dense_paged", stream)
             : preflightVariant<fmha_d512_dense_paged_Kernel_Module_Load, fmha_d512_dense_paged_Kernel_Module_Unload>(
                   sLLM_d512_dense_paged, "fmha_d512_dense_paged", stream);
-    }
-
-    bool const enableSkipSoftmax
-        = shouldDispatchSkipSoftmax(skipSoftmaxScaleTable, skipSoftmaxScaleTableLen) && !fp8Input && !useSlidingWindow;
-    if (enableSkipSoftmax)
-    {
-        switch (mHeadDim)
-        {
-        case 64:
-            return preflightVariant<fmha_d64_skipsoftmax_paged_Kernel_Module_Load,
-                fmha_d64_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d64_skipsoftmax_paged, "fmha_d64_skipsoftmax_paged", stream);
-        case 128:
-            return preflightVariant<fmha_d128_skipsoftmax_paged_Kernel_Module_Load,
-                fmha_d128_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d128_skipsoftmax_paged, "fmha_d128_skipsoftmax_paged", stream);
-        case 256:
-            return preflightVariant<fmha_d256_skipsoftmax_paged_Kernel_Module_Load,
-                fmha_d256_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d256_skipsoftmax_paged, "fmha_d256_skipsoftmax_paged", stream);
-        case 512:
-            return preflightVariant<fmha_d512_skipsoftmax_paged_Kernel_Module_Load,
-                fmha_d512_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d512_skipsoftmax_paged, "fmha_d512_skipsoftmax_paged", stream);
-        default: LOG_ERROR("CuTe DSL paged LLM FMHA: unsupported skip-softmax head_dim=%d", mHeadDim); return false;
-        }
     }
 
     if (fp8Input)
@@ -528,9 +481,9 @@ using cutedsl::WrapperArity;
 //! Launch a dense (combined KV cache) LLM FMHA variant. The exported signature is
 //!   (module, q_tensor, kv_cache, o_tensor, cum_seqlen_k, window_size_left, attention_scale,
 //!    scale_q, scale_k, scale_v, inv_scale_o, sm_count, stream)
-//! The skip-softmax (BLASST) variants carry two extra trailing tensors after stream: the Int32[2N]
-//! scale table and the actual cumulative KV lengths (mirrors the generated
-//! fmha_d{64,128,256}_skipsoftmax.h signatures) — selected here by wrapper arity at compile time.
+//! The FP16 causal modules carry two extra trailing tensors after stream: the Int32[2N] skip-softmax
+//! (BLASST) scale table and the actual cumulative KV lengths; their host entry launches the dense kernel
+//! when the table has fewer than two entries. Selected here by wrapper arity at compile time.
 //! @tparam cuteDslKernelWrapper Generated CuTe DSL kernel wrapper function. Its signature supplies the module
 //! and tensor descriptor types at compile time.
 template <auto cuteDslKernelWrapper, auto moduleLoader, auto moduleUnloader>
@@ -578,10 +531,11 @@ int32_t callLlmFmha(detail::LazyKernelModule<WrapperArgT<0, decltype(cuteDslKern
 
 //! Launch a paged LLM FMHA variant. The exported signature matches callLlmFmha() except that
 //! kv_cache is replaced by the (kv_cache_pool, kv_cache_page_list) pair. The bidirectional-mask
-//! specialization appends block_begin and block_end descriptors after cum_seqlen_k. The skip-softmax
-//! (BLASST) variants carry two extra trailing tensors after stream: the Int32[2N] scale table and the actual
-//! cumulative KV lengths. Skip and bidirectional wrappers share arity 16 and are told apart by the type of
-//! argument 6 (a block_begin descriptor vs the runtime int32 window_size_left).
+//! specialization appends block_begin and block_end descriptors after cum_seqlen_k. The FP16 causal
+//! modules carry two extra trailing tensors after stream: the Int32[2N] skip-softmax (BLASST) scale table and
+//! the actual cumulative KV lengths (fewer than two table entries = dense kernel). Table-carrying and
+//! bidirectional wrappers share arity 16 and are told apart by the type of argument 6 (a block_begin
+//! descriptor vs the runtime int32 window_size_left).
 //! @tparam cuteDslKernelWrapper Generated CuTe DSL kernel wrapper function. Its signature supplies the module
 //! and tensor descriptor types at compile time.
 template <auto cuteDslKernelWrapper, auto moduleLoader, auto moduleUnloader>
@@ -656,6 +610,18 @@ int32_t callLlmFmhaPaged(detail::LazyKernelModule<WrapperArgT<0, decltype(cuteDs
         return std::apply(cuteDslKernelWrapper, args);
     }
 }
+
+// The FP16 causal modules must carry the skip-softmax table slots: an artifact exported without them would bind
+// to the shorter arity above and silently run dense for every skip request.
+static_assert(WrapperArity<decltype(&cute_dsl_fmha_d64_wrapper)>::value == 15
+        && WrapperArity<decltype(&cute_dsl_fmha_d128_wrapper)>::value == 15
+        && WrapperArity<decltype(&cute_dsl_fmha_d256_wrapper)>::value == 15,
+    "fmha_d{64,128,256} artifact predates the unified dense/skip module; regenerate cuteDSLArtifact.");
+static_assert(WrapperArity<decltype(&cute_dsl_fmha_d64_paged_wrapper)>::value == 16
+        && WrapperArity<decltype(&cute_dsl_fmha_d128_paged_wrapper)>::value == 16
+        && WrapperArity<decltype(&cute_dsl_fmha_d256_paged_wrapper)>::value == 16
+        && WrapperArity<decltype(&cute_dsl_fmha_d512_paged_wrapper)>::value == 16,
+    "fmha_d{64,128,256,512}_paged artifact predates the unified dense/skip module; regenerate cuteDSLArtifact.");
 
 //! Launch a ragged packed-Q/O LLM FMHA variant over native paged KV.
 template <auto cuteDslKernelWrapper, auto moduleLoader, auto moduleUnloader>
@@ -776,39 +742,21 @@ bool CuteDslFMHARunner::run(void const* qPtr, void const* kvPtr, void* oPtr, int
     params.scaleK = kScale;
     params.scaleV = vScale;
     params.invScaleO = 1.0F;
-    params.skipSoftmaxScaleTable = skipSoftmaxScaleTable;
-    params.skipSoftmaxScaleTableLen = skipSoftmaxScaleTableLen;
+    // Table length 0 selects the dense kernel inside the FP16 causal module (see fmha.py make_dual_llm_entry).
+    params.skipSoftmaxScaleTable = enableSkipSoftmax ? skipSoftmaxScaleTable : nullptr;
+    params.skipSoftmaxScaleTableLen = enableSkipSoftmax ? skipSoftmaxScaleTableLen : 0;
     params.skipSoftmaxCuKVSeqLens = skipSoftmaxCuKVSeqLens != nullptr ? skipSoftmaxCuKVSeqLens : cuKVSeqLens;
     params.stream = stream;
 
     int32_t ret = -1;
 
-    if (enableSkipSoftmax)
+    if (enableSkipSoftmax && (fp8Input || useSlidingWindow))
     {
-        if (fp8Input || useSlidingWindow)
-        {
-            LOG_ERROR("CuTe DSL LLM FMHA: skip-softmax variant is FP16 causal only (fp8Input=%s, sw=%s)",
-                fp8Input ? "true" : "false", useSlidingWindow ? "true" : "false");
-            return false;
-        }
-        switch (headDim)
-        {
-        case 64:
-            ret = callLlmFmha<cute_dsl_fmha_d64_skipsoftmax_wrapper, fmha_d64_skipsoftmax_Kernel_Module_Load,
-                fmha_d64_skipsoftmax_Kernel_Module_Unload>(sLLM_d64_skipsoftmax, "fmha_d64_skipsoftmax", params);
-            break;
-        case 128:
-            ret = callLlmFmha<cute_dsl_fmha_d128_skipsoftmax_wrapper, fmha_d128_skipsoftmax_Kernel_Module_Load,
-                fmha_d128_skipsoftmax_Kernel_Module_Unload>(sLLM_d128_skipsoftmax, "fmha_d128_skipsoftmax", params);
-            break;
-        case 256:
-            ret = callLlmFmha<cute_dsl_fmha_d256_skipsoftmax_wrapper, fmha_d256_skipsoftmax_Kernel_Module_Load,
-                fmha_d256_skipsoftmax_Kernel_Module_Unload>(sLLM_d256_skipsoftmax, "fmha_d256_skipsoftmax", params);
-            break;
-        default: LOG_ERROR("CuTe DSL LLM FMHA: unsupported head_dim=%d", headDim); return false;
-        }
+        LOG_ERROR("CuTe DSL LLM FMHA: skip-softmax is FP16 causal only (fp8Input=%s, sw=%s)",
+            fp8Input ? "true" : "false", useSlidingWindow ? "true" : "false");
+        return false;
     }
-    else if (fp8Input)
+    if (fp8Input)
     {
         switch (headDim)
         {
@@ -940,8 +888,10 @@ bool CuteDslFMHARunner::runPaged(void const* qPtr, void const* pagedKVPoolPtr, i
     params.scaleK = kScale;
     params.scaleV = vScale;
     params.invScaleO = 1.0F;
-    params.skipSoftmaxScaleTable = skipSoftmaxScaleTable;
-    params.skipSoftmaxScaleTableLen = skipSoftmaxScaleTableLen;
+    // Table length 0 selects the dense kernel inside the FP16 causal module (see fmha.py make_dual_paged_entry);
+    // FP8, sliding-window and non-causal modules carry no table slot and ignore these fields.
+    params.skipSoftmaxScaleTable = enableSkipSoftmax ? skipSoftmaxScaleTable : nullptr;
+    params.skipSoftmaxScaleTableLen = enableSkipSoftmax ? skipSoftmaxScaleTableLen : 0;
     params.skipSoftmaxCuKVSeqLens = skipSoftmaxCuKVSeqLens != nullptr ? skipSoftmaxCuKVSeqLens : cuKVSeqLens;
     params.stream = stream;
 
@@ -976,33 +926,6 @@ bool CuteDslFMHARunner::runPaged(void const* qPtr, void const* pagedKVPoolPtr, i
                 : callLlmFmhaPaged<cute_dsl_fmha_d512_dense_paged_wrapper, fmha_d512_dense_paged_Kernel_Module_Load,
                       fmha_d512_dense_paged_Kernel_Module_Unload>(
                       sLLM_d512_dense_paged, "fmha_d512_dense_paged", params);
-        }
-    }
-    else if (enableSkipSoftmax && (headDim == 64 || headDim == 128 || headDim == 256 || headDim == 512))
-    {
-        // Skip-softmax paged prefill: causal, FP16, non-sliding.
-        switch (headDim)
-        {
-        case 64:
-            ret = callLlmFmhaPaged<cute_dsl_fmha_d64_skipsoftmax_paged_wrapper,
-                fmha_d64_skipsoftmax_paged_Kernel_Module_Load, fmha_d64_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d64_skipsoftmax_paged, "fmha_d64_skipsoftmax_paged", params);
-            break;
-        case 128:
-            ret = callLlmFmhaPaged<cute_dsl_fmha_d128_skipsoftmax_paged_wrapper,
-                fmha_d128_skipsoftmax_paged_Kernel_Module_Load, fmha_d128_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d128_skipsoftmax_paged, "fmha_d128_skipsoftmax_paged", params);
-            break;
-        case 256:
-            ret = callLlmFmhaPaged<cute_dsl_fmha_d256_skipsoftmax_paged_wrapper,
-                fmha_d256_skipsoftmax_paged_Kernel_Module_Load, fmha_d256_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d256_skipsoftmax_paged, "fmha_d256_skipsoftmax_paged", params);
-            break;
-        default:
-            ret = callLlmFmhaPaged<cute_dsl_fmha_d512_skipsoftmax_paged_wrapper,
-                fmha_d512_skipsoftmax_paged_Kernel_Module_Load, fmha_d512_skipsoftmax_paged_Kernel_Module_Unload>(
-                sLLM_d512_skipsoftmax_paged, "fmha_d512_skipsoftmax_paged", params);
-            break;
         }
     }
     else if (fp8Input)

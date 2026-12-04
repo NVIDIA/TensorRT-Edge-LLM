@@ -86,7 +86,9 @@ TEST(DecodingInferenceContextAppendTests, GrowsEveryVectorWithoutDisturbingResid
     DecodingInferenceContext context = makeRunningBatch();
     ASSERT_TRUE(context.perSlotSizesConsistent());
 
-    int32_t const slot = appendTestSlot(context, makeSeed(), /*requestId=*/701);
+    SlotSeed seed = makeSeed();
+    seed.penalty = trt_edgellm::PenaltyParams{0.5F, -0.25F, 1.5F};
+    int32_t const slot = appendTestSlot(context, seed, /*requestId=*/701);
     EXPECT_EQ(slot, 1);
     EXPECT_EQ(context.activeBatchSize, 2);
     EXPECT_TRUE(context.perSlotSizesConsistent());
@@ -104,9 +106,10 @@ TEST(DecodingInferenceContextAppendTests, GrowsEveryVectorWithoutDisturbingResid
     EXPECT_EQ(context.finishedStates[1], 0);
     EXPECT_EQ(context.batchIndexMapping[1], 1);
     EXPECT_EQ(context.systemPrompts[1], "sys");
+    EXPECT_EQ(context.penaltyParams[1], (trt_edgellm::PenaltyParams{0.5F, -0.25F, 1.5F}));
+    EXPECT_EQ(context.penaltyParams[0], trt_edgellm::PenaltyParams{}) << "the resident kept its penalties";
 
     // Delivery counters are seeded to the prompt so streaming emits only generated tokens.
-    EXPECT_EQ(context.callbackEmittedTokenCounts[1], 2);
     EXPECT_EQ(context.slotStreams[1].sentTokenCount, 2U);
     EXPECT_EQ(context.slotStreams[1].maxStopLen, std::string("longer-stop").size());
 
@@ -310,6 +313,23 @@ TEST(DecodingInferenceContextAppendTests, RaisesTheLogitBiasFlagsExactlyWhenBias
     EXPECT_TRUE(context.logitBiasGpuDirty) << "the slot-indexed GPU table must be re-uploaded after growth";
 }
 
+// Given a running batch with no penalties
+// When a slot at the default penalties is appended, and then one with a repetition penalty
+// Then the batch gate stays off for the first and turns on for the second, so its hooks run
+TEST(DecodingInferenceContextAppendTests, RaisesThePenaltyFlagExactlyWhenAPenaltyArrives)
+{
+    DecodingInferenceContext context = makeRunningBatch();
+    ASSERT_FALSE(context.hasPenalty);
+
+    appendTestSlot(context, makeSeed(1), /*requestId=*/701);
+    EXPECT_FALSE(context.hasPenalty) << "a slot at the defaults must not raise the gate";
+
+    SlotSeed penalized = makeSeed(2);
+    penalized.penalty.repetition = 1.2F;
+    appendTestSlot(context, penalized, /*requestId=*/702);
+    EXPECT_TRUE(context.hasPenalty);
+}
+
 TEST(DecodingInferenceContextAppendTests, AReusedPrefixSeedsOnlyTheSuffixIntoTheWorkingHistory)
 {
     // A context-cache hit means the tokens before prefillStart already have KV state; the working
@@ -323,10 +343,9 @@ TEST(DecodingInferenceContextAppendTests, AReusedPrefixSeedsOnlyTheSuffixIntoThe
 
     EXPECT_EQ(context.rawBatchedInputIds[static_cast<size_t>(slot)], (std::vector<int32_t>{21, 22, 23, 24}));
     EXPECT_EQ(context.tokenIds[static_cast<size_t>(slot)], (std::vector<int32_t>{24}));
-    EXPECT_EQ(context.callbackEmittedTokenCounts[static_cast<size_t>(slot)], 1)
-        << "callback and streaming offsets must count from the suffix, or the first generated "
-           "tokens would be swallowed as prompt";
-    EXPECT_EQ(context.slotStreams[static_cast<size_t>(slot)].sentTokenCount, 1U);
+    EXPECT_EQ(context.slotStreams[static_cast<size_t>(slot)].sentTokenCount, 1U)
+        << "streaming offsets must count from the suffix, or the first generated tokens would be "
+           "swallowed as prompt";
 }
 
 TEST(DecodingInferenceContextAppendTests, SurvivesTheEvictionThatFollowsIt)
@@ -346,6 +365,7 @@ TEST(DecodingInferenceContextAppendTests, SurvivesTheEvictionThatFollowsIt)
     seed.numLogprobs = 2;
     seed.ignoreEos = true;
     seed.jumpForward = true;
+    seed.penalty = trt_edgellm::PenaltyParams{1.0F, 0.5F, 1.1F};
     int32_t const slotB = appendTestSlot(context, seed, /*requestId=*/701);
     context.prunedPrefillTokens[static_cast<size_t>(slotB)] = 5; // as B's seated prefill would record
     context.pendingTokens[static_cast<size_t>(slotB)] = 3;       // as a jump would leave it
@@ -387,10 +407,10 @@ TEST(DecodingInferenceContextAppendTests, SurvivesTheEvictionThatFollowsIt)
     compactVector(mapping, context.jumpForwardEnabled);
     compactVector(mapping, context.pendingTokens);
     compactVector(mapping, context.jumpForwardStats);
-    compactVector(mapping, context.callbackEmittedTokenCounts);
     compactVector(mapping, context.slotStreams);
     compactVector(mapping, context.stopStringsPerSlot);
     compactVector(mapping, context.logitBiasPerSlot);
+    compactVector(mapping, context.penaltyParams);
     compactVector(mapping, context.stepLogprobs);
     context.activeBatchSize = 1;
 
@@ -409,6 +429,7 @@ TEST(DecodingInferenceContextAppendTests, SurvivesTheEvictionThatFollowsIt)
     EXPECT_EQ(context.jumpForwardEnabled[0], 1) << "B inherited A's jump-forward flag";
     EXPECT_EQ(context.pendingTokens[0], 3) << "B inherited A's pending run";
     EXPECT_EQ(context.jumpForwardStats[0].jumps, 2) << "B inherited A's jump counters";
+    EXPECT_EQ(context.penaltyParams[0], (trt_edgellm::PenaltyParams{1.0F, 0.5F, 1.1F})) << "B inherited A's penalties";
 }
 
 // Given an empty batch whose runtime never recorded the logprobs step overshoot
@@ -444,6 +465,7 @@ TEST(DecodingInferenceContextSwapTests, ExchangesEveryPerSlotFieldAndIsItsOwnInv
     seed.sampling = RowSamplingParams{0.7F, 40, 0.9F};
     seed.maxGenerateLength = 9;
     seed.jumpForward = true;
+    seed.penalty = trt_edgellm::PenaltyParams{0.0F, 0.0F, 1.3F};
     appendTestSlot(context, seed, /*requestId=*/701);
     EXPECT_TRUE(context.hasJumpForward) << "a slot that asks for jump-forward turns the batch gate on";
     EXPECT_EQ(context.pendingTokens[1], 0) << "a fresh slot has no pending token until its prefill samples one";
@@ -464,6 +486,8 @@ TEST(DecodingInferenceContextSwapTests, ExchangesEveryPerSlotFieldAndIsItsOwnInv
     EXPECT_EQ(context.thinkingDone[0], 0);
     EXPECT_EQ(context.thinkingDone[1], 1) << "the thinking latch stayed behind in the swap";
     EXPECT_EQ(context.samplingParams[0], (RowSamplingParams{0.7F, 40, 0.9F})) << "B's sampling moved with it";
+    EXPECT_EQ(context.penaltyParams[0], (trt_edgellm::PenaltyParams{0.0F, 0.0F, 1.3F})) << "B's penalties moved";
+    EXPECT_EQ(context.penaltyParams[1], trt_edgellm::PenaltyParams{}) << "A's penalties moved";
     EXPECT_EQ(context.maxGenerateLengths[0], 9);
     EXPECT_EQ(context.maxGenerateLengths[1], 64);
     EXPECT_TRUE(context.logitBiasGpuDirty) << "the slot-indexed GPU bias table must be re-uploaded";

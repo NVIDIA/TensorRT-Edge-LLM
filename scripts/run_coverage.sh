@@ -21,7 +21,7 @@
 #   ./scripts/run_coverage.sh [--trt-package-dir <path>] [--cuda-version <ver>]
 #                              [--build-dir <dir>] [--gtest-filter <filter>]
 #                              [--ctest-regex <regex>]
-#                              [--scope <cpp subdir>]
+#                              [--scope <cpp subdir>] [--reproducible-build ON|OFF]
 #
 #   --scope reports on one subtree only, e.g. `--scope runtime`. It cuts report
 #   generation from minutes to seconds while iterating; header-inline code is
@@ -60,6 +60,7 @@ GTEST_FILTER="${GTEST_FILTER:-*}"
 CTEST_REGEX="${CTEST_REGEX:-}"
 JOBS="$(nproc 2>/dev/null || echo 8)"
 SCOPE="${SCOPE:-}"
+reproducible_build_args=()
 
 # ---------------------------------------------------------------------------
 # Parse arguments
@@ -78,6 +79,12 @@ while [[ $# -gt 0 ]]; do
             CTEST_REGEX="$2"; shift 2 ;;
         --jobs|-j)
             JOBS="$2"; shift 2 ;;
+        --reproducible-build)
+            case "${2:-}" in
+                ON|OFF) reproducible_build_args=("-DEDGELLM_REPRODUCIBLE_BUILD=$2") ;;
+                *) echo "--reproducible-build requires ON or OFF" >&2; exit 1 ;;
+            esac
+            shift 2 ;;
         --scope)
             SCOPE="$2"; shift 2 ;;
         -h|--help)
@@ -111,6 +118,7 @@ fi
 echo "==> Configuring coverage build in ${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 cmake -S "${PROJECT_ROOT}" -B "${BUILD_DIR}" \
+    "${reproducible_build_args[@]}" \
     -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DBUILD_UNIT_TESTS=ON \

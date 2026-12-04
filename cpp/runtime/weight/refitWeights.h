@@ -20,11 +20,17 @@
 #include "common/checkMacros.h"
 #include "common/tensor.h"
 
-#include <NvInferRuntime.h>
 #include <cuda_runtime.h>
+#include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <string>
 #include <vector>
+
+namespace nvinfer1
+{
+class ICudaEngine;
+}
 
 namespace trt_edgellm
 {
@@ -45,12 +51,28 @@ void completeRefit(Enqueue&& enqueue, Synchronize&& synchronize)
 
 } // namespace detail
 
-//! Temporary device storage and named views consumed together during engine initialization.
-//! Views are destroyed before their backing storage. Copying is prohibited by Tensor ownership.
+//! Checkpoint storage contract for one refittable TensorRT weight.
+struct RefitWeightSpec
+{
+    std::string name;
+    Coords shape;
+    trt_edgellm::DataType dtype;
+    std::string storageAliasOf{};
+    std::vector<std::string> dependencies{};
+};
+
+//! Owns deferred checkpoint materialization until engine initialization completes.
 struct RefitWeightSet
 {
-    Tensor storage;              //!< Owns the temporary refit arena.
-    std::vector<Tensor> weights; //!< Non-owning named views into storage.
+    RefitWeightSet() = default;
+    RefitWeightSet(RefitWeightSet const&) = delete;
+    RefitWeightSet& operator=(RefitWeightSet const&) = delete;
+    RefitWeightSet(RefitWeightSet&&) noexcept = default;
+    RefitWeightSet& operator=(RefitWeightSet&&) noexcept = default;
+
+    std::vector<RefitWeightSpec> weights;
+    //! Fill the supplied batch views on stream; captured checkpoint and prerequisite owners must remain valid.
+    std::function<void(std::vector<Tensor>&, cudaStream_t)> materialize;
 };
 
 //! Optional pre-context refit; stream must be explicit when weights is non-null.

@@ -310,16 +310,10 @@ RequestHandle RequestEngine::submit(LLMGenerationRequest request)
     {
         throw std::invalid_argument("RequestEngine::submit() takes exactly one sequence per request.");
     }
-    // The same permanent-refusal semantics for what the session does not serve yet. Each of
-    // these carries response state that only the runtime's blocking-path assembly fills, so
+    // The same permanent-refusal semantics for what the session does not serve yet. Trajectory
+    // execution carries response state that only the runtime's blocking-path assembly fills, so
     // admitting it would return a silently incomplete result; the message names where the request
     // belongs until its session implementation lands (see the IFB support matrix in the docs).
-    if (request.generateAudio)
-    {
-        throw std::invalid_argument(
-            "In-flight batching does not serve speech output; run generateAudio requests through the blocking "
-            "LLMInferenceRuntime path.");
-    }
     if (request.requests.front().pastTrajectory.has_value())
     {
         throw std::invalid_argument(

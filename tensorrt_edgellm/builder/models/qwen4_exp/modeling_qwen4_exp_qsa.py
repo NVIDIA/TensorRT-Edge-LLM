@@ -28,6 +28,7 @@ import numpy as np
 
 from ...ops import BuildContext, Linear, Module, RaggedDecoderInputs, Tensor
 from ...ops import functional as F
+from ...ops import pack_qkv
 
 __all__ = ["Qwen4ExpQsaAttention"]
 
@@ -77,9 +78,9 @@ class Qwen4ExpQsaAttention(Module):
         projected = self.q_proj(hyper_states).reshape((0, heads, head_dim * 2))
         query = projected.slice_last_dim(0, head_dim, 3)
         gate = projected.slice_last_dim(head_dim, head_dim, 3)
-        qkv = F.concatenate((query.reshape(
-            (0, heads * head_dim)), self.k_proj(hyper_states),
-                             self.v_proj(hyper_states)), 1)
+        qkv = pack_qkv(query.reshape((0, heads * head_dim)),
+                       self.k_proj(hyper_states), self.v_proj(hyper_states),
+                       self.v_proj)
 
         output, present = F.qsa_attention(
             qkv,

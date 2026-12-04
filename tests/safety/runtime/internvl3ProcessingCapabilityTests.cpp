@@ -164,13 +164,38 @@ TEST_F(InternVL3TokenizerTest, KeepsLeadingSpaceWithQwenLetterPiece)
     EXPECT_EQ(encoded.tokens.data[0], 27);
 }
 
-// Given separate empty-system and user image/text messages, when applying the InternVL chat template,
-// then the tokenizer accepts the existing public request shape and preserves one expandable image marker.
-TEST_F(InternVL3TokenizerTest, AppliesChatTemplateToStructuredMessages)
+// Given omitted, empty, and nonempty system messages, when applying the InternVL3-1B chat template,
+// then each prompt matches the model-template reference token IDs.
+TEST_F(InternVL3TokenizerTest, MatchesReferenceTokensForSystemMessageVariants)
 {
-    LLMGenerationRequest::Request request;
-    request.messages = {{"system", {{"text", ""}}}, {"user", {{"image", ""}, {"text", "Hi"}}}};
-    auto const encoded = mTokenizer.encodeMessages(request);
+    auto const expectTokens = [this](LLMGenerationRequest::Request const& request, auto const& expected) {
+        auto const encoded = mTokenizer.encodeMessages(request);
+        ASSERT_TRUE(encoded.status.okStatus()) << encoded.status.message();
+        ASSERT_EQ(encoded.tokens.size, expected.size());
+        for (std::size_t index = 0; index < expected.size(); ++index)
+        {
+            EXPECT_EQ(encoded.tokens.data[index], expected.at(index)) << "Token index " << index;
+        }
+    };
+    LLMGenerationRequest::Request omitted;
+    omitted.messages = {{"user", {{"image", ""}, {"text", "Hi"}}}};
+    std::array<int32_t, 22> const omittedExpected{
+        28, 15, 10, 13, 16, 19, 7, 19, 3, 29, 19, 28, 17, 10, 10, 1, 10, 12, 17, 18, 12, 19};
+    expectTokens(omitted, omittedExpected);
+
+    LLMGenerationRequest::Request empty;
+    empty.messages = {{"system", {{"text", ""}}}, {"user", {{"image", ""}, {"text", "Hi"}}}};
+    std::array<int32_t, 32> const emptyExpected{28, 10, 11, 10, 12, 13, 14, 19, 29, 19, 28, 15, 10, 13, 16, 19, 7, 19,
+        3, 29, 19, 28, 17, 10, 10, 1, 10, 12, 17, 18, 12, 19};
+    expectTokens(empty, emptyExpected);
+
+    LLMGenerationRequest::Request nonempty;
+    nonempty.messages = {{"system", {{"text", "Hi"}}}, {"user", {{"image", ""}, {"text", "Hi"}}}};
+    std::array<int32_t, 33> const nonemptyExpected{28, 10, 11, 10, 12, 13, 14, 19, 3, 29, 19, 28, 15, 10, 13, 16, 19, 7,
+        19, 3, 29, 19, 28, 17, 10, 10, 1, 10, 12, 17, 18, 12, 19};
+    expectTokens(nonempty, nonemptyExpected);
+
+    auto const encoded = mTokenizer.encodeMessages(empty);
     ASSERT_TRUE(encoded.status.okStatus()) << encoded.status.message();
     auto const expanded = mTokenizer.expandImagePlaceholder(encoded.tokens, 2);
     ASSERT_TRUE(expanded.status.okStatus()) << expanded.status.message();

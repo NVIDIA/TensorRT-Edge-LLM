@@ -65,10 +65,10 @@ public:
         trt_edgellm::DataType inputDataType, CuteDslFMHAMaskType maskType);
     static bool canImplementViT(int32_t headSize, int32_t smVersion);
 
-    //! Dense/skip cubin dispatch predicate: the skip-softmax variant is dispatched only when a scale table is bound
-    //! (at least one (seqlen_bin, S) pair). An empty table runs the dense cubin, which the runtime uses for batches
-    //! that could skip nothing: the two variants are independently compiled cubins, so the skip kernel's
-    //! register/branch tax never reaches dense work.
+    //! Skip-softmax is requested only when a scale table with at least one (seqlen_bin, S) pair is bound. The FP16
+    //! causal module holds a dense and a skip kernel behind one host entry; an empty table launches the dense one,
+    //! which the runtime uses for batches that could skip nothing. The kernels are register-allocated
+    //! independently, so the skip kernel's register/branch tax never reaches dense work.
     static bool shouldDispatchSkipSoftmax(int32_t const* skipSoftmaxScaleTable, int32_t skipSoftmaxScaleTableLen);
 
     //! Ensures the exact dense LLM variant selected by run() is loaded.
@@ -107,12 +107,12 @@ public:
      * @param kScale K dequant scale (quant→orig), ignored when fp8Input=false
      * @param vScale V dequant scale (quant→orig), applied to the attention output and ignored when fp8Input=false
      * @param skipSoftmaxScaleTable Skip-softmax (BLASST) scale table, device Int32 of flattened (seqlen_bin, S)
-     * pairs with bins ascending; a flat S is the one-row table {0, S}. When bound the skip-softmax variant
-     * is dispatched (FP16 causal only): per sequence the kernel floor-looks-up S by its KV length, derives the
-     * threshold log2(S / seqlen_kv) and skips the P*V GEMM of KV tiles whose contribution is negligible —
+     * pairs with bins ascending; a flat S is the one-row table {0, S}. When bound the module launches its
+     * skip-softmax kernel (FP16 causal only): per sequence the kernel floor-looks-up S by its KV length, derives
+     * the threshold log2(S / seqlen_kv) and skips the P*V GEMM of KV tiles whose contribution is negligible —
      * approximate. Sequences below the first bin or with S >= seqlen_kv skip nothing (dense result to fp16
      * rounding).
-     * @param skipSoftmaxScaleTableLen Element count of the table; 0 (the default) dispatches the dense cubin.
+     * @param skipSoftmaxScaleTableLen Element count of the table; 0 (the default) launches the dense kernel.
      * @param skipSoftmaxCuKVSeqLens Actual cumulative KV lengths [B + 1] for the lookup when cuKVSeqLens is
      * padded to the batch's longest query (bottom-right alignment); nullptr = cuKVSeqLens is already actual.
      */
@@ -150,7 +150,7 @@ public:
      * @param kScale K dequant scale, ignored when fp8Input=false
      * @param vScale V dequant scale, ignored when fp8Input=false
      * @param isCausal Whether to dispatch a causal or dense non-causal variant
-     * @param skipSoftmaxScaleTable Skip-softmax scale table (see run()); nullptr / length 0 = dense cubin
+     * @param skipSoftmaxScaleTable Skip-softmax scale table (see run()); nullptr / length 0 = dense kernel
      * @param skipSoftmaxScaleTableLen Element count of skipSoftmaxScaleTable
      * @param skipSoftmaxCuKVSeqLens Actual cumulative KV lengths [B + 1] (see run()); nullptr = cuKVSeqLens
      * @param bidirectionalBlockBegin Optional inclusive bidirectional-block begin positions [B, S_q].
@@ -249,11 +249,6 @@ private:
     static detail::LazyKernelModule<fmha_d128_sw_Kernel_Module_t> sLLM_d128_sw;
     static detail::LazyKernelModule<fmha_d256_sw_Kernel_Module_t> sLLM_d256_sw;
 
-    // LLM skip-softmax (BLASST) kernel modules (FP16, causal, no sliding window)
-    static detail::LazyKernelModule<fmha_d64_skipsoftmax_Kernel_Module_t> sLLM_d64_skipsoftmax;
-    static detail::LazyKernelModule<fmha_d128_skipsoftmax_Kernel_Module_t> sLLM_d128_skipsoftmax;
-    static detail::LazyKernelModule<fmha_d256_skipsoftmax_Kernel_Module_t> sLLM_d256_skipsoftmax;
-
     // LLM kernel modules (FP8 input, FP16 output)
     static detail::LazyKernelModule<fmha_d64_fp8_Kernel_Module_t> sLLM_d64_fp8;
     static detail::LazyKernelModule<fmha_d128_fp8_Kernel_Module_t> sLLM_d128_fp8;
@@ -265,10 +260,6 @@ private:
     // LLM paged KV cache kernel modules (FP16)
     static detail::LazyKernelModule<fmha_d64_paged_Kernel_Module_t> sLLM_d64_paged;
     static detail::LazyKernelModule<fmha_d128_paged_Kernel_Module_t> sLLM_d128_paged;
-    static detail::LazyKernelModule<fmha_d64_skipsoftmax_paged_Kernel_Module_t> sLLM_d64_skipsoftmax_paged;
-    static detail::LazyKernelModule<fmha_d128_skipsoftmax_paged_Kernel_Module_t> sLLM_d128_skipsoftmax_paged;
-    static detail::LazyKernelModule<fmha_d256_skipsoftmax_paged_Kernel_Module_t> sLLM_d256_skipsoftmax_paged;
-    static detail::LazyKernelModule<fmha_d512_skipsoftmax_paged_Kernel_Module_t> sLLM_d512_skipsoftmax_paged;
     static detail::LazyKernelModule<fmha_d256_paged_Kernel_Module_t> sLLM_d256_paged;
     static detail::LazyKernelModule<fmha_d256_dense_paged_Kernel_Module_t> sLLM_d256_dense_paged;
     static detail::LazyKernelModule<fmha_d512_paged_Kernel_Module_t> sLLM_d512_paged;

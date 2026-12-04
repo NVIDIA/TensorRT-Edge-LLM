@@ -325,10 +325,130 @@ std::vector<std::reference_wrapper<rt::Tensor>> const& Qwen3VLViTRunner::getOutp
     return mOutputTensors;
 }
 
+void Qwen3VLViTRunner::appendVideoTokens(std::vector<int32_t>& tokens, rt::imageUtils::ImageData const& video,
+    std::vector<VisionSpan> const& spans, size_t& spanIdx, size_t spanEnd,
+    trt_edgellm::tokenizer::Tokenizer const* tokenizer) const
+{
+    int64_t const tps = mConfig.temporalPatchSize;
+    int64_t const frames = video.frames;
+    double const fps = video.fps;
+    int64_t const gridT = (frames + tps - 1) / tps;
+    for (int64_t t = 0; t < gridT; ++t)
+    {
+        ELLM_CHECK(
+            spanIdx < spanEnd, "Pad token found but no matching vision span at index " + std::to_string(spanIdx));
+        LlmVisionBlock const& block = spans[spanIdx++].llm;
+        // HF _calculate_timestamps: midpoint of the group's first/last source timestamps.
+        // Without per-frame timestamps (pre-sampled frame paths), fall back to renumbered
+        // indices / sample fps — HF's own no-metadata behavior.
+        int64_t const firstIdx = std::min(t * tps, frames - 1);
+        int64_t const lastIdx = std::min(t * tps + tps - 1, frames - 1);
+        auto const& tsList = video.timestamps;
+        double const ts = !tsList.empty() ? (tsList[firstIdx] + tsList[lastIdx]) / 2.0
+                                          : static_cast<double>(firstIdx + lastIdx) / 2.0 / fps;
+        char tsBuf[32];
+        std::snprintf(tsBuf, sizeof(tsBuf), "<%.1f seconds>", ts);
+        std::vector<int32_t> tsTokens = tokenizer->encode(std::string(tsBuf));
+        tokens.insert(tokens.end(), tsTokens.begin(), tsTokens.end());
+
+        tokens.push_back(mConfig.visionStartTokenId);
+        for (int64_t k = 0; k < block.numTokens; ++k)
+        {
+            tokens.push_back(mConfig.imageTokenId);
+        }
+        tokens.push_back(mConfig.visionEndTokenId);
+    }
+}
+
+bool Qwen3VLViTRunner::expandsMediaByTokenId() const
+{
+    return false;
+}
+
+void Qwen3VLViTRunner::textPreprocessByTokenId(rt::LLMGenerationRequest const& request,
+    std::vector<std::vector<int32_t>>& batchInputIds, std::vector<VisionSpan> const& spans,
+    std::vector<int64_t> const& spansPerRequest, trt_edgellm::tokenizer::Tokenizer const* tokenizer)
+{
+    // Pads expand to copies of mConfig.imageTokenId (embeddingLookup fills them in order). Two paths:
+    //   (a) VIDEO: the <|vision_start|><|video_pad|><|vision_end|> triplet -> one timestamped (<X.X s> + vision_start
+    //       + pads + vision_end) group per per-frame sub-span. Detected by the token triplet itself.
+    //   (b) IMAGE (and any non-video pad): one flat pad run.
+    ELLM_CHECK(spansPerRequest.size() == request.requests.size(),
+        "spansPerRequest.size() != request.requests.size(), " + std::to_string(spansPerRequest.size())
+            + " != " + std::to_string(request.requests.size()));
+    size_t spanIdx = 0;
+
+    for (size_t i = 0; i < request.requests.size(); ++i)
+    {
+        std::vector<int32_t> ids;
+        if (i < batchInputIds.size() && !batchInputIds[i].empty())
+        {
+            ids = batchInputIds[i]; // already tokenized by another runner
+        }
+        else
+        {
+            ids = tokenizer->encode(request.formattedRequests[i].formattedCompleteRequest);
+        }
+
+        // Per-request span window: a pad/triplet may only consume this request's own spans (batch isolation).
+        size_t const spanEnd = spanIdx + static_cast<size_t>(spansPerRequest[i]);
+
+        auto const& imgBuffers = request.requests[i].imageBuffers;
+        size_t bufferIdx = 0; // per-request image-buffer cursor (for the video sub-span count)
+        std::vector<int32_t> newIds;
+        for (size_t j = 0; j < ids.size(); ++j)
+        {
+            bool const findVideoTriplet = j + 2 < ids.size() && ids[j] == mConfig.visionStartTokenId
+                && ids[j + 1] == mConfig.videoTokenId && ids[j + 2] == mConfig.visionEndTokenId;
+            if (findVideoTriplet && spanIdx < spanEnd)
+            {
+                ELLM_CHECK(bufferIdx < imgBuffers.size(),
+                    "Video triplet found but no matching image buffer at index " + std::to_string(bufferIdx));
+                appendVideoTokens(newIds, imgBuffers[bufferIdx], spans, spanIdx, spanEnd, tokenizer);
+                ++bufferIdx;
+                j += 2; // consumed video_pad + vision_end
+            }
+            else if (ids[j] == mConfig.imageTokenId || ids[j] == mConfig.videoTokenId)
+            {
+                ELLM_CHECK(spanIdx < spanEnd,
+                    "EDGELLM_BAD_MEDIA_COUNT: Qwen3VLViTRunner::textPreprocessByTokenId() pad count exceeds this "
+                    "request's media count");
+                LlmVisionBlock const& block = spans[spanIdx++].llm;
+                for (int64_t k = 0; k < block.numTokens; ++k)
+                {
+                    newIds.push_back(mConfig.imageTokenId);
+                }
+                ++bufferIdx;
+            }
+            else
+            {
+                newIds.push_back(ids[j]);
+            }
+        }
+        ELLM_CHECK(spanIdx == spanEnd,
+            "EDGELLM_BAD_MEDIA_COUNT: Qwen3VLViTRunner::textPreprocessByTokenId() pad count is smaller than this "
+            "request's media count");
+
+        if (i < batchInputIds.size())
+        {
+            batchInputIds[i] = std::move(newIds);
+        }
+        else
+        {
+            batchInputIds.emplace_back(std::move(newIds));
+        }
+    }
+}
+
 void Qwen3VLViTRunner::textPreprocess(rt::LLMGenerationRequest const& request,
     std::vector<std::vector<int32_t>>& batchInputIds, std::vector<VisionSpan> const& spans,
     std::vector<int64_t> const& spansPerRequest, trt_edgellm::tokenizer::Tokenizer const* tokenizer)
 {
+    if (expandsMediaByTokenId())
+    {
+        textPreprocessByTokenId(request, batchInputIds, spans, spansPerRequest, tokenizer);
+        return;
+    }
     ELLM_CHECK(spansPerRequest.size() == request.requests.size(),
         "spansPerRequest.size() != request.requests.size(), " + std::to_string(spansPerRequest.size())
             + " != " + std::to_string(request.requests.size()));

@@ -62,7 +62,6 @@ if __name__ == "__main__":
     sys.argv = [sys.argv[0]]
 
 import cuda.bindings.driver as cuda
-import cupy as cp
 import cutlass
 import cutlass.cute as cute
 import numpy as np
@@ -130,6 +129,34 @@ def wrap_nd_cpasync(arr):
 # Grid: (batch, nheads, nchunks). Block: CHUNK_SIZE threads -- one per chunk position.
 # Hillis-Steele in-place prefix scan over CHUNK_SIZE values (128 -> 7 doubling steps).
 
+@cute.jit
+def chunk_bounds(metadata: cute.Tensor, b: Int32, c: Int32,
+                 packed: cutlass.Constexpr[bool]):
+    start = c * CHUNK_SIZE
+    limit = cutlass.Int32(0)
+    if cutlass.const_expr(packed):
+        # floor(cu[seq]/128)+seq reserves disjoint logical chunks without a host scan.
+        low = cutlass.Int32(0)
+        high = metadata.shape[0] - 1
+        while low + 1 < high:
+            middle = (low + high) // 2
+            if metadata[middle] // CHUNK_SIZE + middle <= c:
+                low = middle
+            else:
+                high = middle
+        seq_start = metadata[low]
+        local_chunk = c - (seq_start // CHUNK_SIZE + low)
+        start = seq_start + local_chunk * CHUNK_SIZE
+        limit = metadata[low + 1] - start
+    else:
+        limit = metadata[b] - start
+    if limit < 0:
+        limit = cutlass.Int32(0)
+    if limit > CHUNK_SIZE:
+        limit = cutlass.Int32(CHUNK_SIZE)
+    return start, limit
+
+
 @cute.kernel
 def cumsum_kernel(
     dt_in: cute.Tensor,       # [batch, seq_len, nheads] fp16
@@ -139,18 +166,19 @@ def cumsum_kernel(
     dt_out: cute.Tensor,      # [batch, nheads, nchunks, CHUNK_SIZE] fp32
     context_lengths: cute.Tensor,  # [batch] int32 -- per-batch effective seq_len (uniform=seq_len)
     dt_softplus: cutlass.Constexpr[bool],
+    packed: cutlass.Constexpr[bool] = False,
 ):
     tidx, _, _ = cute.arch.thread_idx()
     b, h, c = cute.arch.block_idx()
     a_val = cutlass.Float32(A[h])
     bias = cutlass.Float32(dt_bias[h])
     # Per-batch effective seq_len: tokens at t >= cl[b] are padding -> zero contribution.
-    eff_seq_len = cutlass.Int32(context_lengths[b])
+    token_start, chunk_limit = chunk_bounds(context_lengths, b, c, packed)
 
     # Step 1: each thread computes its dt_val (softplus(dt + bias) with cl-mask).
-    t = cutlass.Int32(c) * CHUNK_SIZE + tidx
+    t = token_start + tidx
     dt_val = cutlass.Float32(0.0)
-    if t < eff_seq_len:
+    if tidx < chunk_limit:
         dt_val = cutlass.Float32(dt_in[b, t, h]) + bias
         if dt_softplus:
             if dt_val <= cutlass.Float32(20.0):
@@ -215,6 +243,8 @@ def chunk_state_kernel(
     smem_copy_A: cute.TiledCopy,
     smem_copy_B: cute.TiledCopy,
     r2s_copy_C: cute.TiledCopy,
+    packed: cutlass.Constexpr[bool] = False,
+    dt_softplus: cutlass.Constexpr[bool] = True,
 ):
     tidx, _, _ = cute.arch.thread_idx()
     tile_idx, bc, h = cute.arch.block_idx()
@@ -228,12 +258,7 @@ def chunk_state_kernel(
 
     dA_last = dA_cumsum[b, h, c, CHUNK_SIZE - 1]
 
-    eff_seq_len = cutlass.Int32(context_lengths[b])
-    chunk_size_limit = eff_seq_len - cutlass.Int32(c) * CHUNK_SIZE
-    if chunk_size_limit > CHUNK_SIZE:
-        chunk_size_limit = cutlass.Int32(CHUNK_SIZE)
-    if chunk_size_limit < 0:
-        chunk_size_limit = cutlass.Int32(0)
+    token_start, chunk_size_limit = chunk_bounds(context_lengths, b, c, packed)
 
     # Shared memory: X[BM, BK_MMA] fp16, B_scaled[BN, BK_MMA] fp16, out[BM, BN] fp32
     smem = cutlass.utils.SmemAllocator()
@@ -271,7 +296,7 @@ def chunk_state_kernel(
             col = idx - row * BK_MMA
             k_pos = k_base + col
             m_global = pid_m * BM + row
-            t_global = cutlass.Int32(c) * CHUNK_SIZE + k_pos
+            t_global = token_start + k_pos
             val = cutlass.Float16(0.0)
             if k_pos < chunk_size_limit and m_global < DIM:
                 val = x[b, t_global, h, m_global]
@@ -285,11 +310,12 @@ def chunk_state_kernel(
             n_global = pid_n * BN + row
             val = cutlass.Float16(0.0)
             if k_pos < chunk_size_limit and n_global < DSTATE:
-                t_global = cutlass.Int32(c) * CHUNK_SIZE + k_pos
+                t_global = token_start + k_pos
                 dA_k = dA_cumsum[b, h, c, k_pos]
                 diff = dA_last - dA_k
-                if diff > cutlass.Float32(0.0):
-                    diff = cutlass.Float32(0.0)
+                if cutlass.const_expr(dt_softplus):
+                    if diff > cutlass.Float32(0.0):
+                        diff = cutlass.Float32(0.0)
                 scale = cute.exp(diff) * dt_proc[b, h, c, k_pos]
                 val = cutlass.Float16(cutlass.Float32(B[b, t_global, g, n_global]) * scale)
             sB_s[(row, col)] = val
@@ -365,9 +391,21 @@ def state_passing_kernel(
     dA_cumsum: cute.Tensor,      # [batch, nheads, nchunks, CHUNK_SIZE] fp32 (read last element)
     init_states_in: cute.Tensor, # [batch, nheads, dim, dstate] fp16 -- initial SSM state (zeros for fresh request); aliased to final_states by runner
     nchunks: Int32,
+    metadata: cute.Tensor = None,
+    state_indices: cute.Tensor = None,
+    packed: cutlass.Constexpr[bool] = False,
 ):
     tidx, _, _ = cute.arch.thread_idx()
     tile_idx, b, h = cute.arch.block_idx()
+
+    slot = b
+    chunk_base = cutlass.Int32(0)
+    work_batch = b
+    if cutlass.const_expr(packed):
+        slot = state_indices[b]
+        chunk_base = metadata[b] // CHUNK_SIZE + b
+        nchunks = (metadata[b + 1] - metadata[b] + CHUNK_SIZE - 1) // CHUNK_SIZE
+        work_batch = cutlass.Int32(0)
 
     # Decode (d, ds) from tile_idx and tidx
     # Each block covers THREADS elements of the flattened dim*dstate space
@@ -375,24 +413,24 @@ def state_passing_kernel(
     d = elem_idx // DSTATE
     ds = elem_idx - d * DSTATE
 
-    if d < DIM and ds < DSTATE:
+    if d < DIM and ds < DSTATE and nchunks > 0:
         # Seed prev_states[0] and the running accumulator from the caller-provided init state.
         # When the runner aliases init_states_in to the same buffer holding the input state, this
         # implements has_init_states for chunked prefill / continuous batching. When init_states_in
         # is zeroed (fresh request), this matches the original "start from 0" behaviour.
-        init_val = cutlass.Float32(init_states_in[b, h, d, ds])
-        prev_states[b, 0, h, d, ds] = init_val
+        init_val = cutlass.Float32(init_states_in[slot, h, d, ds])
+        prev_states[work_batch, chunk_base, h, d, ds] = init_val
         running = init_val
 
         for c_idx in range(nchunks):
-            new_state = cutlass.Float32(states_in[b, c_idx, h, d, ds])
+            new_state = cutlass.Float32(states_in[work_batch, chunk_base + c_idx, h, d, ds])
             # Read last cumsum value directly: dA_cumsum[b, h, c, CHUNK_SIZE-1]
-            decay = cute.exp(dA_cumsum[b, h, c_idx, CHUNK_SIZE - 1])
+            decay = cute.exp(dA_cumsum[work_batch, h, chunk_base + c_idx, CHUNK_SIZE - 1])
             running = decay * running + new_state
             if c_idx < nchunks - 1:
-                prev_states[b, c_idx + 1, h, d, ds] = running
+                prev_states[work_batch, chunk_base + c_idx + 1, h, d, ds] = running
             else:
-                final_states[b, h, d, ds] = cutlass.Float16(running)
+                final_states[slot, h, d, ds] = cutlass.Float16(running)
 
 
 @cute.jit
@@ -429,6 +467,7 @@ def bmm_kernel(
     smem_copy_B: cute.TiledCopy,
     r2s_copy_C: cute.TiledCopy,
     tiled_copy_g2s: cute.TiledCopy,  # cp.async G2S copy
+    packed: cutlass.Constexpr[bool] = False,
 ):
     tidx, _, _ = cute.arch.thread_idx()
     tile_idx, bc, g = cute.arch.block_idx()
@@ -439,12 +478,7 @@ def bmm_kernel(
     pid_m = tile_idx // num_pid_n
     pid_n = tile_idx - pid_m * num_pid_n
 
-    eff_seq_len = cutlass.Int32(context_lengths[b])
-    chunk_size_limit = eff_seq_len - cutlass.Int32(c) * CHUNK_SIZE
-    if chunk_size_limit > CHUNK_SIZE:
-        chunk_size_limit = cutlass.Int32(CHUNK_SIZE)
-    if chunk_size_limit < 0:
-        chunk_size_limit = cutlass.Int32(0)
+    token_start, chunk_size_limit = chunk_bounds(context_lengths, b, c, packed)
 
     # Shared memory: C_tile[BM, BK_MMA] fp16, B_tile[BN, BK_MMA] fp16, out[BM, BN] fp32
     smem = cutlass.utils.SmemAllocator()
@@ -478,6 +512,9 @@ def bmm_kernel(
     thr_cp = tiled_copy_g2s.get_slice(tidx)
     C_2d = C_in[(b, None, g, None)]  # [seq_len, dstate]
     B_2d = B_in[(b, None, g, None)]  # [seq_len, dstate]
+    if cutlass.const_expr(packed):
+        C_2d = cute.make_tensor(C_2d.iterator + token_start * C_2d.stride[0], C_2d.layout)
+        B_2d = cute.make_tensor(B_2d.iterator + token_start * B_2d.stride[0], B_2d.layout)
     thr_sA_dst = thr_cp.partition_D(sA)
     thr_sB_dst = thr_cp.partition_D(sB)
 
@@ -489,6 +526,9 @@ def bmm_kernel(
             # cp.async path: full chunk, all elements in bounds
             seq_tile_C = c * cutlass.Int32(CHUNK_SIZE // BM) + pid_m
             seq_tile_B = c * cutlass.Int32(CHUNK_SIZE // BN) + pid_n
+            if cutlass.const_expr(packed):
+                seq_tile_C = pid_m
+                seq_tile_B = pid_n
             gC = cute.local_tile(C_2d, (BM, BK_MMA), (seq_tile_C, k_tile))
             gB = cute.local_tile(B_2d, (BN, BK_MMA), (seq_tile_B, k_tile))
             cute.copy(tiled_copy_g2s, thr_cp.partition_S(gC), thr_sA_dst)
@@ -500,7 +540,7 @@ def bmm_kernel(
             for idx in range(tidx, BM * BK_MMA, THREADS):
                 row = idx // BK_MMA
                 col = idx - row * BK_MMA
-                m_seq = cutlass.Int32(c) * CHUNK_SIZE + pid_m * BM + row
+                m_seq = token_start + pid_m * BM + row
                 ds = k_base + col
                 val = cutlass.Float16(0.0)
                 if pid_m * BM + row < chunk_size_limit and ds < DSTATE:
@@ -510,7 +550,7 @@ def bmm_kernel(
             for idx in range(tidx, BN * BK_MMA, THREADS):
                 row = idx // BK_MMA
                 col = idx - row * BK_MMA
-                n_seq = cutlass.Int32(c) * CHUNK_SIZE + pid_n * BN + row
+                n_seq = token_start + pid_n * BN + row
                 ds = k_base + col
                 val = cutlass.Float16(0.0)
                 if pid_n * BN + row < chunk_size_limit and ds < DSTATE:
@@ -611,6 +651,8 @@ def chunk_scan_kernel(
     smem_copy_A: cute.TiledCopy,
     smem_copy_B: cute.TiledCopy,
     r2s_copy_C: cute.TiledCopy,
+    packed: cutlass.Constexpr[bool] = False,
+    dt_softplus: cutlass.Constexpr[bool] = True,
 ):
     tidx, _, _ = cute.arch.thread_idx()
     tile_idx, bc, h = cute.arch.block_idx()
@@ -622,12 +664,7 @@ def chunk_scan_kernel(
     pid_m = tile_idx // num_pid_n
     pid_n = tile_idx - pid_m * num_pid_n
 
-    eff_seq_len = cutlass.Int32(context_lengths[b])
-    chunk_size_limit = eff_seq_len - cutlass.Int32(c) * CHUNK_SIZE
-    if chunk_size_limit > CHUNK_SIZE:
-        chunk_size_limit = cutlass.Int32(CHUNK_SIZE)
-    if chunk_size_limit < 0:
-        chunk_size_limit = cutlass.Int32(0)
+    token_start, chunk_size_limit = chunk_bounds(context_lengths, b, c, packed)
 
     # Shared memory: A[BM, BK_MMA] fp16, B[BN, BK_MMA] fp16, Out[BM, BN] fp32
     smem = cutlass.utils.SmemAllocator()
@@ -666,7 +703,7 @@ def chunk_scan_kernel(
             row = idx // BK_MMA
             col = idx - row * BK_MMA
             m_global = pid_m * BM + row
-            t_seq = cutlass.Int32(c) * CHUNK_SIZE + m_global
+            t_seq = token_start + m_global
             ds = k_base + col
             val = cutlass.Float16(0.0)
             if m_global < chunk_size_limit and ds < DSTATE:
@@ -710,8 +747,9 @@ def chunk_scan_kernel(
                 dA_m = dA_cumsum[b, h, c, m_pos]
                 dA_k = dA_cumsum[b, h, c, k_pos]  # k varies per iteration, can't cache
                 diff = dA_m - dA_k
-                if diff > cutlass.Float32(0.0):
-                    diff = cutlass.Float32(0.0)
+                if cutlass.const_expr(dt_softplus):
+                    if diff > cutlass.Float32(0.0):
+                        diff = cutlass.Float32(0.0)
                 val = cutlass.Float16(cb_val * cute.exp(diff) * dt_proc[b, h, c, k_pos])
             sA[(row, col)] = val
 
@@ -722,7 +760,7 @@ def chunk_scan_kernel(
             k_pos = k_base + col
             n_global = pid_n * BN + row
             val = cutlass.Float16(0.0)
-            k_seq = cutlass.Int32(c) * CHUNK_SIZE + k_pos
+            k_seq = token_start + k_pos
             if k_pos < chunk_size_limit and n_global < DIM:
                 val = x[b, k_seq, h, n_global]
             sB_s[(row, col)] = val
@@ -751,18 +789,19 @@ def chunk_scan_kernel(
             val = sOut[(row, col)]
             # D residual
             if has_D:
-                m_seq = cutlass.Int32(c) * CHUNK_SIZE + gm
+                m_seq = token_start + gm
                 val = val + cutlass.Float32(D[h]) * cutlass.Float32(x[b, m_seq, h, gn])
             # z-gating (SiLU)
             if has_z:
-                m_seq_z = cutlass.Int32(c) * CHUNK_SIZE + gm
+                m_seq_z = token_start + gm
                 z_val = cutlass.Float32(z[b, m_seq_z, h, gn])
                 sig_z = cutlass.Float32(1.0) / (cutlass.Float32(1.0) + cute.exp(cutlass.Float32(0.0) - z_val))
                 val = val * z_val * sig_z
             # Store to global
-            output[b, cutlass.Int32(c) * CHUNK_SIZE + gm, h, gn] = cutlass.Float16(val)
-        elif gn < DIM and cutlass.Int32(c) * CHUNK_SIZE + gm < output.shape[1]:
-            output[b, cutlass.Int32(c) * CHUNK_SIZE + gm, h, gn] = cutlass.Float16(0.0)
+            output[b, token_start + gm, h, gn] = cutlass.Float16(val)
+        elif gn < DIM and token_start + gm < output.shape[1]:
+            if cutlass.const_expr(not packed):
+                output[b, token_start + gm, h, gn] = cutlass.Float16(0.0)
 
 
 @cute.jit
@@ -828,6 +867,7 @@ def _ssd_reference(x, dt, A, B, C, D, dt_bias, state, dt_softplus=True):
 # Pipeline
 # ============================================================================
 def run_pipeline(n, nheads, dim, dstate, ngroups, seq_len, warmup=3, iterations=10):
+    import cupy as cp
     cp.cuda.Device(0).use()
     nchunks = (seq_len + CHUNK_SIZE - 1) // CHUNK_SIZE
     nheads_ngroups_ratio = nheads // ngroups
@@ -950,7 +990,7 @@ def run_pipeline(n, nheads, dim, dstate, ngroups, seq_len, warmup=3, iterations=
 _combined_jit = None
 
 
-def _create_combined_jit():
+def _create_combined_jit(packed=False):
     from cutlass.cute.nvgpu import cpasync as _cpasync
     from cutlass.cute.nvgpu.warp import MmaF16BF16Op as _MmaOp
 
@@ -995,9 +1035,10 @@ def _create_combined_jit():
         has_D: cutlass.Constexpr[bool],
         has_z: cutlass.Constexpr[bool],
         stream: cuda.CUstream,
+        state_indices: cute.Tensor = None,
     ):
         # Step 1: cumsum (uses cl[b] for per-batch effective seq_len -> padding tokens contribute 0)
-        k_cumsum(dt_in, A, dt_bias, dA_cumsum, dt_proc, context_lengths, dt_softplus).launch(
+        k_cumsum(dt_in, A, dt_bias, dA_cumsum, dt_proc, context_lengths, dt_softplus, packed=packed).launch(
             grid=(n_batch, nheads_val, nchunks), block=[CHUNK_SIZE, 1, 1],
             smem=cutlass.Int32(CHUNK_SIZE * 4 + 256), stream=stream)
 
@@ -1013,15 +1054,15 @@ def _create_combined_jit():
         n_tiles_cs = cutlass.Int32(((DIM + BM - 1) // BM) * ((DSTATE + BN - 1) // BN))
         smem_cs = cutlass.Int32((BM * BK_MMA + BN * BK_MMA) * 2 + BM * BN * 4 + 256)
         k_chunk_state(x, B, dt_proc, dA_cumsum, states, context_lengths, nchunks, nheads_ngroups_ratio,
-                      cs_tiled_mma, cs_copy_A, cs_copy_B, cs_r2s_C).launch(
+                      cs_tiled_mma, cs_copy_A, cs_copy_B, cs_r2s_C, packed=packed, dt_softplus=dt_softplus).launch(
             grid=(n_tiles_cs, n_batch * nchunks, nheads_val),
             block=[THREADS, 1, 1], smem=smem_cs, stream=stream)
 
         # Step 3: state_passing (reads dA_cumsum[:,:,:,-1] directly)
         flat_dim = cutlass.Int32(DIM * DSTATE)
         n_blocks_sp = (flat_dim + THREADS - 1) // THREADS
-        k_state_passing(states, prev_states, final_states, dA_cumsum, init_states, nchunks).launch(
-            grid=(n_blocks_sp, n_batch, nheads_val), block=[THREADS, 1, 1], smem=0, stream=stream)
+        k_state_passing(states, prev_states, final_states, dA_cumsum, init_states, nchunks, context_lengths, state_indices, packed).launch(
+            grid=(n_blocks_sp, context_lengths.shape[0] - 1 if packed else n_batch, nheads_val), block=[THREADS, 1, 1], smem=0, stream=stream)
 
         # Step 4: bmm (MMA + cp.async)
         bmm_mma_op = _MmaOp(ab_dtype=cutlass.Float16, acc_dtype=cutlass.Float32, shape_mnk=(16, 8, 16))
@@ -1043,7 +1084,7 @@ def _create_combined_jit():
         smem_bmm = cutlass.Int32((BM * BK_MMA + BN * BK_MMA) * 2 + BM * BN * 4 + 256)
         k_bmm(C, B, CB, context_lengths, nchunks,
               bmm_tiled_mma, bmm_copy_A, bmm_copy_B, bmm_r2s_C,
-              bmm_tiled_copy_g2s).launch(
+              bmm_tiled_copy_g2s, packed=packed).launch(
             grid=(n_tiles_bmm, n_batch * nchunks, ngroups),
             block=[THREADS, 1, 1], smem=smem_bmm, stream=stream)
 
@@ -1060,7 +1101,7 @@ def _create_combined_jit():
         smem_scan = cutlass.Int32((BM * BK_MMA + BN * BK_MMA) * 2 + BM * BN * 4 + 256)
         k_chunk_scan(CB, x, dt_proc, dA_cumsum, C, prev_states, D, z, output,
                      context_lengths, nchunks, nheads_ngroups_ratio, has_D, has_z,
-                     scan_tiled_mma, scan_copy_A, scan_copy_B, scan_r2s_C).launch(
+                     scan_tiled_mma, scan_copy_A, scan_copy_B, scan_r2s_C, packed=packed, dt_softplus=dt_softplus).launch(
             grid=(n_tiles_scan, n_batch * nchunks, nheads_val),
             block=[THREADS, 1, 1], smem=smem_scan, stream=stream)
 
@@ -1192,6 +1233,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(
         description="SSD chunk-scan CuTe DSL kernels (SM80+): test and AOT export."
     )
+    p.add_argument("--packed", action="store_true")
+    p.add_argument("--no-dt-softplus", action="store_true")
     p.add_argument("--export_only", action="store_true",
                    help="AOT compile and export kernels, skip test")
     p.add_argument("--output_dir", type=str, default="./ssd_aot_artifacts")
@@ -1210,7 +1253,13 @@ if __name__ == "__main__":
                    help="Target GPU arch for export (e.g. sm_87). Empty = current GPU.")
     args = p.parse_args(_saved_argv[1:] if _saved_argv else [])
 
-    if args.export_only:
+    if args.export_only and args.packed:
+        sys.modules["ssd_prefill"] = sys.modules[__name__]
+        from ssd_prefill_packed import export_packed_ssd
+        export_packed_ssd(args.dim, args.dstate, args.output_dir, args.file_name,
+                          args.function_prefix, args.gpu_arch,
+                          dt_softplus=not args.no_dt_softplus)
+    elif args.export_only:
         export_ssd_chunk_scan(
             n=AOT_N, nheads=AOT_NHEADS, dim=AOT_DIM, dstate=AOT_DSTATE,
             ngroups=AOT_NGROUPS, seq_len=AOT_SEQLEN,

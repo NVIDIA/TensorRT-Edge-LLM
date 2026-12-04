@@ -17,6 +17,7 @@
 
 #include "runtime/runtimeSession.h"
 
+#include "common/bindingNames.h"
 #include "common/checkMacros.h"
 #include "common/logger.h"
 #include "profiling/timer.h"
@@ -37,6 +38,17 @@ namespace trt_edgellm
 {
 namespace rt
 {
+
+AdmissionResult RuntimeSession::admitWithCapture(LLMGenerationRequest const& /*request*/, RequestId /*requestId*/,
+    std::shared_ptr<std::atomic<bool> const> /*cancelToken*/, HiddenCaptureTarget const& /*capture*/)
+{
+    throw std::invalid_argument("This runtime session does not capture hidden states.");
+}
+
+std::vector<int32_t> const& RuntimeSession::promptIds(ResidentRef /*ref*/) const
+{
+    throw std::invalid_argument("This runtime session does not report prompts.");
+}
 
 RankRuntimeSession::RankRuntimeSession(LLMRankRuntime& runtime, cudaStream_t stream, bool allowCompactExecution)
     : mRuntime(runtime)
@@ -300,9 +312,9 @@ void RankRuntimeSession::latchBatchWide(BatchWideParameters const& parameters)
             throw SessionLostError("the context-cache batch could not be reopened for the batch's decoder");
         }
     }
-    // A fill of the session is the blocking path's unit of generation: its decode rounds, which
-    // the token callback reports as generationStep and a result as actualIterations, count from
-    // zero like a request's do, not from where the previous fill left off.
+    // A fill of the session is the blocking path's unit of generation: its decode rounds, which a
+    // result reports as actualIterations, count from zero like a request's do, not from where the
+    // previous fill left off.
     mContext.generationRound = 0;
     mContext.enableThinking = parameters.enableThinking;
     mContext.proposalSampling = parameters.proposalSampling;
@@ -324,6 +336,57 @@ bool RankRuntimeSession::sameBatchWide(BatchWideParameters const& parameters) co
 
 AdmissionResult RankRuntimeSession::admit(
     LLMGenerationRequest const& request, RequestId requestId, std::shared_ptr<std::atomic<bool> const> cancelToken)
+{
+    return admitSequence(request, requestId, std::move(cancelToken), /*capture=*/nullptr);
+}
+
+AdmissionResult RankRuntimeSession::admitWithCapture(LLMGenerationRequest const& request, RequestId requestId,
+    std::shared_ptr<std::atomic<bool> const> cancelToken, HiddenCaptureTarget const& capture)
+{
+    // A compact step runs prompt chunks, and none of them writes a capture window.
+    if (mCompact)
+    {
+        throw std::invalid_argument("A compact session does not capture hidden states.");
+    }
+    Tensor const& hidden = mRuntime.mPipelineIO->outputHiddenStates;
+    if (!mRuntime.baseEngineWritesAcceptHidden())
+    {
+        throw std::invalid_argument(std::string("A hidden-state capture needs a base engine that emits '")
+            + binding_names::kAcceptHiddenStates + "' or '" + binding_names::kOutputHiddenStates + "'.");
+    }
+    if (capture.acceptLayer == 0)
+    {
+        throw std::invalid_argument("acceptLayer 0 is the input-embedding slot, not a decoder layer.");
+    }
+    if (capture.restorePrefix)
+    {
+        throw std::invalid_argument("Restoring a reused prefix's hidden states is not supported.");
+    }
+    if (capture.window == nullptr || capture.window->getDeviceType() != DeviceType::kGPU
+        || capture.window->getDataType() != hidden.getDataType() || capture.window->getShape().getNumDims() != 2
+        || capture.window->getShape()[1] != mRuntime.mDeployment.base.hiddenSize)
+    {
+        throw std::invalid_argument("The capture window must be a {rows, "
+            + std::to_string(mRuntime.mDeployment.base.hiddenSize)
+            + "} device tensor of the engine's hidden-state type.");
+    }
+    return admitSequence(request, requestId, std::move(cancelToken), &capture);
+}
+
+std::vector<int32_t> const& RankRuntimeSession::promptIds(ResidentRef ref) const
+{
+    for (int32_t row = 0; row < mContext.activeBatchSize; ++row)
+    {
+        if (mContext.residentRefs[static_cast<size_t>(row)] == ref)
+        {
+            return mContext.rawBatchedInputIds[static_cast<size_t>(row)];
+        }
+    }
+    throw std::invalid_argument("promptIds: the ref is not resident.");
+}
+
+AdmissionResult RankRuntimeSession::admitSequence(LLMGenerationRequest const& request, RequestId requestId,
+    std::shared_ptr<std::atomic<bool> const> cancelToken, HiddenCaptureTarget const* capture)
 {
     ELLM_CHECK(requestId != 0, "admit: a nonzero request ID is required.");
     ELLM_CHECK(mCompact || mPending.empty(), "admit: the previous admission has not run its context step yet.");
@@ -350,10 +413,6 @@ AdmissionResult RankRuntimeSession::admit(
     if (!request.loraWeightsName.empty())
     {
         throw std::invalid_argument("A runtime session does not serve per-request LoRA.");
-    }
-    if (request.generateAudio)
-    {
-        throw std::invalid_argument("A runtime session does not serve speech output; use the blocking path.");
     }
     if (request.requests.front().pastTrajectory.has_value())
     {
@@ -383,7 +442,7 @@ AdmissionResult RankRuntimeSession::admit(
         try
         {
             return mSession->buildAdmissionIntent(request, /*originalIndex=*/0, requestId,
-                /*deferMediaEncoders=*/mCompact && !guided, *batchWide.strategy);
+                /*deferMediaEncoders=*/mCompact && !guided, /*captureHidden=*/capture != nullptr, *batchWide.strategy);
         }
         catch (std::exception const& error)
         {
@@ -424,10 +483,7 @@ AdmissionResult RankRuntimeSession::admit(
             + " exceeds engine max_kv_cache_capacity " + std::to_string(base.maxKVCacheCapacity)
             + " (rebuild engine with a larger --maxKVCacheCapacity)");
     }
-    // A token callback is one per context, so a callback-bearing request runs as the only
-    // resident: installed once seated, uninstalled when the session empties (finalizeResult).
-    bool const callback = request.onTokenGenerated.has_value();
-    bool const exclusive = guided || callback || intent.seed.requiresExclusiveSession;
+    bool const exclusive = guided || intent.seed.requiresExclusiveSession;
     bool const singleCohort = intent.seed.requiresExclusiveSession;
     ELLM_CHECK(!exclusive || idle(), "admit: this request is admitted only into an empty session.");
 
@@ -515,6 +571,14 @@ AdmissionResult RankRuntimeSession::admit(
             + " exceeds engine max_input_len " + std::to_string(base.maxSupportedInputLength)
             + " (rebuild engine with a larger --maxInputLen)");
     }
+    // After the input limit, so a prompt too long for the engine is refused as such.
+    if (capture != nullptr && promptLength > capture->window->getShape()[0])
+    {
+        mSession->releaseReservation(intent);
+        mRuntime.mGuidedDecoder.reset();
+        throw std::invalid_argument("The prompt's " + std::to_string(promptLength)
+            + " tokens do not fit the capture window's " + std::to_string(capture->window->getShape()[0]) + " rows.");
+    }
 
     stageMediaOrRelease(intent);
 
@@ -547,6 +611,10 @@ AdmissionResult RankRuntimeSession::admit(
     pending.ref = mContext.residentRefs[static_cast<size_t>(row)];
     pending.leased = leased;
     pending.exclusive = exclusive;
+    if (capture != nullptr)
+    {
+        pending.capture = *capture;
+    }
     if (guided)
     {
         ELLM_CHECK(row == 0, "admit: a grammar-constrained sequence must own row zero.");
@@ -554,10 +622,6 @@ AdmissionResult RankRuntimeSession::admit(
     }
     mExclusiveResident = exclusive;
     mSingleCohortResident = singleCohort;
-    if (callback)
-    {
-        mContext.onTokenGenerated = request.onTokenGenerated;
-    }
 
     // The seat's working history (prompt from prefillStart on) is not generated output.
     mTracked[pending.ref.slot] = Tracked{pending.ref, mContext.tokenIds[static_cast<size_t>(row)].size()};
@@ -696,7 +760,8 @@ StepResult RankRuntimeSession::executeContext(ScheduledSequenceDescriptor const&
     AdmitDecision decision = AdmitDecision::kFailed;
     try
     {
-        decision = mSession->prefillSeated(std::move(pending.seat));
+        decision = mSession->prefillSeated(
+            std::move(pending.seat), pending.capture.has_value() ? &*pending.capture : nullptr);
     }
     catch (std::exception const& error)
     {
@@ -978,11 +1043,9 @@ void RankRuntimeSession::finalizeResult(
     }
     if (idle())
     {
-        // An exclusive resident leaves an empty session behind by construction, and with it goes
-        // the callback it installed.
+        // An exclusive resident leaves an empty session behind by construction.
         mExclusiveResident = false;
         mSingleCohortResident = false;
-        mContext.onTokenGenerated.reset();
     }
 }
 
@@ -1038,7 +1101,7 @@ bool RankRuntimeSession::exclusiveResident() const noexcept
 
 bool RankRuntimeSession::requiresExclusiveAdmission(LLMGenerationRequest const& request) const noexcept
 {
-    if (hasGuidedDecoding(request) || request.onTokenGenerated.has_value())
+    if (hasGuidedDecoding(request))
     {
         return true;
     }
@@ -1057,9 +1120,7 @@ bool RankRuntimeSession::requiresExclusiveAdmission(LLMGenerationRequest const& 
 
 bool RankRuntimeSession::requiresUniformSampling(LLMGenerationRequest const& request) const noexcept
 {
-    // The default decoder samples each row with its own parameters; every speculative decoder reads one set per
-    // batch (DecodingInferenceContext::uniformSamplingParams).
-    return mRuntime.mDecoderRegistry->select(request).isSpeculative();
+    return mRuntime.requiresUniformSampling(request);
 }
 
 SessionCapabilities RankRuntimeSession::capabilities() const

@@ -101,8 +101,14 @@ LLMEngineConfig makeAttentionConfig(char const* modelType, int32_t layers = 1)
     ELLM_CHECK(minimumActivePages <= kMAX_KV_POOL_PAGES, "Test KV pool page count must fit int32.");
     config.kvPoolPages = static_cast<int32_t>(minimumActivePages);
     config.kvCacheDtype = DataType::kHALF;
-    config.layerTypes.assign(static_cast<size_t>(layers), HybridCacheManager::LayerType::kAttention);
     config.kvLayerConfigs.assign(static_cast<size_t>(layers), KVLayerConfig{config.numKVHeads, config.headDim});
+    for (int32_t i = 0; i < layers; ++i)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = i;
+        spec.kv = config.kvLayerConfigs[i];
+        config.layers.push_back(std::move(spec));
+    }
     return config;
 }
 
@@ -111,7 +117,6 @@ LLMEngineConfig makeHybridConfig()
     LLMEngineConfig config = makeAttentionConfig("context-cache-request-hybrid");
     config.numDecoderLayers = 2;
     config.numLinearAttnLayers = 1;
-    config.layerTypes.push_back(HybridCacheManager::LayerType::kMamba);
     config.recurrentStateNumHeads = 2;
     config.recurrentStateHeadDim = 3;
     config.recurrentStateSize = 4;
@@ -119,6 +124,14 @@ LLMEngineConfig makeHybridConfig()
     config.convKernel = 6;
     config.recurrentStateDtype = DataType::kHALF;
     config.convStateDtype = DataType::kHALF;
+    LayerSpec recurrentSpec;
+    recurrentSpec.absLayerIdx = 1;
+    recurrentSpec.states.push_back(StateSpec{StateKind::kMamba2, 1,
+        Coords{config.recurrentStateNumHeads, config.recurrentStateHeadDim, config.recurrentStateSize},
+        config.recurrentStateDtype});
+    recurrentSpec.states.push_back(
+        StateSpec{StateKind::kConv, 1, Coords{config.convDim, config.convKernel}, config.convStateDtype});
+    config.layers.push_back(std::move(recurrentSpec));
     return config;
 }
 
@@ -144,11 +157,13 @@ HybridCacheManager::Config makeCacheConfig(LLMEngineConfig const& engine)
 {
     KVCacheManager::Config kvConfig{engine.numAttentionLayers, engine.maxSupportedBatchSize, engine.maxKVCacheCapacity,
         engine.kvLayerConfigs, engine.kvCacheDtype, engine.kvPoolPages};
-    MambaCacheManager::Config mambaConfig{engine.numLinearAttnLayers, engine.maxSupportedBatchSize,
+    RecurrentCommitPolicy::Config recurrentConfig{engine.numLinearAttnLayers, engine.maxSupportedBatchSize,
         engine.recurrentStateNumHeads, engine.recurrentStateHeadDim, engine.recurrentStateSize, engine.convDim,
         engine.convKernel, 0, engine.recurrentStateDtype, engine.convStateDtype};
-    return HybridCacheManager::Config{
-        engine.layerTypes, std::move(kvConfig), std::move(mambaConfig), engine.maxSupportedBatchSize};
+    std::vector<bool> layerIsAttention(engine.numAttentionLayers, true);
+    layerIsAttention.insert(layerIsAttention.end(), engine.numLinearAttnLayers, false);
+    return HybridCacheManager::Config{std::move(layerIsAttention), /*.layerIsRecurrent=*/{}, std::move(kvConfig),
+        std::move(recurrentConfig), engine.maxSupportedBatchSize};
 }
 
 std::unique_ptr<KVPageTable> makePageTable(HybridCacheManager& cache, cudaStream_t stream)

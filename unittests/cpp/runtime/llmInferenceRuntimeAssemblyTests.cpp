@@ -29,6 +29,7 @@
 
 #include "runtime/decoding/decodingStrategy.h"
 #include "runtime/decoding/requestStableRng.h"
+#include "runtime/exec/trtEngineExecutor.h"
 #include "runtime/llmInferenceRuntime.h"
 #include "runtime/llmRankRuntime.h"
 #include "runtime/runtimeSession.h"
@@ -52,6 +53,162 @@ protected:
         return writeModelDir("runtimeAssemblyTests", makeTinyVanillaConfig());
     }
 };
+
+class SwaSessionAssemblyTest : public SpecAssemblyTest
+{
+protected:
+    std::filesystem::path stageModelDir() override
+    {
+        Json base = makeSpecBaseConfig("gemma4_mtp", kVerifySize);
+        base["model"] = "gemma4_text";
+        base["layer_types"] = {"attention", "attention"};
+        base["builder_config"]["max_kv_cache_capacity"] = 2048;
+        base["builder_config"]["max_kv_pool_pages"] = 32;
+        base["builder_config"]["num_swa_pages"]
+            = rt::computeMinimumSwaPoolPages(kMaxBatchSize, 128, kVerifySize, kVerifySize);
+        Json const swaLayer{{"num_kv_heads", 2}, {"head_dim", 64}, {"kv_cache_capacity", 128}};
+        base["kv_layer_configs"]
+            = Json::array({swaLayer, Json{{"num_kv_heads", 2}, {"head_dim", 64}, {"kv_cache_capacity", 0}}});
+        Json draft = makeSpecDraftConfig("gemma4_mtp", kVerifySize);
+        draft["model"] = "gemma4_assistant";
+        draft["layer_types"] = {"attention"};
+        draft["base_model_hidden_size"] = base["hidden_size"];
+        draft["shares_target_kv"] = true;
+        draft["has_own_kv_cache"] = false;
+        draft["returns_feedback_hidden"] = true;
+        draft["constant_draft_positions"] = true;
+        draft["kv_sharing_map"] = Json::array({Json{{"assistant_layer", 0}, {"target_attention_layer", 0}}});
+        draft["builder_config"]["max_kv_cache_capacity"] = 2048;
+        draft["builder_config"]["max_kv_pool_pages"] = 32;
+        draft["builder_config"]["num_swa_pages"] = base["builder_config"]["num_swa_pages"];
+        draft["builder_config"]["max_spec_verify_tokens"] = kVerifySize;
+        draft["kv_layer_configs"] = Json::array({swaLayer});
+        return writeSpecModelDir("swaSessionAssemblyTests", base, draft);
+    }
+
+    rt::SpecDecodeDraftingConfig drafting() const override
+    {
+        return makeMtpDrafting();
+    }
+};
+
+// Given a bounded-capable shared-KV Gemma4 MTP deployment prepared for a runtime session
+// When RequestEngine admits a second request while the first is decoding
+// Then both requests complete with full-capacity target/assistant storage and mid-flight admission.
+TEST_F(SwaSessionAssemblyTest, RequestEngineAdmitsWithFullSwaStorage)
+{
+    using ::testing::_;
+    std::atomic<bool> firstDecode{false};
+    std::atomic<bool> joinerQueued{false};
+    int32_t baseForwards{0};
+    std::vector<int64_t> basePoolPages;
+    std::vector<int64_t> draftPoolPages;
+    auto base = makeEngine();
+    auto draft = makeLogProbDraftEngine();
+    auto const recordPool = [this](std::vector<int64_t>& pages, FakeOutputScale scale) {
+        auto const prepare = prepareAction(scale);
+        return [prepare, &pages](
+                   int32_t profile, rt::InferenceDims const& dims, rt::TensorMap const& map, cudaStream_t stream) {
+            pages.push_back(map.get(binding_names::formatKVCacheName(0, true))->getShape()[1]);
+            return prepare(profile, dims, map, stream);
+        };
+    };
+    ON_CALL(*base, prepare(_, _, _, _)).WillByDefault(recordPool(basePoolPages, FakeOutputScale::kLogits));
+    ON_CALL(*draft, prepare(_, _, _, _)).WillByDefault(recordPool(draftPoolPages, FakeOutputScale::kLogProbabilities));
+    ON_CALL(*base, execute(_)).WillByDefault([&](cudaStream_t stream) {
+        if (++baseForwards == 2)
+        {
+            firstDecode.store(true, std::memory_order_release);
+            auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!joinerQueued.load(std::memory_order_acquire))
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    return false;
+                }
+                std::this_thread::yield();
+            }
+        }
+        writeLogits(*mLogits, kVocabSize, std::vector<int32_t>(8, kAgreedToken), stream);
+        return true;
+    });
+    ON_CALL(*draft, execute(_)).WillByDefault([this](cudaStream_t stream) {
+        writeLogits(
+            *mLogits, kVocabSize, std::vector<int32_t>(8, kAgreedToken), stream, FakeOutputScale::kLogProbabilities);
+        return true;
+    });
+    auto artifacts = makeArtifacts(std::move(base), std::move(draft));
+    artifacts.deployment.selectSwaKVCacheMode(/*contextReuseEnabled=*/false, /*requiresSeatedAdmission=*/true);
+    rt::DeploymentOptions options{};
+    options.engineDir = mModelDir.string();
+    options.requiresSeatedAdmission = true;
+    auto runtime = std::make_unique<rt::LLMInferenceRuntime>(std::move(artifacts), options, mStream);
+    rt::scheduler::EngineConfig config;
+    config.maxBatchSize = 2;
+    rt::scheduler::RequestEngine engine(std::move(runtime), mStream, config);
+    auto first = engine.submit(makeGreedyRequest("a", 12));
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (
+        !firstDecode.load(std::memory_order_acquire) && !first.ready() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::yield();
+    }
+    auto second = engine.submit(makeGreedyRequest("b", 8));
+    joinerQueued.store(true, std::memory_order_release);
+    auto const firstResponse = first.get();
+    auto const secondResponse = second.get();
+    engine.shutdown(rt::scheduler::ShutdownMode::kDrain);
+    EXPECT_THAT(firstResponse.outputIds, ::testing::ElementsAre(std::vector<int32_t>(12, kAgreedToken)));
+    EXPECT_THAT(secondResponse.outputIds, ::testing::ElementsAre(std::vector<int32_t>(8, kAgreedToken)));
+    EXPECT_EQ(engine.metrics().admittedMidFlight, 1U);
+    EXPECT_THAT(basePoolPages, ::testing::AllOf(::testing::Not(::testing::IsEmpty()), ::testing::Each(32)));
+    EXPECT_THAT(draftPoolPages, ::testing::AllOf(::testing::Not(::testing::IsEmpty()), ::testing::Each(32)));
+}
+
+// Given a single-rank bounded-capable shared-KV deployment with no session requirement
+// When the blocking runtime executes a request
+// Then it retains the smaller SWA pool rather than inferring a session policy from single-rank capability.
+TEST_F(SwaSessionAssemblyTest, BlockingRuntimeRetainsBoundedStorage)
+{
+    using ::testing::_;
+    auto base = makeEngine();
+    std::vector<int64_t> poolPages;
+    auto const prepare = prepareAction(FakeOutputScale::kLogits);
+    ON_CALL(*base, prepare(_, _, _, _))
+        .WillByDefault(
+            [&](int32_t profile, rt::InferenceDims const& dims, rt::TensorMap const& map, cudaStream_t stream) {
+                poolPages.push_back(map.get(binding_names::formatKVCacheName(0, true))->getShape()[1]);
+                return prepare(profile, dims, map, stream);
+            });
+    auto artifacts = makeArtifacts(std::move(base), makeLogProbDraftEngine());
+    artifacts.deployment.selectSwaKVCacheMode(/*contextReuseEnabled=*/false, /*requiresSeatedAdmission=*/false);
+    auto runtime = makeRuntime(std::move(artifacts));
+    rt::LLMGenerationResponse response;
+    ASSERT_TRUE(runtime.handleRequest(makeGreedyRequest("a", 8), response, mStream));
+    EXPECT_THAT(poolPages, ::testing::AllOf(::testing::Not(::testing::IsEmpty()), ::testing::Each(18)));
+}
+
+// Given loaded executors whose target or shared assistant storage disagrees with the requested runtime policy
+// When assembling a blocking or live-session runtime
+// Then initialization rejects the mismatch instead of changing the executors' captured KV geometry.
+TEST_F(SwaSessionAssemblyTest, RejectsLoadedStoragePolicyMismatch)
+{
+    for (bool const session : {false, true})
+    {
+        for (bool const mismatchDraft : {false, true})
+        {
+            SCOPED_TRACE(::testing::Message() << "session=" << session << " draft=" << mismatchDraft);
+            auto artifacts = makeArtifacts();
+            artifacts.deployment.selectSwaKVCacheMode(/*contextReuseEnabled=*/false, session);
+            auto& mismatched = mismatchDraft ? *artifacts.deployment.draft : artifacts.deployment.base;
+            mismatched.setSwaKVCacheMode(session ? rt::SwaKVCacheMode::kBounded : rt::SwaKVCacheMode::kFull);
+            rt::DeploymentOptions options{};
+            options.engineDir = mModelDir.string();
+            options.requiresSeatedAdmission = session;
+            EXPECT_THROW((rt::LLMInferenceRuntime{std::move(artifacts), options, mStream}), std::runtime_error);
+        }
+    }
+}
 
 // Given a model directory holding a config and a tokenizer but no serialized engine
 // When the runtime is assembled around an injected executor
@@ -747,11 +904,8 @@ TEST_F(RuntimeAssemblyTest, ValidatesCandidateDraftSupportOutputs)
     EXPECT_THROW(validateAgainstEngine(config, *engine, "draft"), std::runtime_error);
 
     ON_CALL(*engine, hasIOTensor(StrEq(binding_names::kLogits))).WillByDefault(Return(false));
-    nvinfer1::Dims narrow{};
-    narrow.nbDims = 2;
-    narrow.d[0] = -1;
-    narrow.d[1] = 4;
-    ON_CALL(*engine, getTensorShape(StrEq(binding_names::kSpecProposalSupportLogProbs))).WillByDefault(Return(narrow));
+    ON_CALL(*engine, declaredShape(StrEq(binding_names::kSpecProposalSupportLogProbs)))
+        .WillByDefault(Return(rt::Coords{-1, 4}));
     EXPECT_THROW(validateAgainstEngine(config, *engine, "draft"), std::runtime_error);
 }
 
@@ -938,6 +1092,16 @@ TEST_F(RequestValidationTest, RejectsALogitBiasValueThatIsNotFiniteAndBounded)
         SCOPED_TRACE(bias);
         expectRejectedWithoutRunning(request);
     }
+}
+
+// Given a batch of two whose second item carries a repetition penalty of 0
+// When it is handled
+// Then the whole batch is rejected before anything runs: every item's penalties are checked against their ranges
+TEST_F(RequestValidationTest, RejectsTheWholeBatchWhenOneSlotHasAnOutOfRangePenalty)
+{
+    auto request = validRequest(2);
+    request.requests[1].repetitionPenalty = 0.0F;
+    expectRejectedWithoutRunning(request);
 }
 
 // The kMaxLogitBiasTokens cap is deliberately not covered here. The bias map is

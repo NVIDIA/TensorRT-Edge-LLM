@@ -63,6 +63,22 @@ bool checkOptimizationProfileDims(
 bool setOptimizationProfile(nvinfer1::IOptimizationProfile* profile, char const* inputName,
     nvinfer1::Dims const& minDims, nvinfer1::Dims const& optDims, nvinfer1::Dims const& maxDims) noexcept;
 
+//! Profile max extent for a shape-only input that is always bound empty in that profile.
+//! TensorRT 10.13 and 10.14 fail to build an NVFP4 network in which a plugin reads a tensor that is empty
+//! over a whole profile, so the max is 1 there. The runtime still binds length 0.
+constexpr int64_t emptyShapeInputProfileMax() noexcept
+{
+#if NV_TENSORRT_MAJOR == 10 && (NV_TENSORRT_MINOR == 13 || NV_TENSORRT_MINOR == 14)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+//! Make a shape-only input that an ONNX file declares as static [0] dynamic, so that
+//! emptyShapeInputProfileMax() can apply to it. No-op when that max is 0 or the input is absent.
+void makeEmptyShapeInputDynamic(nvinfer1::INetworkDefinition& network, char const* inputName) noexcept;
+
 //! Print detailed information about the TensorRT network.
 //! Shows input and output tensor names and shapes for debugging purposes.
 //! @param network TensorRT network definition to analyze
@@ -83,8 +99,9 @@ std::string printOptimizationProfile(nvinfer1::IOptimizationProfile const* profi
 //! Must be called before createInferBuilder.
 //! @param useTrtNativeMoe The network uses TensorRT's native MoE layer (TRT_MoE / IMoELayer). That layer is
 //!        implemented only in the CUDA Tile code generator, so the workaround that disables CUDA Tile is skipped.
+//! @param model The exported config's `model` field; selects model-specific workarounds.
 //! @return The applied __LUNOWUD flag string (empty if none)
-std::string applyCompileWorkarounds(bool useTrtNativeMoe = false);
+std::string applyCompileWorkarounds(bool useTrtNativeMoe = false, std::string const& model = {});
 
 //! Resolve the official builder's draft token capacity while preserving explicit user input.
 //! @param modelConfig Exported model configuration

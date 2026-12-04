@@ -18,6 +18,7 @@
 #include "common/bindingNames.h"
 #include "common/pagedKvTypes.h"
 #include "kernels/posEncoding/initializeCosSinCache.h"
+#include "runtime/decoding/decoderUtils.h"
 #include "runtime/exec/tensorMap.h"
 #include "runtime/state/pipelineIO.h"
 #include "runtime/state/sharedResources.h"
@@ -61,7 +62,6 @@ LLMEngineConfig makeBindingConfig(bool useSwa)
     cfg.numSwaPages = 64;
     cfg.kvCacheDtype = trt_edgellm::DataType::kHALF;
     cfg.ropeConfig.type = RopeType::kNoRope;
-    cfg.layerTypes.assign(3, HybridCacheManager::LayerType::kAttention);
 
     int32_t const window = useSwa ? 129 : 0;
     cfg.kvLayerConfigs = {
@@ -70,6 +70,18 @@ LLMEngineConfig makeBindingConfig(bool useSwa)
         KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8, /*kvCacheCapacity=*/window},
     };
     cfg.kvSharingDonors = {-1, -1, 1};
+
+    // Mirror the per-layer state table parseEngineConfig derives: three attention layers, each
+    // owning (layer 2 sharing) its KV pool. buildTensorMap walks this table, so a hand-built
+    // config must populate it to route the same bindings production does.
+    for (int32_t absIdx = 0; absIdx < 3; ++absIdx)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = absIdx;
+        spec.kv = cfg.kvLayerConfigs[absIdx];
+        spec.kvSharingDonor = cfg.kvSharingDonors[absIdx];
+        cfg.layers.push_back(spec);
+    }
     return cfg;
 }
 
@@ -77,6 +89,197 @@ std::unique_ptr<SharedResources> makeResources(LLMEngineConfig const& cfg)
 {
     std::unordered_map<std::string, std::string> const noLoraWeights;
     return SharedResources::createForLLM(cfg, noLoraWeights, nullptr);
+}
+
+//! Four stateful layers interleaving attention and GDN recurrence, with the n-gram injection riding
+//! one recurrent and one attention layer. Exercises every binding kind buildTensorMap routes, and
+//! an aux state that attaches to a non-recurrent layer. `cfg.layers` mirrors what parseEngineConfig
+//! derives so the table-driven walk sees what production feeds it.
+LLMEngineConfig makeHybridNgramConfig()
+{
+    LLMEngineConfig cfg;
+    cfg.hiddenSize = 16;
+    cfg.outputVocabSize = 32;
+    cfg.numDecoderLayers = 4;
+    cfg.numAttentionLayers = 2;
+    cfg.numLinearAttnLayers = 2;
+    cfg.numKVHeads = 1;
+    cfg.headDim = 8;
+    cfg.rotaryDim = 8;
+    cfg.maxSupportedBatchSize = 2;
+    cfg.maxSupportedInputLength = 4;
+    cfg.maxKVCacheCapacity = 8192;
+    cfg.kvPoolPages
+        = static_cast<int32_t>(computeMinimumKvPoolPages(cfg.maxSupportedBatchSize, cfg.maxKVCacheCapacity));
+    cfg.kvCacheDtype = trt_edgellm::DataType::kHALF;
+    cfg.ropeConfig.type = RopeType::kNoRope;
+
+    cfg.recurrentStateNumHeads = 2;
+    cfg.recurrentStateHeadDim = 4;
+    cfg.recurrentStateSize = 4;
+    cfg.recurrentStateNumGroups = 0;
+    cfg.convDim = 8;
+    cfg.convKernel = 4;
+    cfg.recurrentStateDtype = trt_edgellm::DataType::kHALF;
+    cfg.convStateDtype = trt_edgellm::DataType::kHALF;
+
+    cfg.ngramConvDim = 8;
+    cfg.ngramConvKernel = 2;
+    cfg.ngramSize = 2;
+    cfg.ngramConvStateDtype = trt_edgellm::DataType::kHALF;
+    cfg.ngramLayers = {1, 2};
+
+    std::array<bool, 4> const layerIsAttention = {true, false, true, false};
+    cfg.kvLayerConfigs = {
+        KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8},
+        KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8},
+    };
+    cfg.kvSharingDonors = {-1, -1};
+
+    StateKind const mixerKind = StateKind::kGdn;
+    int32_t localAttnIdx = 0;
+    for (int32_t absIdx = 0; absIdx < 4; ++absIdx)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = absIdx;
+        if (layerIsAttention[absIdx])
+        {
+            spec.kv = cfg.kvLayerConfigs[localAttnIdx];
+            spec.kvSharingDonor = cfg.kvSharingDonors[localAttnIdx];
+            ++localAttnIdx;
+        }
+        else
+        {
+            spec.states.push_back({mixerKind, absIdx,
+                Coords{cfg.recurrentStateNumHeads, cfg.recurrentStateHeadDim, cfg.recurrentStateSize},
+                cfg.recurrentStateDtype});
+            spec.states.push_back({StateKind::kConv, absIdx, Coords{cfg.convDim, cfg.convKernel}, cfg.convStateDtype});
+        }
+        cfg.layers.push_back(spec);
+    }
+    for (int32_t layer : cfg.ngramLayers)
+    {
+        cfg.layers[layer].states.push_back(
+            {StateKind::kNgramConv, layer, Coords{cfg.ngramConvDim, cfg.ngramConvStateLen()}, cfg.ngramConvStateDtype});
+    }
+    return cfg;
+}
+
+//! A ternary stack interleaving recurrent, a standalone MoE, recurrent, then attention -- the
+//! Nemotron-H shape where a bare MoE layer keeps its absolute slot but carries no KV and no state.
+//! `cfg.layers` mirrors what parseEngineConfig derives, so buildTensorMap walks the same table
+//! production feeds it. The Mamba cache is sized to the two recurrent layers only; a bare layer that
+//! advanced the local recurrent index would bind a third, out-of-range slot.
+LLMEngineConfig makeTernaryMoeBindingConfig()
+{
+    LLMEngineConfig cfg;
+    cfg.hiddenSize = 16;
+    cfg.outputVocabSize = 32;
+    cfg.numDecoderLayers = 4;
+    cfg.numAttentionLayers = 1;
+    cfg.numLinearAttnLayers = 2;
+    cfg.numKVHeads = 1;
+    cfg.headDim = 8;
+    cfg.rotaryDim = 8;
+    cfg.maxSupportedBatchSize = 2;
+    cfg.maxSupportedInputLength = 4;
+    cfg.maxKVCacheCapacity = 8192;
+    cfg.kvPoolPages
+        = static_cast<int32_t>(computeMinimumKvPoolPages(cfg.maxSupportedBatchSize, cfg.maxKVCacheCapacity));
+    cfg.kvCacheDtype = trt_edgellm::DataType::kHALF;
+    cfg.ropeConfig.type = RopeType::kNoRope;
+
+    cfg.recurrentStateNumHeads = 2;
+    cfg.recurrentStateHeadDim = 4;
+    cfg.recurrentStateSize = 4;
+    cfg.recurrentStateNumGroups = 0;
+    cfg.convDim = 8;
+    cfg.convKernel = 4;
+    cfg.recurrentStateDtype = trt_edgellm::DataType::kHALF;
+    cfg.convStateDtype = trt_edgellm::DataType::kHALF;
+
+    cfg.kvLayerConfigs = {KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8}};
+    cfg.kvSharingDonors = {-1};
+
+    auto pushRecurrent = [&](int32_t absIdx) {
+        LayerSpec spec;
+        spec.absLayerIdx = absIdx;
+        spec.states.push_back({StateKind::kGdn, absIdx,
+            Coords{cfg.recurrentStateNumHeads, cfg.recurrentStateHeadDim, cfg.recurrentStateSize},
+            cfg.recurrentStateDtype});
+        spec.states.push_back({StateKind::kConv, absIdx, Coords{cfg.convDim, cfg.convKernel}, cfg.convStateDtype});
+        cfg.layers.push_back(spec);
+    };
+    pushRecurrent(0);
+    cfg.layers.push_back([] {
+        LayerSpec moe;
+        moe.absLayerIdx = 1; // bare MoE: no kv, no states.
+        return moe;
+    }());
+    pushRecurrent(2);
+    LayerSpec attn;
+    attn.absLayerIdx = 3;
+    attn.kv = cfg.kvLayerConfigs[0];
+    attn.kvSharingDonor = -1;
+    cfg.layers.push_back(attn);
+    return cfg;
+}
+
+//! An attention/ngram-only/attention stack: the middle non-attention layer carries only the n-gram
+//! injection's conv state -- no mixer -- so it claims no recurrent slot (numLinearAttnLayers == 0).
+//! `cfg.layers` mirrors what parseEngineConfig derives. The recurrent store sizes to the single aux
+//! kNgramConv spec; a layer that leaked into the recurrent walk would make the hybrid cache manager
+//! count one recurrent layer against zero and throw at construction.
+LLMEngineConfig makeAttentionNgramOnlyConfig()
+{
+    LLMEngineConfig cfg;
+    cfg.hiddenSize = 16;
+    cfg.outputVocabSize = 32;
+    cfg.numDecoderLayers = 3;
+    cfg.numAttentionLayers = 2;
+    cfg.numLinearAttnLayers = 0;
+    cfg.numKVHeads = 1;
+    cfg.headDim = 8;
+    cfg.rotaryDim = 8;
+    cfg.maxSupportedBatchSize = 2;
+    cfg.maxSupportedInputLength = 4;
+    cfg.maxKVCacheCapacity = 8192;
+    cfg.kvPoolPages
+        = static_cast<int32_t>(computeMinimumKvPoolPages(cfg.maxSupportedBatchSize, cfg.maxKVCacheCapacity));
+    cfg.kvCacheDtype = trt_edgellm::DataType::kHALF;
+    cfg.ropeConfig.type = RopeType::kNoRope;
+
+    cfg.ngramConvDim = 8;
+    cfg.ngramConvKernel = 2;
+    cfg.ngramSize = 2;
+    cfg.ngramConvStateDtype = trt_edgellm::DataType::kHALF;
+    cfg.ngramLayers = {1};
+
+    cfg.kvLayerConfigs = {
+        KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8},
+        KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8},
+    };
+    cfg.kvSharingDonors = {-1, -1};
+
+    int32_t localAttnIdx = 0;
+    for (int32_t absIdx = 0; absIdx < 3; ++absIdx)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = absIdx;
+        if (absIdx == 1)
+        {
+            spec.states.push_back({StateKind::kNgramConv, absIdx, Coords{cfg.ngramConvDim, cfg.ngramConvStateLen()},
+                cfg.ngramConvStateDtype});
+        }
+        else
+        {
+            spec.kv = cfg.kvLayerConfigs[localAttnIdx];
+            spec.kvSharingDonor = cfg.kvSharingDonors[localAttnIdx];
+            ++localAttnIdx;
+        }
+        cfg.layers.push_back(spec);
+    }
+    return cfg;
 }
 
 } // namespace
@@ -454,6 +657,106 @@ TEST(PipelineIOSwaBindingTest, FullModeAliasesOrdinaryTableAndUsesFullPhysicalPo
     EXPECT_EQ(cfg.kvLayerConfigs[1].kvCacheCapacity, capabilityMarker);
 }
 
+// Given a hybrid engine whose layers interleave attention and recurrence and whose n-gram injection
+//   rides one recurrent and one attention layer,
+// When buildTensorMap routes the per-layer state table,
+// Then each kind's past/present bindings alias the live slab the engine advances, keyed by LOCAL
+//   attention/recurrent rank and by injected-layer rank for the aux conv state — the latter tracking
+//   injection order, not layer type, so an aux state on an attention layer still binds.
+TEST(PipelineIOSwaBindingTest, HybridNgramBindingsAliasLiveStatePerKindAndLocalIndex)
+{
+    LLMEngineConfig const cfg = makeHybridNgramConfig();
+    auto resources = makeResources(cfg);
+    PipelineIO io;
+    TensorMap map;
+    buildTensorMap(map, io, *resources, cfg, /*kvCacheIndex=*/0);
+
+    HybridCacheManager& cacheMgr = *resources->cacheManagers[0];
+    KVCacheManager& kv = cacheMgr.getKVCacheManager();
+
+    // Attention layers (abs 0, 2) bind their own pool by local rank 0, 1; past and present alias.
+    EXPECT_EQ(map.get(binding_names::formatKVCacheName(0, /*isPast=*/true)), &kv.getCombinedKVCache(0));
+    EXPECT_EQ(map.get(binding_names::formatKVCacheName(0, /*isPast=*/false)), &kv.getCombinedKVCache(0));
+    EXPECT_EQ(map.get(binding_names::formatKVCacheName(1, /*isPast=*/true)), &kv.getCombinedKVCache(1));
+
+    // Recurrent layers (abs 1, 3) bind mixer and conv slabs by local recurrent rank 0, 1.
+    EXPECT_EQ(map.get(binding_names::formatRecurrentStateName(0, /*isPast=*/true)), &cacheMgr.getRecurrentState(1));
+    EXPECT_EQ(map.get(binding_names::formatRecurrentStateName(0, /*isPast=*/false)), &cacheMgr.getRecurrentState(1));
+    EXPECT_EQ(map.get(binding_names::formatRecurrentStateName(1, /*isPast=*/true)), &cacheMgr.getRecurrentState(3));
+    EXPECT_EQ(map.get(binding_names::formatConvStateName(0, /*isPast=*/true)), &cacheMgr.getConvState(1));
+    EXPECT_EQ(map.get(binding_names::formatConvStateName(1, /*isPast=*/true)), &cacheMgr.getConvState(3));
+
+    // Injected layers (abs 1, 2) bind aux conv state by injection rank 0, 1. Rank 1 rides attention
+    // layer abs 2, so the aux index tracks injection order rather than the recurrent walk.
+    EXPECT_EQ(map.get(binding_names::formatNgramConvStateName(0, /*isPast=*/true)), &cacheMgr.getAuxConvState(0));
+    EXPECT_EQ(map.get(binding_names::formatNgramConvStateName(0, /*isPast=*/false)), &cacheMgr.getAuxConvState(0));
+    EXPECT_EQ(map.get(binding_names::formatNgramConvStateName(1, /*isPast=*/true)), &cacheMgr.getAuxConvState(1));
+    EXPECT_EQ(map.get(binding_names::formatNgramConvStateName(1, /*isPast=*/false)), &cacheMgr.getAuxConvState(1));
+}
+
+// Given a ternary hybrid stack recurrent/moe/recurrent/attention where the MoE layer keeps its
+//   absolute slot but carries no KV and no recurrent state,
+// When buildTensorMap walks the per-layer table,
+// Then the bare MoE layer must bind no recurrent_state_*/conv_state_* tensor and must not advance the
+//   local recurrent index: the two recurrent layers bind contiguous local slots 0 and 1, so a third
+//   (out-of-range) slot would appear only if the bare layer leaked into the recurrent walk.
+TEST(PipelineIOSwaBindingTest, BareMoeLayerBindsNoRecurrentStateAndKeepsLocalRecurrentIndexContiguous)
+{
+    LLMEngineConfig const cfg = makeTernaryMoeBindingConfig();
+    auto resources = makeResources(cfg);
+    PipelineIO io;
+    TensorMap map;
+    buildTensorMap(map, io, *resources, cfg, /*kvCacheIndex=*/0);
+
+    HybridCacheManager& cacheMgr = *resources->cacheManagers[0];
+
+    // The two recurrent layers (abs 0, 2) bind contiguous local slots 0 and 1.
+    EXPECT_EQ(map.get(binding_names::formatRecurrentStateName(0, /*isPast=*/true)), &cacheMgr.getRecurrentState(0));
+    EXPECT_EQ(map.get(binding_names::formatRecurrentStateName(1, /*isPast=*/true)), &cacheMgr.getRecurrentState(2));
+    EXPECT_EQ(map.get(binding_names::formatConvStateName(0, /*isPast=*/true)), &cacheMgr.getConvState(0));
+    EXPECT_EQ(map.get(binding_names::formatConvStateName(1, /*isPast=*/true)), &cacheMgr.getConvState(2));
+
+    // No third recurrent slot is bound: the bare MoE layer did not advance the local recurrent index.
+    EXPECT_FALSE(map.contains(binding_names::formatRecurrentStateName(2, /*isPast=*/true)));
+    EXPECT_FALSE(map.contains(binding_names::formatConvStateName(2, /*isPast=*/true)));
+
+    // The attention layer (abs 3) binds the one KV pool at local rank 0.
+    KVCacheManager& kv = cacheMgr.getKVCacheManager();
+    EXPECT_EQ(map.get(binding_names::formatKVCacheName(0, /*isPast=*/true)), &kv.getCombinedKVCache(0));
+    EXPECT_FALSE(map.contains(binding_names::formatKVCacheName(1, /*isPast=*/true)));
+}
+
+// Given an attention/ngram-only/attention stack whose middle non-attention layer carries only the
+//   n-gram injection's conv state (a kNgramConv, not a mixer), and so claims no recurrent slot,
+// When the hybrid cache manager is constructed and buildTensorMap walks the per-layer table,
+// Then construction must succeed (the ngram-only layer must not be counted as a recurrent layer
+//   against the engine's zero recurrent layers), no recurrent_state_*/conv_state_* tensor is bound,
+//   the layer's aux conv state binds by injection rank, and the two attention layers bind KV at
+//   contiguous local ranks 0 and 1.
+TEST(PipelineIOSwaBindingTest, AttentionNgramOnlyLayerBindsNoRecurrentStateAndRoutesTheAuxConvState)
+{
+    LLMEngineConfig const cfg = makeAttentionNgramOnlyConfig();
+    auto resources = makeResources(cfg);
+    PipelineIO io;
+    TensorMap map;
+    buildTensorMap(map, io, *resources, cfg, /*kvCacheIndex=*/0);
+
+    HybridCacheManager& cacheMgr = *resources->cacheManagers[0];
+
+    // The ngram-only layer claims no recurrent slot: no mixer or conv binding appears.
+    EXPECT_FALSE(map.contains(binding_names::formatRecurrentStateName(0, /*isPast=*/true)));
+    EXPECT_FALSE(map.contains(binding_names::formatConvStateName(0, /*isPast=*/true)));
+
+    // Its n-gram conv state binds at injection rank 0; past and present alias the one live aux slab.
+    EXPECT_EQ(map.get(binding_names::formatNgramConvStateName(0, /*isPast=*/true)), &cacheMgr.getAuxConvState(0));
+    EXPECT_EQ(map.get(binding_names::formatNgramConvStateName(0, /*isPast=*/false)), &cacheMgr.getAuxConvState(0));
+
+    // The attention layers (abs 0, 2) bind the two KV pools at contiguous local ranks 0 and 1.
+    KVCacheManager& kv = cacheMgr.getKVCacheManager();
+    EXPECT_EQ(map.get(binding_names::formatKVCacheName(0, /*isPast=*/true)), &kv.getCombinedKVCache(0));
+    EXPECT_EQ(map.get(binding_names::formatKVCacheName(1, /*isPast=*/true)), &kv.getCombinedKVCache(1));
+}
+
 TEST(PipelineIOSwaBindingTest, SpecDecodeAllocatesRopeBuffersForHeterogeneousBaseAndDraft)
 {
     DeploymentConfig deployment;
@@ -548,6 +851,54 @@ TEST(PipelineIOSwaBindingTest, SpecDecodeAllocatesRopeBuffersForHeterogeneousBas
         EXPECT_NO_THROW(prepareRaggedRope(reverseIO, reverseResources, *reverse.draft, /*physicalTokens=*/2,
             /*numSequences=*/1, stream));
         ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    }
+    ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// Given an MTP deployment whose base engine verifies up to 60 rows while the runtime verifies 4 rows per round
+//      and grafts 16
+// When its speculative buffers are sized
+// Then the logits hold the 16-row grafting width per sequence, and the draft hidden-state output one row per
+//      sequence
+TEST(PipelineIOSwaBindingTest, SpecDecodeSizesBuffersForTheRuntimeVerifyWidth)
+{
+    constexpr int32_t kRuntimeBatch = 2;
+    constexpr int32_t kGraftingWidth = 16;
+    constexpr int32_t kVocab = 16;
+    constexpr int32_t kHidden = 64;
+    DeploymentConfig deployment;
+    deployment.base.hiddenSize = kHidden;
+    deployment.base.outputVocabSize = kVocab;
+    deployment.base.maxSupportedInputLength = 4;
+    deployment.base.maxKVCacheCapacity = 8;
+    deployment.base.maxPhysicalTokens = 8;
+    deployment.base.maxNumSequences = kRuntimeBatch;
+    deployment.base.rotaryDim = kHidden;
+    deployment.base.specDecodeType = SpecDecodeMode::kMTP;
+
+    LLMEngineConfig draft = deployment.base;
+    draft.vocabSize = kVocab;
+    deployment.draft = draft;
+
+    SpecDecodeConfig spec;
+    spec.baseOutputHiddenDim = kHidden;
+    spec.draftHiddenSize = kHidden;
+    spec.maxVerifyTokens = 60;
+    spec.maxDraftTokens = 60;
+    spec.draftTopK = 1;
+    spec.draftSteps = 3;
+    spec.verifyTokenCount = 4;
+    spec.jumpVerifyTokenCount = kGraftingWidth;
+    deployment.specConfig = spec;
+
+    cudaStream_t stream{};
+    ASSERT_EQ(cudaStreamCreate(&stream), cudaSuccess);
+    {
+        PipelineIO io = PipelineIO::createForSpecDecode(
+            deployment, kRuntimeBatch, stream, /*hasAcceptHiddenOutput=*/false, /*hasTreeMetadataInputs=*/false);
+        EXPECT_EQ(io.outputLogits.getMemoryCapacity(),
+            static_cast<int64_t>(kRuntimeBatch) * kGraftingWidth * kVocab * static_cast<int64_t>(sizeof(float)));
+        EXPECT_EQ(io.draftHiddenStatesOut.getShape(), Coords({kRuntimeBatch, 1, kHidden}));
     }
     ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 }
@@ -866,9 +1217,15 @@ TEST(PipelineIOSwaBindingTest, RaggedExecutionBindingsGatherResidentMRopeRows)
     cfg.kvPoolPages = static_cast<int32_t>(computeMinimumKvPoolPages(cfg.recurrentPoolRows, cfg.maxKVCacheCapacity));
     cfg.kvCacheDtype = trt_edgellm::DataType::kHALF;
     cfg.ropeConfig.type = RopeType::kMRope;
-    cfg.layerTypes.assign(1, HybridCacheManager::LayerType::kAttention);
     cfg.kvLayerConfigs = {KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/64}};
     cfg.kvSharingDonors = {-1};
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = 0;
+        spec.kv = cfg.kvLayerConfigs[0];
+        spec.kvSharingDonor = cfg.kvSharingDonors[0];
+        cfg.layers.push_back(spec);
+    }
 
     cudaStream_t stream{};
     ASSERT_EQ(cudaStreamCreate(&stream), cudaSuccess);
@@ -997,6 +1354,97 @@ TEST(PipelineIOSwaBindingTest, VanillaDoesNotAllocateSpeculativeLayoutStorage)
         EXPECT_EQ(io.specVerifyLayout.getMemoryCapacity(), 0);
     }
     ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+TEST(PipelineIOSwaBindingTest, TargetAndSharedAssistantBindCurrentPagesWithDifferentPhysicalEnds)
+{
+    // Given a padded branching proposal whose reservation is larger than its physical width,
+    // when current bounded pages are bound, then valid output follows semantic ancestors
+    // and ignores unused mask bits. This runtime portion protects the current page bindings and physical ends.
+    DeploymentConfig deployment;
+    deployment.base = makeBindingConfig(true);
+    auto& cfg = deployment.base;
+    cfg.maxPhysicalTokens = 80;
+    cfg.maxNumSequences = 2;
+    cfg.recurrentPoolRows = 2;
+    cfg.maxSupportedInputLength = 40;
+    cfg.maxSpecVerifyTokens = 40;
+    cfg.isSpecDecodeBase = true;
+    cfg.specDecodeType = SpecDecodeMode::kGemma4MTP;
+    cfg.kvLayerConfigs[1].kvCacheCapacity = 64;
+    cfg.kvLayerConfigs[2].kvCacheCapacity = 64;
+    deployment.draft = cfg;
+    deployment.draft->isSpecDecodeBase = false;
+    deployment.draft->hasOwnKVCache = false;
+    deployment.draft->sharesTargetKV = true;
+    deployment.specConfig = SpecDecodeConfig{};
+    deployment.specConfig->maxVerifyTokens = 40;
+    deployment.specConfig->verifyTokenCount = 35;
+    deployment.specConfig->maxDraftTokens = 34;
+    deployment.specConfig->draftSteps = 34;
+    deployment.specConfig->baseOutputHiddenDim = 16;
+
+    cudaStream_t stream{};
+    CUDA_CHECK(cudaStreamCreate(&stream));
+    {
+        auto resources = SharedResources::createForSpecDecode(deployment, 2, {}, stream);
+        PipelineIO io = PipelineIO::createForSpecDecode(deployment, 2, stream, false, true);
+        auto& table = *resources->getSwaKVPageTable(0);
+        Tensor positions({80}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "verifyPositions");
+        Tensor lengths({2}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "settledLengths");
+        Tensor validCounts({2}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "validTreeNodes");
+        Tensor hostInputs({84}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "bindingInputs");
+        int32_t* const inputs = hostInputs.dataPointer<int32_t>();
+        std::fill_n(inputs, 82, 255);
+        std::fill_n(inputs + 82, 2, 33);
+        CUDA_CHECK(
+            cudaMemcpyAsync(positions.rawPointer(), inputs, 80 * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(
+            cudaMemcpyAsync(lengths.rawPointer(), inputs + 80, 2 * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(
+            validCounts.rawPointer(), inputs + 82, 2 * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+        std::vector<ResidentRef> const residents{{1, 1}, {0, 1}};
+        RaggedExecutionBatch assistantMetadata;
+
+        auto readBindings = [&](int32_t queryWidth) {
+            Tensor host({12}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "bindingObservation");
+            int32_t* const values = host.dataPointer<int32_t>();
+            for (int32_t row = 0; row < 2; ++row)
+            {
+                std::array<int32_t const*, 6> const sources{
+                    io.raggedSwaKVPageTable.dataPointer<int32_t>() + 2 * row * table.maxPagesPerSeq() + 1,
+                    io.raggedSwaKVPageTable.dataPointer<int32_t>() + (2 * row + 1) * table.maxPagesPerSeq() + 1,
+                    io.pastLengths.dataPointer<int32_t>() + row,
+                    io.attentionSequenceLengths.dataPointer<int32_t>() + row,
+                    io.queryLengths.dataPointer<int32_t>() + row,
+                    io.positions.dataPointer<int32_t>() + row * queryWidth};
+                for (size_t field = 0; field < sources.size(); ++field)
+                {
+                    CUDA_CHECK(cudaMemcpyAsync(
+                        values + row * 6 + field, sources[field], sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
+                }
+            }
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            return std::vector<int32_t>(values, values + 12);
+        };
+        for (std::array<int32_t, 2> const pages : {std::array<int32_t, 2>{3, 7}, std::array<int32_t, 2>{11, 13}})
+        {
+            table.setEntry(0, 1, pages[0]);
+            table.setEntry(1, 1, pages[1]);
+            table.uploadDirty(stream);
+            decoder_utils::prepareSpecCacheBindings(io, *resources, cfg, 0, positions, lengths, &validCounts,
+                &residents, 2, 35, ExecutionPhase::kSpecTargetVerify, stream);
+            EXPECT_EQ(readBindings(35),
+                (std::vector<int32_t>{
+                    pages[1], pages[1] + 64, 255, 290, 33, 255, pages[0], pages[0] + 64, 255, 290, 33, 255}));
+            decoder_utils::prepareSharedTargetCacheBindings(
+                io, *resources, cfg, {255, 255}, residents, 2, assistantMetadata, stream);
+            EXPECT_EQ(readBindings(1),
+                (std::vector<int32_t>{
+                    pages[1], pages[1] + 64, 255, 255, 1, 254, pages[0], pages[0] + 64, 255, 255, 1, 254}));
+        }
+    }
+    CUDA_CHECK(cudaStreamDestroy(stream));
 }
 
 // Given an engine config with a prefill and a decode skip-softmax table, When ragged bindings are prepared for an

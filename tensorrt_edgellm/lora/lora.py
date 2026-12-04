@@ -13,14 +13,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ast
 import json
 import logging
 import os
 import shutil
 import time
+import typing
 from collections import namedtuple
 from pathlib import Path
-from typing import Tuple
 
 import numpy as np
 import onnx
@@ -34,7 +35,15 @@ from .phi4mm_utils import load_phi4mm_model
 
 logger = logging.getLogger(__name__)
 
-GEMMInfo = namedtuple("GEMMInfo", ["input", "output", "name", "weight_shape"])
+# ``parts`` lists ``(gemm_name, out_features)`` per adapter module when one GEMM
+# computes several adapter targets (fused QKV); ``None`` means one module.
+GEMMInfo = namedtuple("GEMMInfo",
+                      ["input", "output", "name", "weight_shape", "parts"],
+                      defaults=(None, ))
+
+_NAME_SCOPES_KEY = "pkg.torch.onnx.name_scopes"
+_FUSED_QKV_SUFFIX = ".qkv_proj_fused"
+_QKV_PROJ_NAMES = ("q_proj", "k_proj", "v_proj")
 
 
 def _find_matmul_node(quantize_linear_node: gs.Node) -> gs.Node:
@@ -150,6 +159,35 @@ def _synth_gemm_name(stem: str, fallback: str) -> str:
     runtime will then drop the binding by name mismatch rather than wire
     a silent garbage tensor."""
     return ("/" + stem.replace(".", "/") + "/MatMul") if stem else fallback
+
+
+def _gemm_stem(gemm_name: str) -> str:
+    """Inverse of ``_synth_gemm_name``: the module path a GEMM name encodes."""
+    return gemm_name.replace("/", ".").rsplit(".", 1)[0][1:]
+
+
+def _module_scopes(model: onnx.ModelProto) -> typing.Dict[str, str]:
+    """Map each node name to the innermost ``_model.<...>`` module scope the
+    dynamo exporter records in node metadata. FP16 linear weights are folded
+    into anonymous constants (``val_N``), so this scope is the only place the
+    module path of an FP16 MatMul survives."""
+    scopes = {}
+    for node in model.graph.node:
+        for prop in node.metadata_props:
+            if prop.key != _NAME_SCOPES_KEY:
+                continue
+            try:
+                names = ast.literal_eval(prop.value)
+            except (ValueError, SyntaxError):
+                break
+            modules = [
+                name for name in names
+                if isinstance(name, str) and name.startswith("_model.")
+            ]
+            if modules:
+                scopes[node.name] = modules[-1][len("_model."):]
+            break
+    return scopes
 
 
 def _stem_from_weight_init(linear_node: gs.Node) -> str:
@@ -319,10 +357,15 @@ def _match_mxfp8_gemm(graph: gs.Graph):
     return mxfp8_gemm_infos
 
 
-def _match_fp16_gemm(graph: gs.Graph):
+def _match_fp16_gemm(graph: gs.Graph,
+                     module_scopes: typing.Optional[typing.Dict[str,
+                                                                str]] = None):
     """
-    Match FP16 MatMul and Gemm nodes in the graph.
+    Match FP16 MatMul and Gemm nodes in the graph. ``module_scopes`` (from
+    ``_module_scopes``) names linear ops whose weight initializer carries no
+    module path.
     """
+    module_scopes = module_scopes or {}
     fp16_gemm_infos = []
     fp16_gemm_nodes = [
         node for node in graph.nodes if node.op in ("MatMul", "Gemm")
@@ -339,12 +382,14 @@ def _match_fp16_gemm(graph: gs.Graph):
                 continue
             if int(attrs.get("transB", 0)) != 0:
                 weight_shape = (weight_shape[1], weight_shape[0])
-            stem = _stem_from_init_name(node.inputs[1].name)
+            stem = (_stem_from_init_name(node.inputs[1].name)
+                    or module_scopes.get(node.name, ""))
             if not stem:
                 continue
             name = _synth_gemm_name(stem, node.name)
         else:
-            name = node.name
+            name = _synth_gemm_name(module_scopes.get(node.name, ""),
+                                    node.name)
         gemm_info = GEMMInfo(input=input_node,
                              output=node.outputs[0],
                              name=name,
@@ -353,7 +398,9 @@ def _match_fp16_gemm(graph: gs.Graph):
     return fp16_gemm_infos
 
 
-def _match_gemm_infos(graph: gs.Graph):
+def _match_gemm_infos(graph: gs.Graph,
+                      module_scopes: typing.Optional[typing.Dict[str,
+                                                                 str]] = None):
     """
     Match all GEMM nodes in the graph.
     """
@@ -363,12 +410,60 @@ def _match_gemm_infos(graph: gs.Graph):
     gemm_infos.extend(_match_nvfp4_a16_gemm(graph))
     gemm_infos.extend(_match_int4_gemm(graph))
     gemm_infos.extend(_match_mxfp8_gemm(graph))
-    gemm_infos.extend(_match_fp16_gemm(graph))
+    gemm_infos.extend(_match_fp16_gemm(graph, module_scopes))
     return gemm_infos
 
 
+def _qkv_out_features(
+        onnx_dir: str) -> typing.Optional[typing.Tuple[int, int, int]]:
+    """Q, K and V output widths of a fused QKV GEMM, from the exported
+    ``config.json``; ``None`` when the config does not describe them."""
+    config_path = os.path.join(onnx_dir, "config.json")
+    if not os.path.isfile(config_path):
+        return None
+    with open(config_path) as f:
+        config = json.load(f)
+    try:
+        heads = int(config["num_attention_heads"])
+        kv_heads = int(config.get("num_key_value_heads", heads))
+        head_dim = config.get("head_dim")
+        head_dim = int(
+            head_dim if head_dim is not None else int(config["hidden_size"]) //
+            heads)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return heads * head_dim, kv_heads * head_dim, kv_heads * head_dim
+
+
+def _expand_fused_qkv(gemm_infos, onnx_dir: str):
+    """Give each fused QKV GEMM one LoRA part per adapter target (``q_proj``,
+    ``k_proj``, ``v_proj``), concatenated in the order the exporter fused the
+    weights, so adapters trained on separate projections bind by name.
+
+    Raises ValueError when config.json Q/K/V widths do not match the fused
+    GEMM width (the adapter cannot be bound unambiguously)."""
+    widths = None
+    expanded = []
+    for info in gemm_infos:
+        if not _gemm_stem(info.name).endswith(_FUSED_QKV_SUFFIX):
+            expanded.append(info)
+            continue
+        widths = widths or _qkv_out_features(onnx_dir)
+        if widths is None or sum(widths) != info.weight_shape[1]:
+            raise ValueError(
+                f"Cannot bind LoRA to fused QKV {info.name}: config.json in "
+                f"{onnx_dir} gives Q/K/V widths {widths}, and the fused output "
+                f"width is {info.weight_shape[1]}. Re-export with separate "
+                f"q_proj/k_proj/v_proj or fix config.json.")
+        attn = _gemm_stem(info.name)[:-len(_FUSED_QKV_SUFFIX)]
+        parts = tuple((_synth_gemm_name(f"{attn}.{proj}", info.name), width)
+                      for proj, width in zip(_QKV_PROJ_NAMES, widths))
+        expanded.append(info._replace(parts=parts))
+    return expanded
+
+
 # Helper functions for LoRA weight processing
-def _load_adapter_config(config_path: str) -> Tuple[float, int]:
+def _load_adapter_config(config_path: str) -> typing.Tuple[float, int]:
     """
     Load adapter config and return lora_alpha and r values.
 
@@ -485,45 +580,59 @@ def insert_lora_and_save(onnx_dir: str):
     logger.info("Inserting dynamic LoRA patterns")
     # Track all GEMM nodes that need LoRA
     gemm_infos = [
-        gemm_info for gemm_info in _match_gemm_infos(graph)
+        gemm_info
+        for gemm_info in _match_gemm_infos(graph, _module_scopes(onnx_model))
         if "lm_head" not in gemm_info.name
     ]
     if not gemm_infos:
         raise ValueError(
             "LoRA insertion found no eligible linear layers in model.onnx; "
             "expected a supported MatMul, Gemm, or quantized GEMM node")
+    gemm_infos = _expand_fused_qkv(gemm_infos, onnx_dir)
 
     # Insert LoRA patterns for each GEMM
     for gemm_info in gemm_infos:
         input_tensor = gemm_info.input
         output_tensor = gemm_info.output
         gemm_name = gemm_info.name
-        weight_shape = gemm_info.weight_shape
-        k, n = weight_shape
-        # Create dynamic input tensors for LoRA weights
-        gemm_name_for_lora = gemm_name.replace("/", ".").rsplit(".", 1)[0][1:]
+        k, n = gemm_info.weight_shape
+        lora_outs = []
+        for part_name, part_n in (gemm_info.parts or ((gemm_name, n), )):
+            # Create dynamic input tensors for LoRA weights
+            stem = _gemm_stem(part_name)
+            lora_a = gs.Variable(f"{stem}.lora_A.weight",
+                                 dtype=np.float16,
+                                 shape=[k, f"{stem}.rank"])
+            lora_b = gs.Variable(f"{stem}.lora_B.weight",
+                                 dtype=np.float16,
+                                 shape=[f"{stem}.rank", part_n])
+            graph.inputs.extend([lora_a, lora_b])
 
-        lora_a = gs.Variable(f"{gemm_name_for_lora}.lora_A.weight",
-                             dtype=np.float16,
-                             shape=[k, f"{gemm_name_for_lora}.rank"])
-        lora_b = gs.Variable(f"{gemm_name_for_lora}.lora_B.weight",
-                             dtype=np.float16,
-                             shape=[f"{gemm_name_for_lora}.rank", n])
-        graph.inputs.extend([lora_a, lora_b])
+            # First MatMul: input @ lora_A
+            lora_mid = gs.Variable(f"{part_name}/lora_mid", dtype=np.float16)
+            graph.layer(name=f"{part_name}/lora_matmul_A",
+                        op="MatMul",
+                        inputs=[input_tensor, lora_a],
+                        outputs=[lora_mid])
 
-        # First MatMul: input @ lora_A
-        lora_mid = gs.Variable(f"{gemm_name}/lora_mid", dtype=np.float16)
-        graph.layer(name=f"{gemm_name}/lora_matmul_A",
-                    op="MatMul",
-                    inputs=[input_tensor, lora_a],
-                    outputs=[lora_mid])
+            # Second MatMul: (input @ lora_A) @ lora_B
+            part_out = gs.Variable(f"{part_name}/lora_gemm_out",
+                                   dtype=np.float16)
+            graph.layer(name=f"{part_name}/lora_matmul_B",
+                        op="MatMul",
+                        inputs=[lora_mid, lora_b],
+                        outputs=[part_out])
+            lora_outs.append(part_out)
 
-        # Second MatMul: (input @ lora_A) @ lora_B
-        lora_out = gs.Variable(f"{gemm_name}/lora_gemm_out", dtype=np.float16)
-        graph.layer(name=f"{gemm_name}/lora_matmul_B",
-                    op="MatMul",
-                    inputs=[lora_mid, lora_b],
-                    outputs=[lora_out])
+        lora_out = lora_outs[0]
+        if len(lora_outs) > 1:
+            lora_out = gs.Variable(f"{gemm_name}/lora_gemm_out",
+                                   dtype=np.float16)
+            graph.layer(name=f"{gemm_name}/lora_concat",
+                        op="Concat",
+                        attrs={"axis": -1},
+                        inputs=lora_outs,
+                        outputs=[lora_out])
 
         # Add LoRA output to original output
         final_output = gs.Variable(f"{gemm_name}/lora_add_output",

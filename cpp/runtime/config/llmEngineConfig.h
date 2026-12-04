@@ -17,12 +17,13 @@
 
 #pragma once
 
+#include "common/tensor.h"
 #include "runtime/config/inferenceDims.h"
 #include "runtime/embedding/pleTable.h"
+#include "runtime/fixedSizeStateManager.h"
 #include "runtime/hybridCacheManager.h"
 #include "runtime/kvCacheManager.h"
 #include "runtime/llmRuntimeUtils.h"
-#include "runtime/recurrentStateManager.h"
 
 #include <array>
 #include <cstdint>
@@ -115,7 +116,7 @@ struct LayerSpec
     //! LOCAL attention index donating this layer's KV, or -1 when it owns its own.
     int32_t kvSharingDonor{-1};
     //! Per-slot states this layer carries, at most one per kind. Each `shape` is one slot's row:
-    //! the pool prepends its own slot count (see `RecurrentStateManager`).
+    //! the pool prepends its own slot count (see `FixedSizeStateManager`).
     std::vector<StateSpec> states{};
 
     bool isAttention() const noexcept
@@ -123,7 +124,7 @@ struct LayerSpec
         return kv.has_value();
     }
 
-    //! Carries mixer state, i.e. a state other than `kNgramConv`.
+    //! Carries GDN or Mamba2 mixer state, independently of convolution history.
     bool isRecurrent() const noexcept;
 
     //! The state of the given lineage, or nullptr when this layer declares none.
@@ -278,11 +279,13 @@ struct LLMEngineConfig
     bool useVisionBidirectionalAttention{false};
 
     // --- Hybrid model (Mamba/GDN) state dimensions ---
-    int32_t numLinearAttnLayers{0};     //!< Number of linear attention / recurrent layers
-    int32_t recurrentStateNumHeads{0};  //!< Recurrent state heads (hv for GDN, mamba_num_heads for Mamba)
-    int32_t recurrentStateHeadDim{0};   //!< Recurrent state head dimension
-    int32_t recurrentStateSize{0};      //!< Recurrent state dimension (v for GDN, dstate for Mamba)
-    int32_t recurrentStateNumGroups{0}; //!< Mamba B/C group count (spec-verify replay-B extent; 0 for GDN)
+    int32_t numConvOnlyLayers{0};                //!< Standalone conv layers, excluding Mamba/GDN
+    std::vector<StateSpec> convOnlyStateSpecs{}; //!< Absolute-layer ordered standalone state
+    int32_t numLinearAttnLayers{0};              //!< Number of linear attention / recurrent layers
+    int32_t recurrentStateNumHeads{0};           //!< Recurrent state heads (hv for GDN, mamba_num_heads for Mamba)
+    int32_t recurrentStateHeadDim{0};            //!< Recurrent state head dimension
+    int32_t recurrentStateSize{0};               //!< Recurrent state dimension (v for GDN, dstate for Mamba)
+    int32_t recurrentStateNumGroups{0};          //!< Mamba B/C group count (spec-verify replay-B extent; 0 for GDN)
     //! Selects Mamba factorized replay storage, parsed from `recurrent_spec_verify_mode`
     //! ("replay" → true, "snapshot"/absent → false).
     bool recurrentSpecVerifyUsesReplay{false};
@@ -378,27 +381,18 @@ struct LLMEngineConfig
 
     // --- Per-layer type routing (hybrid cache) ---
 
-    //! Absolute decoder-layer -> attention|mamba. Populated either from the
-    //! canonical `layer_types` field in config.json or by broadcasting scalar
-    //! `numAttentionLayers`/`numLinearAttnLayers` for back-compat. Size equals
-    //! the number of stateful decoder layers (mlp/moe excluded on the Python
-    //! side).
-    std::vector<HybridCacheManager::LayerType> layerTypes{};
-
-    //! Per-layer stateful components, dense over num_hidden_layers, absolutely indexed
-    //! (`layers[i].absLayerIdx == i`). Restates the `layerTypes` / `kvLayerConfigs` / `kvSharingDonors`
-    //! arrays and the global recurrent/n-gram geometry in one table, so a consumer can iterate a layer's
-    //! states without knowing which mixer produced them. Empty when derivation cannot recover absolute
-    //! indices (e.g. a compact-indexed `layer_types` that drops mlp/moe layers).
+    //! Per-layer stateful components, dense and absolutely indexed. The single source of truth for
+    //! per-layer KV and recurrent state geometry, from which the compact routing the hybrid cache
+    //! manager indexes and the `kvLayerConfigs` / `kvSharingDonors` arrays are projected.
     std::vector<LayerSpec> layers{};
 
-    //! Per-attention-layer KV config. Size equals the attention count in
-    //! `layerTypes`. Indexed by LOCAL attention-layer index (0..numAttn-1),
-    //! NOT absolute decoder-layer index.
+    //! Per-attention-layer KV config. Size equals the attention-layer count.
+    //! Indexed by LOCAL attention-layer index (0..numAttn-1), NOT absolute
+    //! decoder-layer index.
     std::vector<KVLayerConfig> kvLayerConfigs{};
 
-    //! Per-attention-layer KV sharing donor index. Size equals the attention count
-    //! in `layerTypes`. Value of -1 means the layer owns its own KV cache (normal).
+    //! Per-attention-layer KV sharing donor index. Size equals the attention-layer count.
+    //! Value of -1 means the layer owns its own KV cache (normal).
     //! A value >= 0 means this layer shares the KV cache from the donor attention
     //! layer at that LOCAL index (the donor's cache is bound to this layer's KV input).
     //! Used for Gemma4's KV sharing where the last N layers reuse a donor's cache.
@@ -521,8 +515,9 @@ LLMEngineConfig parseEngineConfig(std::filesystem::path const& configPath, std::
 //!
 //! The draft config carries a reduced field set (no `builder_config.spec_base`,
 //! its own `draft_vocab_size`). `max_spec_draft_tokens` is required and is
-//! parsed into `cfg.maxSpecDraftTokens`; `cfg.maxSpecVerifyTokens` stays at 0 on
-//! the draft side. `isSpecDecodeBase` is left false because this is the
+//! parsed into `cfg.maxSpecDraftTokens`. Independent drafts leave `cfg.maxSpecVerifyTokens`
+//! at 0; bounded shared-KV assistants preserve the target's verification reservation.
+//! `isSpecDecodeBase` is left false because this is the
 //! draft — not the base — engine. Cross-engine fields (`draftHiddenSize`,
 //! `baseOutputHiddenDim`) are not stored on `LLMEngineConfig`; they are
 //! derived in `createDeploymentConfig` and live on `DeploymentConfig::specConfig`.
@@ -538,14 +533,74 @@ std::string formatEngineConfig(LLMEngineConfig const& config);
 bool isCachedBlockDraftBase(LLMEngineConfig const& config) noexcept;
 bool isCachedBlockDraftDraft(LLMEngineConfig const& config) noexcept;
 
-//! Cross-check an engine's KV / recurrent / conv binding dtypes against their
-//! parsed-config counterparts. The parsed config is the source of truth; this
-//! raises a runtime_error with an actionable message on any mismatch.
+//! The end of an optimization profile that ModelView::profileShape() reads.
+enum class ProfileCorner : uint8_t
+{
+    kMIN,
+    kOPT,
+    kMAX,
+};
+
+//! The model queries the startup validators make. A model without optimization profiles reports none, and the
+//! profile checks then check nothing.
+class ModelView
+{
+public:
+    virtual ~ModelView() = default;
+
+    virtual int32_t getNumIOTensors() const = 0;
+    virtual char const* getIOTensorName(int32_t index) const = 0;
+    virtual bool hasIOTensor(char const* name) const = 0;
+    virtual bool isInput(char const* name) const = 0;
+    virtual DataType getBindingDataType(char const* name) const = 0;
+    //! Also answers for outputs, whose static dimensions no profile records.
+    virtual std::optional<Coords> declaredShape(char const* name) const = 0;
+
+    virtual bool hasProfiles() const noexcept
+    {
+        return false;
+    }
+
+    virtual int32_t numProfiles() const
+    {
+        return 0;
+    }
+
+    //! Called only for a profile index below numProfiles().
+    virtual Coords profileShape([[maybe_unused]] char const* name, [[maybe_unused]] int32_t profileIndex,
+        [[maybe_unused]] ProfileCorner corner) const
+    {
+        return {};
+    }
+};
+
+//! ModelView over the EngineExecutor interface, which reports no optimization profiles.
+class ExecutorModelView final : public ModelView
+{
+public:
+    explicit ExecutorModelView(EngineExecutor const& executor) noexcept;
+
+    int32_t getNumIOTensors() const override;
+    char const* getIOTensorName(int32_t index) const override;
+    bool hasIOTensor(char const* name) const override;
+    bool isInput(char const* name) const override;
+    DataType getBindingDataType(char const* name) const override;
+    std::optional<Coords> declaredShape(char const* name) const override;
+
+private:
+    EngineExecutor const& mExecutor;
+};
+
+//! Cross-check a model's bindings, data types and, when it has them, optimization profiles against the parsed config.
+//! The parsed config is the source of truth.
 //!
-//! @param config  Parsed `LLMEngineConfig` (from `parseEngineConfig` or similar).
-//! @param executor Engine whose binding dtypes should match.
+//! @param config Parsed `LLMEngineConfig` (from `parseEngineConfig` or similar).
+//! @param model Model whose bindings and profiles must match the config.
 //! @param engineLabel Short label ("base" / "draft") used in error messages.
-//! @throws std::runtime_error on any KV / recurrent / conv dtype mismatch.
+//! @throws std::runtime_error with an actionable message on any mismatch.
+void validateAgainstModel(LLMEngineConfig const& config, ModelView const& model, char const* engineLabel);
+
+//! validateAgainstModel() through the EngineExecutor interface, which has no optimization profiles.
 void validateAgainstEngine(LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel);
 
 } // namespace rt

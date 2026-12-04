@@ -180,8 +180,8 @@ TEST_F(JumpForwardRuntimeTest, ChunkStepLeavesTheSameStateAsOneForwardPerToken)
     EXPECT_EQ(on.forwards, 5U);
 }
 
-// Given a batch of a jump-forward sequence and a free one, where the jump sequence is cancelled as soon as its
-//      forced letters are appended, so the next step finds it finished with its pending run still without KV
+// Given a batch of a jump-forward sequence and a free one, where the jump sequence is cancelled during the step that
+//      appends its forced letters, so the next step finds it finished with its pending run still without KV
 // When that step runs
 // Then the catch-up step still feeds the cancelled slot's run beside the free slot's token, the cancelled slot
 //      leaves with what it had, and the free slot decodes exactly what it decodes alone
@@ -198,15 +198,17 @@ TEST_F(JumpForwardRuntimeTest, ACancelledSlotWithAPendingRunIsCaughtUpAndEvicted
     batch.requests[0].guidedDecoding = rt::GuidedDecodingParams{rt::GuideType::kRegex, "hello", /*jumpForward=*/true};
     std::shared_ptr<rt::StreamChannel> const channel = rt::StreamChannel::create();
     batch.streamChannels = {channel, nullptr};
-    batch.onTokenGenerated = [&channel](rt::TokenCallbackInfo const& info) {
-        if (info.batchIdx == 0 && info.tokenId == kO)
-        {
-            channel->cancel();
-        }
-    };
     auto engine = makeFakeEngine();
     FakeEngineExecutor* const fake = engine.get();
     fake->recordBinding(binding_names::kQueryLengths);
+    // The prefill is the first forward; the second samples "e" and appends the forced "llo". A cancel during it lands
+    // at the next step's top, where one right after "o" would.
+    fake->beforeForward([fake, &channel]() {
+        if (fake->forwardsRun() == 1)
+        {
+            channel->cancel();
+        }
+    });
     auto runtime = makeRuntime(makeVanillaArtifacts(mModelDir, std::move(engine), mStream));
     rt::LLMGenerationResponse batched;
     ASSERT_TRUE(runtime.handleRequest(batch, batched, mStream));

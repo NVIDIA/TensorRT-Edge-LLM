@@ -46,6 +46,12 @@ static constexpr int min_thread_n = 64;
 static constexpr int min_thread_k = 64;
 static constexpr int max_thread_n = 256;
 
+// A dense projection with at most this many output and input features gets one block per output tile instead of a
+// grid that fills the device: its few tiles would each be split across many blocks, and so short a K gains no speed
+// from it.
+static constexpr int max_unsplit_n = 1024;
+static constexpr int max_unsplit_k = 4096;
+
 static constexpr int tile_size = 16;
 static constexpr int max_par = 16;
 

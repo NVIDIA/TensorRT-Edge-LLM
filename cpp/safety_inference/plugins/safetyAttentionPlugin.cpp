@@ -219,9 +219,9 @@ public:
         auto aligned = [](void const* pointer, uintptr_t alignment) {
             return reinterpret_cast<uintptr_t>(pointer) % alignment == 0;
         };
-        if (!aligned(workspace, 256) || !aligned(outputs[0], 16) || (!visual && !aligned(outputs[1], 16)))
+        if (!aligned(outputs[0], 16) || (!visual && !aligned(outputs[1], 16)))
         {
-            return reject("Unaligned Safety attention workspace or output");
+            return reject("Unaligned Safety attention output");
         }
         for (int32_t i = 0; i < inputCount; ++i)
         {

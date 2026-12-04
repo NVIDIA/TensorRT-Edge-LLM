@@ -102,6 +102,13 @@ void validateRecurrentVerifyMetadataBindings(DeploymentConfig const& deployment,
 
 void ModelArtifacts::validateDeploymentOptions(DeploymentOptions const& options) const
 {
+    DeploymentConfig selected = deployment;
+    selected.selectSwaKVCacheMode(options.contextCacheConfig.enabled, options.requiresSeatedAdmission);
+    ELLM_CHECK(selected.base.usesBoundedSwaKVCache() == deployment.base.usesBoundedSwaKVCache()
+            && (!deployment.draft.has_value()
+                || selected.draft->usesBoundedSwaKVCache() == deployment.draft->usesBoundedSwaKVCache()),
+        "Runtime admission policy requires different SWA KV storage than the loaded executors; reload ModelArtifacts "
+        "with matching requiresSeatedAdmission and context-cache options.");
     ELLM_CHECK(!options.offloadEmbedding || embedding.table.getDeviceType() == DeviceType::kCPU,
         "--offloadEmbedding requires a host-backed embedding artifact; checkpoint-only embeddings are not offloaded.");
     auto const normalizePath = [](std::filesystem::path const& path) {
@@ -142,7 +149,7 @@ ModelArtifacts ModelArtifacts::loadFromEngineDir(std::filesystem::path const& en
     std::optional<SpecDecodeDraftingConfig> const& draftingConfig, std::filesystem::path const& checkpointDir,
     std::filesystem::path const& draftCheckpointDir, bool contextReuseEnabled, cudaStream_t stream,
     std::optional<std::filesystem::path> const& runtimeCachePath, bool offloadEmbedding,
-    std::function<void()> const& checkCancelled)
+    std::function<void()> const& checkCancelled, bool requiresSeatedAdmission)
 {
     ModelArtifacts artifacts;
     artifacts.checkpointDir = checkpointDir;
@@ -170,7 +177,7 @@ ModelArtifacts ModelArtifacts::loadFromEngineDir(std::filesystem::path const& en
     artifacts.deployment = createDeploymentConfig(baseConfigPath, draftConfigPath, draftingConfig);
     // EngineExecutor captures the active KV-pool geometry in its tensor registry.
     // Select the immutable runtime policy before constructing that registry.
-    artifacts.deployment.selectSwaKVCacheMode(contextReuseEnabled);
+    artifacts.deployment.selectSwaKVCacheMode(contextReuseEnabled, requiresSeatedAdmission);
     artifacts.deployment.runtimeCachePath = runtimeCachePath;
     if (draftingConfig.has_value() && artifacts.deployment.specDecodeMode() == SpecDecodeMode::kMTP)
     {
@@ -205,7 +212,7 @@ ModelArtifacts ModelArtifacts::loadFromEngineDir(std::filesystem::path const& en
     LOG_INFO("Base EngineExecutor successfully loaded from %s.", baseEnginePath.c_str());
 
     artifacts.weights.validateAgainstEngine(*artifacts.baseExecutor, "base");
-    validateAgainstEngine(artifacts.deployment.base, *artifacts.baseExecutor, "base");
+    artifacts.baseExecutor->certify(artifacts.deployment.base, "base");
     validateRecurrentVerifyMetadataBindings(artifacts.deployment, *artifacts.baseExecutor);
 
     // Validate the draft engine ABI before its sidecar geometry is used to allocate physical cache resources.

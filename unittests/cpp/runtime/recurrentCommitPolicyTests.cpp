@@ -23,7 +23,6 @@
 #include "common/cudaMacros.h"
 #include "runtime/config/inferenceDims.h"
 #include "runtime/exec/tensorRegistry.h"
-#include "runtime/mambaCacheManager.h"
 
 #include "kernels/gdnKernels/gdnTreeChunkKernels.h"
 
@@ -474,29 +473,13 @@ void expectStashSizedToVerifyRows(Tensor& stash, Config const& cfg, std::functio
 } // namespace
 
 // Given the deployed GDN geometry at the largest verify tree and batch
-// When the cache manager and the GDN commit policy allocate their chunk-verify stash
+// When the GDN commit policy allocates its chunk-verify stash
 // Then each layer's buffer holds exactly maxBatch rows of gdnTreeVerifyRowBytes plus per-node word rounding, instead
 // of a full recurrent state per verify node, and still fits the rows of a smaller active shape after a reshape
 TEST(RecurrentCommitPolicyTests, GdnChunkVerifyStashIsSizedToTheVerifyRows)
 {
     cudaStream_t stream{};
     Config const cfg = makeChunkVerifyGdnConfig();
-
-    MambaCacheManager::Config mgrCfg{};
-    mgrCfg.numRecurrentLayers = cfg.numRecurrentLayers;
-    mgrCfg.maxBatchSize = cfg.maxBatchSize;
-    mgrCfg.recurrentStateNumHeads = cfg.recurrentStateNumHeads;
-    mgrCfg.recurrentStateHeadDim = cfg.recurrentStateHeadDim;
-    mgrCfg.recurrentStateSize = cfg.recurrentStateSize;
-    mgrCfg.convDim = cfg.convDim;
-    mgrCfg.convKernel = cfg.convKernel;
-    mgrCfg.maxIntermediateSeqLen = cfg.maxIntermediateSeqLen;
-    mgrCfg.recurrentStateType = cfg.recurrentStateType;
-    mgrCfg.convStateType = cfg.convStateType;
-    MambaCacheManager mgr(mgrCfg, stream);
-    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
-    expectStashSizedToVerifyRows(mgr.getIntermediateRecurrentState(0), cfg,
-        [&](int32_t batch, int32_t nodes) { mgr.reshapeIntermediateStates(batch, nodes); });
 
     std::vector<Tensor> liveRecurrent = makeSlabs(cfg.numRecurrentLayers);
     std::vector<Tensor> liveConv = makeSlabs(cfg.numRecurrentLayers);

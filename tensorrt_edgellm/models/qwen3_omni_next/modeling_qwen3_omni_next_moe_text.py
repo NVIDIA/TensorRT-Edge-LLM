@@ -29,14 +29,14 @@ on top of the Qwen3.5-MoE backbone (:class:`Qwen3_5MoeCausalLM`):
    used by the dense Qwen3-Omni Thinker
    (:class:`...qwen3_omni.modeling_qwen3_omni_text.Qwen3OmniDenseTransformer`).
 2. Expose that tensor as a second ``hidden_states`` ONNX output via
-   ``emit_hidden_states = True`` so the C++ TTS runtime can forward it to
-   the Talker's input projection.
+   ``emit_hidden_states = True``; the thinker stage publishes it on its
+   ``accept_hidden`` port for the talker stage's input projection.
 3. Reuse :class:`Qwen3_5MoeBackbone`'s layer stack — ``Qwen3_5SparseMoeBlock``
    already wires the routed-expert NVFP4/INT4 plugin branching and the
    ``shared_expert`` + ``shared_expert_gate`` add.
 
-Dense path (``modeling_qwen3_omni_next_text.py`` /
-:class:`Qwen3OmniNextLanguageModel`) is unchanged.
+The dense Thinker (``modeling_qwen3_omni_next_text.py`` /
+:class:`Qwen3OmniNextLanguageModel`) carries the same hook.
 """
 
 import logging

@@ -24,6 +24,7 @@
 #include "runtime/state/contextCache/blockHash.h"
 #include "runtime/state/residentSlotPool.h"
 #include "runtime/streaming.h"
+#include "sampler/penaltyKernels.h"
 #include "sampler/sampling.h"
 
 #include <algorithm>
@@ -136,6 +137,9 @@ struct SlotSeed
 
     //! Sparse output-vocab bias for this slot; empty for none.
     std::unordered_map<int32_t, float> logitBias;
+
+    //! This sequence's presence, frequency and repetition penalties.
+    PenaltyParams penalty{};
 
     //! Token delivery for this slot; null opts out of streaming.
     std::shared_ptr<StreamChannel> channel;
@@ -310,6 +314,9 @@ struct DecodingInferenceContext
     bool hasLogitBias{false};      //!< True when any active slot has logit bias entries
     bool logitBiasGpuDirty{false}; //!< True when CPU-side bias state must be uploaded to GPU
 
+    std::vector<PenaltyParams> penaltyParams; //!< Per-slot presence, frequency and repetition penalties
+    bool hasPenalty{false};                   //!< True when some active slot has a non-default penalty
+
     //! True when at least one slot compiled a grammar; gates all per-step guided work. The
     //! matchers live in the runtime-owned GuidedDecoder under this same slot numbering.
     bool hasGuidedDecoding{false};
@@ -334,10 +341,6 @@ struct DecodingInferenceContext
     bool speculativeDraftPrefillComplete{false};
     //! Hybrid+spec boundary-replay tail length for the two-chunk prefill (0 = single-chunk). Carried from the request.
     int32_t contextCacheReplayTailLength{0};
-
-    //! Optional per-token callback invoked after each accepted token update.
-    std::optional<TokenCallback> onTokenGenerated;
-    std::vector<int32_t> callbackEmittedTokenCounts; //!< Per-slot count of tokenIds already sent to callback.
 
     //! Optional callback used by speculative decoders to stop appending accepted tokens.
     std::function<bool(int32_t, int32_t)> shouldStopAfterAcceptedToken;

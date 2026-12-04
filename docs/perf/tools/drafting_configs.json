@@ -1,0 +1,152 @@
+{
+ "serving|Qwen3-8B-dflash": {
+  "draft_step": 1,
+  "top_k": 8,
+  "verify_tokens": 64
+ },
+ "serving|Qwen3-8B-dflash_ddtree": {
+  "draft_step": 1,
+  "top_k": 8,
+  "verify_tokens": 64
+ },
+ "serving|Qwen3-8B-domino": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 60
+ },
+ "serving|Qwen3-8B-domino_ddtree": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 60
+ },
+ "serving|Qwen3-8B-dspark": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "serving|Qwen3-8B-dspark_ddtree": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "serving|Qwen3-8B-eagle3": {
+  "draft_step": 6,
+  "top_k": 10,
+  "verify_tokens": 60
+ },
+ "serving|Qwen3-8B-jetspec": {
+  "draft_step": 1,
+  "top_k": 8,
+  "verify_tokens": 64
+ },
+ "serving|Qwen3.8-27B-dflash2": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "serving|Qwen3.8-27B-dflash2_ddtree": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "serving|Qwen3.8-27B-dspark": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "serving|Qwen3.8-27B-dspark_ddtree": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "serving|Qwen3.8-27B-eagle4": {
+  "draft_step": 12,
+  "top_k": 4,
+  "verify_tokens": 16
+ },
+ "serving|Qwen3.8-27B-mtp": {
+  "draft_step": 6,
+  "top_k": 4,
+  "verify_tokens": 16
+ },
+ "serving|Qwen3.8-27B-mtp_ddtree": {
+  "draft_step": 6,
+  "top_k": 4,
+  "verify_tokens": 16
+ },
+ "specdec|Qwen3-8B-DFLASH": {
+  "draft_step": 1,
+  "top_k": 1,
+  "verify_tokens": 16
+ },
+ "specdec|Qwen3-8B-DFLASH-DDTREE": {
+  "draft_step": 1,
+  "top_k": 8,
+  "verify_tokens": 64
+ },
+ "specdec|Qwen3-8B-DOMINO": {
+  "draft_step": 1,
+  "top_k": 1,
+  "verify_tokens": 16
+ },
+ "specdec|Qwen3-8B-DOMINO-DDTREE": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 60
+ },
+ "specdec|Qwen3-8B-DSPARK": {
+  "draft_step": 1,
+  "top_k": 1,
+  "verify_tokens": 8
+ },
+ "specdec|Qwen3-8B-DSPARK-DDTREE": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "specdec|Qwen3-8B-EAGLE3": {
+  "draft_step": 6,
+  "top_k": 10,
+  "verify_tokens": 60
+ },
+ "specdec|Qwen3-8B-JETSPEC": {
+  "draft_step": 1,
+  "top_k": 8,
+  "verify_tokens": 64
+ },
+ "specdec|Qwen3.8-27B-DFLASH2": {
+  "draft_step": 1,
+  "top_k": 1,
+  "verify_tokens": 8
+ },
+ "specdec|Qwen3.8-27B-DFLASH2-DDTREE": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "specdec|Qwen3.8-27B-DSPARK": {
+  "draft_step": 1,
+  "top_k": 1,
+  "verify_tokens": 8
+ },
+ "specdec|Qwen3.8-27B-DSPARK-DDTREE": {
+  "draft_step": 1,
+  "top_k": 4,
+  "verify_tokens": 32
+ },
+ "specdec|Qwen3.8-27B-EAGLE4": {
+  "draft_step": 12,
+  "top_k": 4,
+  "verify_tokens": 16
+ },
+ "specdec|Qwen3.8-27B-MTP": {
+  "draft_step": 3,
+  "top_k": 1,
+  "verify_tokens": 4
+ },
+ "specdec|Qwen3.8-27B-MTP-DDTREE": {
+  "draft_step": 6,
+  "top_k": 4,
+  "verify_tokens": 16
+ }
+}

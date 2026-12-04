@@ -44,9 +44,6 @@ def update_talker_config(config: Dict[str, Any], root: Dict[str, Any], cfg,
     config["model"] = ("qwen3_omni_next_talker_text"
                        if cfg.num_experts > 0 else "qwen3_omni_next_talker")
     keys = (
-        "tts_pad_token_id",
-        "tts_bos_token_id",
-        "tts_eos_token_id",
         "codec_nothink_id",
         "codec_think_bos_id",
         "codec_think_eos_id",
@@ -54,7 +51,6 @@ def update_talker_config(config: Dict[str, Any], root: Dict[str, Any], cfg,
         "codec_bos_id",
         "codec_eos_token_id",
         "codec_think_id",
-        "accept_hidden_layer",
         "num_code_groups",
         "max_thinker_to_talker_mm_tokens",
         "talker_language_id",

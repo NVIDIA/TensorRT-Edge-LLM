@@ -365,7 +365,7 @@ SafetyStatus TRTSafetyGraphExecutor::capture(size_t profile) noexcept
         return fail(ErrorCode::kFAILED_INITIALIZATION, "Safety CUDA capture returned no graph");
     }
     // Safe CUDA retains the five-argument instantiation API.
-#if defined(EDGELLM_USE_SAFE_CUDA)
+#if IS_QNX_SAFE
     auto const instantiateStatus
         = cudaGraphInstantiate(&prepared.executableGraph, prepared.capturedGraph, nullptr, nullptr, 0U);
 #else

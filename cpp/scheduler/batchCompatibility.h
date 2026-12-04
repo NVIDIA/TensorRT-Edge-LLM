@@ -55,12 +55,11 @@ namespace scheduler
 //!     template alone consumes -- reasoningEffort, tools, toolChoice and parallelToolCalls (see
 //!     chat_template::ChatTemplate::optionsFrom; nothing past the tokenizer reads them);
 //!   - scheduling hints that order admission but never reach a step: priority.
-//! The per-item fields of LLMGenerationRequest::Request are per sequence by construction: stopStrings
-//! and logitBias are per-slot tables, the item's contextCacheLookupPolicy rides into its own lease,
-//! and guidedDecoding is served alone by the session (requiresExclusiveAdmission), not by this gate.
-//! Audio generation and hidden-state capture are NOT exempt: they are compared (see the list in
-//! batchCompatibility.cpp), so enabling one never silently shares a step with a request that has
-//! not.
+//! The per-item fields of LLMGenerationRequest::Request are per sequence by construction: stopStrings,
+//! logitBias and the three penalties are per-slot tables, the item's contextCacheLookupPolicy rides into its
+//! own lease, and guidedDecoding is served alone by the session (requiresExclusiveAdmission), not by this gate.
+//! Hidden-state capture is NOT exempt: acceptHiddenLayer is compared (see the list in
+//! batchCompatibility.cpp), so setting it never silently shares a step with a request that has not.
 class BatchCompatibility
 {
 public:

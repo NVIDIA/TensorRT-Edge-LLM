@@ -11,7 +11,7 @@ CuTeDSL AOT group when building `NvInfer_edgellm_plugin`.
 ## Inputs and attributes
 
 Set the required scalar INT32 fields `gemm_n=N` and `gemm_k=K`.
-The shape limits are `1 <= M <= 32768`, `0 < N <= 4194240`, `N%8=0`,
+The shape limits are `1 <= M <= 65536`, `0 < N <= 4194240`, `N%8=0`,
 and positive `K%256=0`. For batched activations, `M=B*S`.
 Only the leading activation dimensions can be dynamic.
 

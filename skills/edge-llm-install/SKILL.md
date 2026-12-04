@@ -32,7 +32,10 @@ Inspect the host, pick exactly one route, reject unsupported combinations before
 
 ## Rules
 
-- Inspect first; reject an unsupported combination by its missing support-matrix row.
+- Inspect first, and do not skip it: before proposing any command, report the
+  architecture, OS, SoC or GPU compute capability, JetPack or DriveOS release, CUDA,
+  TensorRT, and Python versions. Reject an unsupported combination by its missing
+  support-matrix row.
 - Pick one route; never switch between ONNX/C++ and checkpoint-direct unasked.
 - Preserve a dirty worktree: no `git pull`, `checkout`, `stash`, `clean`, or `reset`.
 - Ask before `sudo`, `apt`, system `pip`, `docker pull`, CUDA, TensorRT, or driver
@@ -50,7 +53,9 @@ user needs (ONNX export plus C++ inference, checkpoint-direct build, OpenAI
 server, or kernel/plugin development).
 
 Look the platform up in `support-matrix.md` ("Platforms" and "Wheel Packaging
-Matrix", including its Python and glibc requirements). Stop when there is no row.
+Matrix", including its Python and glibc requirements). Stop when there is no row:
+do not install, and do not read further. For a wheel, the host's architecture, OS,
+CUDA, SM, and TensorRT must all match one Wheel Packaging Matrix row.
 If several visible GPUs have different SMs, the wheel loader rejects them: use
 `CUDA_VISIBLE_DEVICES=<GPU-UUID>`; a source build picks the first GPU
 `nvidia-smi` reports, so pass `-DCMAKE_CUDA_ARCHITECTURES` explicitly.
@@ -63,6 +68,47 @@ If several visible GPUs have different SMs, the wheel loader rejects them: use
 | Checkpoint-direct build or server (experimental) | Published wheel when the matrix has a row, otherwise Python source |
 | Wheel of the current checkout | Local wheel build |
 | Kernel or plugin development | C++ source with `-DBUILD_UNIT_TESTS=ON` |
+
+## Commands for the two common routes
+
+These are the documented commands from `installation.md`; check them against the
+revision being installed before running them.
+
+**Published wheel** (needs a Wheel Packaging Matrix row; CUDA and TensorRT must
+already be installed):
+
+```bash
+python3 -m venv --system-site-packages .venv-edgellm
+source .venv-edgellm/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "tensorrt-edgellm[runtime]"
+python -c "import tensorrt; from tensorrt_edgellm import runtime; runtime.load()"
+trtedge --version
+```
+
+`--system-site-packages` makes the TensorRT bindings of that interpreter visible;
+the bindings must match its Python version. Never run `pip install -e .` into this
+environment, run the gate outside any checkout, and leave an uncommitted checkout
+untouched.
+
+**C++ source on JetPack 7.0/7.1 Thor** (ONNX export plus C++ inference; no Python
+bindings needed). JetPack 7.2 uses `-DCUDA_CTK_VERSION=13.2` instead:
+
+```bash
+mkdir -p build
+cd build
+
+cmake .. \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DTRT_PACKAGE_DIR=/usr \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64_linux_toolchain.cmake \
+    -DEMBEDDED_TARGET=jetson-thor \
+    -DCUDA_CTK_VERSION=13.0 \
+    -DENABLE_CUTE_DSL=ALL
+```
+
+After the build, the gate is `./bin/llm_build --help`, `./bin/llm_inference --help`,
+and `lib/libNvInfer_edgellm_plugin.so`. A finished build alone is not success.
 
 ## Traps that cost time
 

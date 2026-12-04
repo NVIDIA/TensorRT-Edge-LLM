@@ -74,12 +74,9 @@ TEST(BatchCompatibilityTests, EveryComparedFieldBlocksBatching)
         firstDifference([](auto& r) { r.contextCacheCommitPolicy = ContextCacheCommitPolicy::kPrefillStateOnly; }),
         "contextCacheCommitPolicy");
     EXPECT_EQ(firstDifference([](auto& r) { r.enableThinking = !r.enableThinking; }), "enableThinking");
-    EXPECT_EQ(firstDifference([](auto& r) { r.generateAudio = true; }), "generateAudio");
     EXPECT_EQ(firstDifference([](auto& r) { r.acceptHiddenLayer = 3; }), "acceptHiddenLayer");
     EXPECT_EQ(firstDifference([](auto& r) { r.diffusionMaxDenoisingSteps = 4; }), "diffusionMaxDenoisingSteps");
     EXPECT_EQ(firstDifference([](auto& r) { r.recurrentCaptureInterval = 16; }), "recurrentCaptureInterval");
-    EXPECT_EQ(
-        firstDifference([](auto& r) { r.onTokenGenerated = [](TokenCallbackInfo const&) {}; }), "onTokenGenerated");
 }
 
 TEST(BatchCompatibilityTests, PerSequenceSettingsDoNotBlockBatching)

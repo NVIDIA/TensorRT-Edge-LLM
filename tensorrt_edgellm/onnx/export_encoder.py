@@ -83,6 +83,7 @@ _NEMOTRON_OMNI_MODEL_TYPES: frozenset[str] = frozenset([
 
 # Maps model_type → internal family name
 _VISUAL_REGISTRY: dict[str, str] = {
+    "lfm3_vl": "lfm3_vl",
     "qwen3_vl": "qwen3_vl",
     # Qwen3-Omni (dense and MoE) reuses Qwen3-VL's computation graph but
     # uses HF Qwen3-Omni parameter naming (``thinker.visual.merger.ln_q``,
@@ -116,6 +117,8 @@ _VISUAL_REGISTRY: dict[str, str] = {
 
 # Maps family → dotted module path inside tensorrt_edgellm
 _VISUAL_FAMILY_MODULE: dict[str, str] = {
+    "lfm3_vl":
+    "tensorrt_edgellm.models.lfm3_vl.modeling_lfm3_vl_visual",
     "qwen3_vl":
     "tensorrt_edgellm.models.qwen3_vl.modeling_qwen3_vl_visual",
     "qwen3_omni":
@@ -148,6 +151,7 @@ _VISUAL_FAMILY_MODULE: dict[str, str] = {
 
 # Maps family → build function name in that module
 _VISUAL_FAMILY_BUILD_FN: dict[str, str] = {
+    "lfm3_vl": "build_lfm3_vl_visual",
     "qwen3_vl": "build_qwen3_vl_visual",
     "qwen3_omni": "build_qwen3_omni_visual",
     "qwen3_omni_next": "build_qwen3_omni_next_visual",
@@ -212,8 +216,9 @@ def _get_visual_config(model_type: str, config: dict) -> dict:
         return (config.get("vision_config")
                 or config.get("thinker_config", {}).get("vision_config")
                 or config)
-    if (model_type in ("internvl", "internvl_chat", "gemma4", "gemma4_unified",
-                       "cosmos3_edge", "muse_glimmer", "muse_glimmer_vision")
+    if (model_type in ("lfm3_vl", "internvl", "internvl_chat", "gemma4",
+                       "gemma4_unified", "cosmos3_edge", "muse_glimmer",
+                       "muse_glimmer_vision")
             or model_type in _NEMOTRON_OMNI_MODEL_TYPES):
         # InternVL / Gemma4 / Nemotron-Omni / Cosmos3-Edge / Muse-Glimmer need
         # the full config (vision + text + projection/runtime fields).

@@ -17,14 +17,46 @@
 import json
 import math
 import os
+from dataclasses import replace
 from typing import List
 
+from .... import kv_cache_policy
 from ...core import contracts
 
 _ASSISTANT_MODEL_TYPES = frozenset(
     ("gemma4_assistant", "gemma4_unified_assistant"))
 _TARGET_MODEL_TYPES = frozenset(
     ("gemma4", "gemma4_text", "gemma4_unified", "gemma4_unified_text"))
+
+
+def bounded_kv_capacities(config, args) -> List[int]:
+    """Return per-layer bounded capability within the Gemma4 build limits."""
+    if config.model_type not in _TARGET_MODEL_TYPES | _ASSISTANT_MODEL_TYPES:
+        return [0] * config.num_hidden_layers
+    capacities = [
+        kv_cache_policy.layer_capacity(config.attention_type(index),
+                                       config.sliding_window_size,
+                                       config.engine_role,
+                                       shares_target=config.shares_target_kv,
+                                       kv_dtype=config.kv_cache_dtype)
+        for index in range(config.num_hidden_layers)
+    ]
+    if any(capacities
+           ) and config.sliding_window_size >= args.max_kv_cache_capacity:
+        return [0] * config.num_hidden_layers
+    return capacities
+
+
+def bounded_kv_pool_pages(config, args) -> int:
+    """Size the target-owned pool using its maximum verification reservation."""
+    capacities = bounded_kv_capacities(config, args)
+    window = max(capacities, default=0)
+    if not window:
+        return 0
+    speculative = config.engine_role == "base" or config.shares_target_kv
+    span = args.max_spec_verify_tokens if speculative else 1
+    return kv_cache_policy.bounded_pool_pages(window, args.max_batch_size,
+                                              span, span if speculative else 0)
 
 
 def available_components(root: dict, registered):
@@ -204,6 +236,10 @@ def _kv_sharing_map(target, assistant) -> List[dict]:
             raise ValueError(
                 "Gemma4 MTP KV head dimension mismatch for assistant layer "
                 f"{assistant_layer} and target layer {donor}")
+        if (assistant_type == "sliding_attention" and
+                assistant.sliding_window_size != target.sliding_window_size):
+            raise ValueError(
+                "Gemma4 MTP target and assistant SWA windows differ")
         target_attention_layer = sum(
             1 for layer_type in target.layer_types[:donor + 1]
             if layer_type == "attention") - 1
@@ -245,3 +281,4 @@ def configure_draft(config, *, paired_target=None, **kwargs) -> None:
         raise ValueError(
             "Gemma4 MTP target and assistant tokenizer token IDs differ")
     config.kv_sharing_map = _kv_sharing_map(target, config)
+    config.quant = replace(config.quant, kv_cache_quant=target.kv_cache_quant)

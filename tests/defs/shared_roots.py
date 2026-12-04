@@ -26,7 +26,9 @@ from typing import Optional, Tuple
 SHARED_ROOT_CANDIDATES = {
     "LLM_MODELS_DIR": (
         "/scratch.trt_llm_data/llm-models",
+        "/scratch.trt_llm_data_ci/llm-models",
         "/home/scratch.trt_llm_data/llm-models",
+        "/home/scratch.trt_llm_data_ci/llm-models",
     ),
     "EDGELLM_DATA_DIR": (
         "/scratch.edge_llm_cache",
@@ -49,3 +51,29 @@ def resolve_shared_root(name: str) -> Optional[str]:
         if os.path.exists(candidate):
             return candidate
     return None
+
+
+def resolve_shared_path(name: str, relative: str) -> Optional[str]:
+    """Resolve ``<root><relative>``, preferring a root where that path exists.
+
+    Some runners mount more than one model export (for example the original
+    ``trt_llm_data`` and the newer ``trt_llm_data_ci``), and a model can live on
+    only one of them. The variable, when set, is tried first, then each known
+    mount in order. When no root has the path, the result is the same as
+    ``resolve_shared_root(name) + relative`` so a missing model still reports
+    the primary root. Returns None when no root resolves at all.
+    """
+    roots = []
+    value = os.environ.get(name)
+    if value:
+        roots.append(value)
+    roots.extend(c for c in SHARED_ROOT_CANDIDATES.get(name, ())
+                 if os.path.exists(c))
+    for root in roots:
+        candidate = root.rstrip("/") + relative
+        if os.path.exists(candidate):
+            return candidate
+    primary = resolve_shared_root(name)
+    if primary is None:
+        return None
+    return primary.rstrip("/") + relative

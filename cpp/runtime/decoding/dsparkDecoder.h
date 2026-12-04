@@ -176,6 +176,7 @@ private:
     Tensor mTreeTokenIds;         //!< [maxBatch, jumpVerifyTokenCount] INT32 flattened tree token ids
     Tensor mTreeNodeScores;       //!< [maxBatch, verifyTokenCount] FP32 prefix log-prob scores
     Tensor mValidCounts;          //!< [maxBatch] INT32 valid node counts
+    Tensor mHostValidCounts;      //!< [maxBatch] INT32 (CPU) valid node counts
     Tensor mTreeBuildWorkspace;   //!< ddtreeBuild scratch for scheduler and biased requests
     Tensor mAcceptedTokenIndices; //!< [maxBatch, max(verifyLen, jumpMaxPathLength)] INT32 accepted verify-node indices
 

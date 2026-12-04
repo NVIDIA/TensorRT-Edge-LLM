@@ -72,8 +72,7 @@ bool decodesOnCtmOnly(int32_t smVersion, int32_t tpSize) noexcept
 bool canUseCtmDecode([[maybe_unused]] AttentionLayerTraits const& layer) noexcept
 {
 #if defined(CUTE_DSL_FMHA_DECODE_CTM_ENABLED)
-    // Bounded-SWA page tables (retired slots = -1, pool of live pages only) are safe: the window kernels
-    // touch no page before (seq_len - window) / kTOKENS_PER_PAGE, which is exactly the retained range.
+    // Bounded storage retains the settled history window and all proposal pages until verification completes.
     // The CTM kernels are AOT-built only for the CTM-only SMs (`supported_sms` of the ctm_decode_* variants in
     // kernelSrcs/build_cutedsl.py), yet a multi-SM artifact such as sm_110_sm_120 defines the macro above for its SM110
     // kernels. On any other SM (e.g. SM120) its dispatcher aborts the process, so decode must not select CTM there.
@@ -98,16 +97,6 @@ CompactPrefillKernel selectCompactPrefillKernel(AttentionLayerTraits const& laye
     auto const maskType = layer.visionBlockAttention ? CuteDslFMHAMaskType::kVISION_BLOCK
         : layer.slidingWindow                        ? CuteDslFMHAMaskType::kSLIDING_CAUSAL
                                                      : CuteDslFMHAMaskType::kCAUSAL;
-    if (layer.attentionSink)
-    {
-        if (!isCtmOnlySM(sm)
-            && CuteDslFMHAV2Runner::canImplementPagedRagged(
-                layer.numQHeads, layer.numKVHeads, layer.headSize, sm, layer.dataType, maskType))
-        {
-            return CompactPrefillKernel::kCUTE_DSL_FMHA_V2;
-        }
-        return CompactPrefillKernel::kNONE;
-    }
 #ifdef CUTE_DSL_FMHA_BLACKWELL_ENABLED
     // Bounded-SWA-capable layers and FP8 shared-KV layers prefill on FMHA-v2 in phases 1/2 as well
     // (allowPagedBlackwell, useSharedFp8FMHAV2). The Blackwell ragged kernels read FP8 Q and KV directly.
@@ -118,6 +107,16 @@ CompactPrefillKernel selectCompactPrefillKernel(AttentionLayerTraits const& laye
         return CompactPrefillKernel::kCUTE_DSL_FMHA_BLACKWELL;
     }
 #endif
+    if (layer.attentionSink)
+    {
+        if (!isCtmOnlySM(sm)
+            && CuteDslFMHAV2Runner::canImplementPagedRagged(
+                layer.numQHeads, layer.numKVHeads, layer.headSize, sm, layer.dataType, maskType))
+        {
+            return CompactPrefillKernel::kCUTE_DSL_FMHA_V2;
+        }
+        return CompactPrefillKernel::kNONE;
+    }
     // FMHA-v2 reads FP16 K/V; an FP8 cache is dequantized into a dense workspace first, as in chunked prefill.
     if (!layer.attentionSink
         && CuteDslFMHAV2Runner::canImplementPagedRagged(
@@ -152,7 +151,7 @@ CompactPhaseSupport attentionCompactSupport(AttentionLayerTraits const& layer) n
     }
     if (layer.kvShared && layer.supportsBoundedKVCache && layer.qOnlyInput)
     {
-        return {false, "a Q-only shared-KV bounded-SWA-capable layer lacks the current K/V the bounded assembly needs"};
+        return {false, "compact prefill needs current K/V for bounded assembly; Q-only shared-KV decode uses phase 3"};
     }
     return {true, nullptr};
 }

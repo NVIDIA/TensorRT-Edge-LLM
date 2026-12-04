@@ -116,13 +116,22 @@ export ENG=$MODEL_ROOT/engines
 
 `audio_build` writes the Code2Wav engine to `$ENG/code2wav`. Use `--engine-dir $ENG`; passing `$ENG/code2wav` would create an extra nested directory.
 
-> **Note:** Use `--max-batch-size 1` for the current Qwen3-TTS runtime.
+> **Note:** To run several requests together with `multistage_inference --batch-size`,
+> raise `--max-batch-size` on the Talker and CodePredictor builds; the smaller of
+> the two caps a batch.
 
 Build time: < 5 minutes
 
 ---
 
 ## Part 3: Run Inference
+
+> **Note:** Speech output runs only through `multistage_inference`. The
+> `qwen3_tts_inference` binary is removed, and `llm_inference` does not output
+> speech.
+
+`multistage_inference` runs the engines from Part 2 as one stage graph and
+reads the request file that this section describes.
 
 ### Input File Format
 
@@ -231,7 +240,7 @@ onnx/clone_encoders/
 └── speech_tokenizer_encoder.onnx  # 24kHz wav (static 40s bucket) -> RVQ codes [T, 16]
 ```
 
-Build them alongside the other engines:
+Build them alongside the other engines, before you write the graph in [Run](#run):
 
 ```bash
 trtexec --onnx=$ONNX/clone_encoders/speaker_encoder.onnx --fp16 \
@@ -241,8 +250,9 @@ trtexec --onnx=$ONNX/clone_encoders/speech_tokenizer_encoder.onnx --fp16 \
     --saveEngine=$ENG/clone_encoders/speech_tokenizer_encoder.engine
 ```
 
-Pass `--clone-encoder-dir=$ENG/clone_encoders` to `qwen3_tts_inference` and reference audio
-directly in requests (`ref_audio` / `ref_text`, top-level default and/or per-request):
+The graph includes the clone encoders when it finds them in `$ENG/clone_encoders`. Pass
+reference audio directly in requests (`ref_audio` / `ref_text`, top-level default and/or
+per-request):
 
 ```json
 {
@@ -270,27 +280,49 @@ the reference implementation's hardcoded `code_predictor.generate` defaults
 
 ### Run
 
-```bash
-cd /path/to/TensorRT-Edge-LLM
-export WORKSPACE_DIR=$HOME/tensorrt-edgellm-workspace
-export MODEL_ROOT=$WORKSPACE_DIR/Qwen3-TTS-12Hz-1.7B-CustomVoice
-export ENG=$MODEL_ROOT/engines
+1. On the device, write the graph file, `multistage_config.json`, into `$ENG`.
+   This step builds nothing and reads the checkpoint's configuration files, not
+   its weights; `--model-dir` takes a local copy of the checkpoint that you
+   exported in Part 1.
 
-./build/bin/qwen3_tts_inference \
-    --talker-engine-dir   $ENG/talker \
-    --code2wav-engine-dir $ENG/code2wav \
-    --tokenizer-dir      $ENG/talker \
-    --input-file         input.json \
-    --output-file        output.json \
-    --output-audio-dir    ./audio_output
-```
+   ```bash
+   cd /path/to/TensorRT-Edge-LLM
+   export WORKSPACE_DIR=$HOME/tensorrt-edgellm-workspace
+   export MODEL_ROOT=$WORKSPACE_DIR/Qwen3-TTS-12Hz-1.7B-CustomVoice
+   export ENG=$MODEL_ROOT/engines
 
-Generated `.wav` files are named `audio_req{N}.wav` (one per request). The output JSON records per-request metadata: audio file path, sample count, duration, and RVQ code file path.
+   trtedge build --graph-only --model-dir /path/to/checkpoint --engine-dir $ENG
+   ```
+
+   Add `--streaming` to this command for a graph that streams speech; see
+   [Vocoder Windows and Streaming](#vocoder-windows-and-streaming).
+
+2. Run the request file:
+
+   ```bash
+   ./build/bin/multistage_inference --config $ENG \
+       --input-file input.json --output-file output.json \
+       --output-audio-dir ./audio_output
+   ```
+
+The speech for request `<i>`, counting from 0, is written to
+`./audio_output/audio_req<i>.wav`, and its RVQ codes to
+`./audio_output/rvq_req<i>.safetensors`. `multistage_inference` loads the
+tokenizer from beside the Talker engine and the clone encoders from the
+directory that the graph names. To speak one line without a request file, pass
+`--prompt "Hello" --voice ryan --out-audio hello.wav` instead of the
+request-file flags. For batching and the graph file, see
+[Multi-Stage Graph](../../developer_guide/software-design/multi-stage-graph.md).
 
 ### Output JSON Example
 
+`output.json` records each request's audio file, sample count, duration, and
+RVQ code file. Each response also reports host wall-clock timings and
+per-stage details in `stages`, which this example omits:
+
 ```json
 {
+  "input_file": "input.json",
   "responses": [
     {
       "request_idx": 0,
@@ -299,92 +331,35 @@ Generated `.wav` files are named `audio_req{N}.wav` (one per request). The outpu
       "audio_samples": 120960,
       "audio_sample_rate": 24000,
       "audio_duration_ms": 5040,
-      "rvq_file": "./audio_output/rvq_req0.safetensors"
+      "rvq_file": "./audio_output/rvq_req0.safetensors",
+      "ok": true,
+      "error": ""
     }
   ]
 }
 ```
 
-### Streaming Mode (audio output)
+### Vocoder Windows and Streaming
 
-Pass `--streaming --chunk-frames=<N>` to vocode RVQ codes inline as the Talker generates
-them, rather than waiting for the full sequence. Each request receives its own
-`onChunkReady` callback inside the runtime (`bs >= 1` supported, per-batch independent);
-the CLI synchronously vocodes each chunk via Code2Wav and appends the PCM to a
-per-request WAV buffer.
+`multistage_inference` vocodes RVQ codes in windows while the Talker runs. Each
+window holds `--chunk-frames` codec frames, 25 by default, and is vocoded
+together with the preceding left-context frames that the Code2Wav configuration
+names, which keeps window seams clean.
 
-Streaming behavior:
+- The RVQ codes do not depend on the window size; only the vocoding changes.
+- Waveforms can differ slightly from a one-pass vocode at window seams. Add
+  `--whole-utterance` to vocode each utterance in one pass when it fits the
+  Code2Wav engine, such as for offline comparison against reference audio.
+- Time to first playable audio grows with the window: a window must accumulate
+  before its first Code2Wav call, about `N / 12.5` s of audio for `N` frames,
+  plus vocode time.
 
-- **RVQ codes are bit-exact** vs the non-streaming path for every chunk size — streaming
-  is purely an emission-layer change; WER is unchanged.
-- **Waveforms may differ slightly at chunk boundaries**: each chunk is vocoded
-  independently and Code2Wav resets its context per call, so a small amount of boundary
-  context is lost. Acceptable for streaming playback; use non-streaming for offline
-  comparison against reference audio.
-- Time-to-first-codec-token is invariant to `chunkFrames`; time-to-first-playable-audio
-  grows with it (one chunk must accumulate before the first Code2Wav call, ≈ `N / 12.5` s
-  of audio content plus vocode time).
-
-```bash
-./build/bin/qwen3_tts_inference \
-    --talker-engine-dir   $ENG/talker \
-    --code2wav-engine-dir $ENG/code2wav \
-    --tokenizer-dir      $ENG/talker \
-    --input-file         input.json \
-    --output-audio-dir    out/ \
-    --streaming --chunk-frames=25
-```
-
-Works with every checkpoint family and voice-control feature above (speaker / language /
-instruct / VoiceDesign / clone). Text input is consumed whole per request; streaming
-*text* input (feeding a request's text incrementally) is not supported yet.
-
-> **Not the same as Qwen3-Omni streaming.** Both paths share the Talker/CodePredictor
-> engine framework and chunk accumulator, but they
-> expose different streaming concepts with different configuration surfaces:
->
-> | | Qwen3-TTS (`qwen3_tts_inference`) | Qwen3-Omni (`llm_inference`) |
-> |---|---|---|
-> | What streams | audio output only (chunked vocoding of a fixed text) | the full Thinker→Talker pipeline (speech synthesis starts while the Thinker is still generating text) |
-> | Enabled via | CLI: `--streaming --chunk-frames=<N>` | input JSON: `"streaming": {"enable": true, "codec_chunk_frames": <N>, "talker_prefill_threshold": <M>}` |
-> | Chunk knob | `--chunk-frames` | `codec_chunk_frames` |
->
-> Unifying the two surfaces (same JSON block / flag names) is tracked as a follow-up.
-
-### Run with `multistage_inference`
-
-`multistage_inference` runs the engines from Part 2 as one stage graph. It
-reads the [input file format](#input-file-format), including `speaker`,
-`language`, `instruct`, `ref_audio`, and `ref_text`. It loads the tokenizer
-from beside the Talker engine and the clone encoders from the directory that
-the graph names, so it needs no `--tokenizer-dir` or `--clone-encoder-dir`.
-
-1. On the device, write the graph file, `multistage_config.json`, into `$ENG`.
-   This step builds nothing and reads the checkpoint's configuration files, not
-   its weights; `--model-dir` takes a local copy of the checkpoint that you
-   exported in Part 1.
-
-   ```bash
-   trtedge build --graph-only --model-dir /path/to/checkpoint --engine-dir $ENG
-   ```
-
-2. Run the request file. The speech for request `<i>`, counting from 0, is
-   written to `./audio_output/audio_req<i>.wav`, and its RVQ codes to
-   `./audio_output/rvq_req<i>.safetensors`.
-
-   ```bash
-   ./build/bin/multistage_inference --config $ENG \
-       --input-file input.json --output-file output.json \
-       --output-audio-dir ./audio_output
-   ```
-
-To speak one line without a request file, pass
-`--prompt "Hello" --voice ryan --out-audio hello.wav` instead of the
-request-file flags. Audio is vocoded in windows while the Talker runs; add
-`--whole-utterance` to vocode each utterance in one pass when it fits the
-Code2Wav engine, as `qwen3_tts_inference` does without `--streaming`. For
-batching and other differences from `qwen3_tts_inference`, see
-[Multi-Stage Graph](../../developer_guide/software-design/multi-stage-graph.md).
+A graph written with `--streaming` vocodes a shorter first window, with Code2Wav
+on the talker's lane, where the first audio arrives soonest; see
+[Stream speech](../../developer_guide/software-design/multi-stage-graph.md#stream-speech).
+Windows and streaming work with every checkpoint family and voice-control
+feature above (speaker, language, instruct, VoiceDesign, clone). Text input is
+consumed whole per request; streaming text input is not supported.
 
 ## CodePredictor speculative decoding
 
@@ -394,10 +369,7 @@ default; add `--cp-spec-verify-size N` (one committed RVQ depth plus `N-1` draft
 range 2-8) to the command above:
 
 ```bash
-./build/bin/qwen3_tts_inference \
-    --talker-engine-dir $ENG/talker \
-    --code2wav-engine-dir $ENG/code2wav \
-    --tokenizer-dir $ENG/talker \
+./build/bin/multistage_inference --config $ENG \
     --input-file $WORKSPACE_DIR/input.json \
     --output-file $WORKSPACE_DIR/output.json \
     --output-audio-dir $WORKSPACE_DIR/audio \

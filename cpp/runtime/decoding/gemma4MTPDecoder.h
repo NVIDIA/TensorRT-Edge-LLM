@@ -124,6 +124,7 @@ private:
     Tensor mTreeTokenIds;       //!< [B, verifyTokenCount] flattened tree token ids.
     Tensor mTreeNodeScores;     //!< [B, verifyTokenCount] prefix log-prob scores.
     Tensor mValidCounts;        //!< [B] valid tree node counts.
+    Tensor mHostValidCounts;    //!< [B] valid tree node counts (CPU).
     Tensor mTreeBuildWorkspace; //!< DDTree build workspace.
     JumpGraftSession mJump;     //!< The grafter of a deployment that can jump, and whether this round grafted.
 };

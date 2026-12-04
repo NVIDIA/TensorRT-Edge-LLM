@@ -128,8 +128,8 @@ FP32 through the initializer downgrade.
 
 ## Validation
 
-* `tests/python-unittests/test_nvfp4_a16_blackwell_moe_layout.py` — layout pin (CPU).
-* `tests/python-unittests/test_nvfp4_a16_blackwell_moe_plugin.py` — engine build,
+* `tests/python-unittests/tensorrt_edgellm/checkpoint/test_repacking_nvfp4_a16_blackwell_moe.py` — layout pin (CPU).
+* `tests/python-unittests/cpp/plugins/test_nvfp4_a16_blackwell_moe_plugin.py` — engine build,
   serialization round-trip, decode/prefill numerics (SM110) and rejections.
 * `unittests/cpp/kernels/moe/nvfp4A16BlackwellMoeRunnerTests.cu` — runner vs
   double-precision reference, CUDA-graph replay, dispatch policy.
@@ -144,4 +144,4 @@ FP32 through the initializer downgrade.
 2. `cmake -S . -B build -DTRT_PACKAGE_DIR=/usr -DEMBEDDED_TARGET=jetson-thor -DBUILD_UNIT_TESTS=ON`
 3. `./bin/unitTests/unitTestKernelsMoe --gtest_filter='Nvfp4A16BlackwellMoe*'`
 4. `./bin/unitTests/unitTestPlugins --gtest_filter='Nvfp4A16BlackwellMoePlugin*'`
-5. `pytest tests/python-unittests/test_nvfp4_a16_blackwell_moe_plugin.py`
+5. `pytest tests/python-unittests/cpp/plugins/test_nvfp4_a16_blackwell_moe_plugin.py`

@@ -25,6 +25,7 @@
 #include "kernels/posEncoding/initializeCosSinCache.h"
 #include "runtime/state/decodingInferenceContext.h"
 #include "runtime/streaming.h"
+#include "sampler/penaltyKernels.h"
 #include "sampler/sampling.h"
 
 #include <algorithm>
@@ -843,6 +844,7 @@ template void compactVector<LogprobsSlot>(std::vector<int32_t> const&, std::vect
 template void compactVector<JumpForwardSlotStats>(std::vector<int32_t> const&, std::vector<JumpForwardSlotStats>&);
 template void compactVector<ResidentRef>(std::vector<int32_t> const&, std::vector<ResidentRef>&);
 template void compactVector<RowSamplingParams>(std::vector<int32_t> const&, std::vector<RowSamplingParams>&);
+template void compactVector<PenaltyParams>(std::vector<int32_t> const&, std::vector<PenaltyParams>&);
 
 // Build batch mapping from finished states
 // Returns a vector mapping old batch indices to new indices (-1 for evicted batches)

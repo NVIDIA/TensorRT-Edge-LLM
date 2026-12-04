@@ -25,6 +25,115 @@ namespace trt_edgellm
 namespace kernel
 {
 
+namespace
+{
+template <bool AccumulateFp32>
+__global__ void sumRoutedPartials(
+    __half const* partials, __half* output, int64_t elements, int32_t hiddenSize, int32_t topK)
+{
+    for (int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x; idx < elements;
+        idx += static_cast<int64_t>(gridDim.x) * blockDim.x)
+    {
+        int64_t const token = idx / hiddenSize;
+        int64_t const channel = idx % hiddenSize;
+        float sumFp32 = 0.0f;
+        __half sumFp16 = __float2half(0.0f);
+        for (int32_t slot = 0; slot < topK; ++slot)
+        {
+            __half const value = partials[(token * topK + slot) * hiddenSize + channel];
+            if constexpr (AccumulateFp32)
+            {
+                sumFp32 = __fadd_rn(sumFp32, __half2float(value));
+            }
+            else
+            {
+                sumFp16 = __hadd(sumFp16, value);
+            }
+        }
+        if constexpr (AccumulateFp32)
+        {
+            output[idx] = __float2half_rn(sumFp32);
+        }
+        else
+        {
+            output[idx] = sumFp16;
+        }
+    }
+}
+template <int32_t FixedTopK>
+__global__ void sumRoutedPartialsFp16Packed(
+    __half2 const* partials, __half2* output, int32_t numTokens, int32_t hiddenPairs, int32_t topK)
+{
+    int32_t const channel = blockIdx.x * blockDim.x + threadIdx.x;
+    if (channel >= hiddenPairs)
+    {
+        return;
+    }
+    for (int64_t token = blockIdx.y; token < numTokens; token += gridDim.y)
+    {
+        __half2 sum = __float2half2_rn(0.0f);
+        int64_t offset = token * topK * hiddenPairs + channel;
+#pragma unroll
+        for (int32_t slot = 0; slot < (FixedTopK > 0 ? FixedTopK : topK); ++slot)
+        {
+            sum = __hadd2(sum, partials[offset]);
+            offset += hiddenPairs;
+        }
+        output[token * hiddenPairs + channel] = sum;
+    }
+}
+} // namespace
+
+template <bool AccumulateFp32>
+void launchSumRoutedPartials(
+    __half const* partials, __half* output, int32_t numTokens, int32_t hiddenSize, int32_t topK, cudaStream_t stream)
+{
+    int64_t const elements = static_cast<int64_t>(numTokens) * hiddenSize;
+    // An empty tensor would produce an invalid zero-block CUDA launch.
+    if (elements == 0)
+    {
+        return;
+    }
+    constexpr int32_t kThreads = 256;
+    int32_t const blocks = static_cast<int32_t>(std::min<int64_t>((elements + kThreads - 1) / kThreads, 65535));
+    if constexpr (AccumulateFp32)
+    {
+        // Accumulate in FP32 and round to FP16 only when storing the final sum.
+        sumRoutedPartials<true><<<blocks, kThreads, 0, stream>>>(partials, output, elements, hiddenSize, topK);
+    }
+    else if (hiddenSize % 2 == 0 && reinterpret_cast<uintptr_t>(partials) % alignof(__half2) == 0
+        && reinterpret_cast<uintptr_t>(output) % alignof(__half2) == 0)
+    {
+        // half2 requires complete channel pairs and aligned row starts in both buffers.
+        // Each lane retains the scalar FP16 slot order and rounding.
+        int32_t const hiddenPairs = hiddenSize / 2;
+        dim3 const grid((hiddenPairs + kThreads - 1) / kThreads, std::min(numTokens, 65535));
+        auto const* packedPartials = reinterpret_cast<__half2 const*>(partials);
+        auto* packedOutput = reinterpret_cast<__half2*>(output);
+        if (topK == 8)
+        {
+            // Eight routes are common (including Gemma4); a fixed bound enables full loop unrolling.
+            sumRoutedPartialsFp16Packed<8>
+                <<<grid, kThreads, 0, stream>>>(packedPartials, packedOutput, numTokens, hiddenPairs, topK);
+        }
+        else
+        {
+            // A zero template argument selects the runtime topK loop for other route counts.
+            sumRoutedPartialsFp16Packed<0>
+                <<<grid, kThreads, 0, stream>>>(packedPartials, packedOutput, numTokens, hiddenPairs, topK);
+        }
+    }
+    else
+    {
+        // Odd widths or misaligned buffers cannot safely use half2; preserve scalar FP16 rounding.
+        sumRoutedPartials<false><<<blocks, kThreads, 0, stream>>>(partials, output, elements, hiddenSize, topK);
+    }
+    CUDA_CHECK(cudaGetLastError());
+}
+
+template void launchSumRoutedPartials<false>(__half const*, __half*, int32_t, int32_t, int32_t, cudaStream_t);
+template void launchSumRoutedPartials<true>(__half const*, __half*, int32_t, int32_t, int32_t, cudaStream_t);
+
 constexpr int32_t WARP_SIZE = 32;
 
 // Count slots per expert using shared memory to reduce global atomic contention.

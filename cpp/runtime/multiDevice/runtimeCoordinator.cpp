@@ -48,6 +48,7 @@ namespace trt_edgellm
 namespace rt
 {
 
+
 RuntimeCoordinator::RuntimeCoordinator(Config config)
     : mConfig(std::move(config))
     , mParallelConfig(mConfig.deployment.parallelConfig)
@@ -1054,7 +1055,6 @@ void RuntimeCoordinator::prepareRankRequests(LLMGenerationRequest const& request
             {
                 channel.reset();
             }
-            mWorkerTask.requests[rank].onTokenGenerated.reset();
         }
         mWorkerTask.responses[rank] = LLMGenerationResponse{};
         mWorkerTask.statuses[rank] = 0;

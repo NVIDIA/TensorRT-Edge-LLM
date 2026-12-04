@@ -125,10 +125,14 @@ def update_llm_config(config: dict, root: dict, cfg, args) -> None:
         _describe_ngram_pool(config, cfg, args.model_dir)
     # The sparse-attention pool carries the indexer state as a tail on each
     # row, so its rows are wider than head_dim and the runtime has to allocate
-    # them that way.
+    # them that way. The runtime sizes the pool from the per-layer table when
+    # one is present, so both descriptions carry the widened rows.
     for layer in config.get("kv_layer_configs") or []:
         if layer is not None:
             layer["head_dim"] = cfg.qsa_pool_head_dim
+    for layer in config.get("layers") or []:
+        if layer.get("kv") is not None:
+            layer["kv"]["head_dim"] = cfg.qsa_pool_head_dim
     # Every attention layer is Qwen Sparse Attention, which the runtime's
     # compact capability check refuses.
     if cfg.indexer_head_dim > 0:

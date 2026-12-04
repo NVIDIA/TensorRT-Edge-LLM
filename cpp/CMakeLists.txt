@@ -262,6 +262,12 @@ set_target_properties(edgellmChatTemplate PROPERTIES POSITION_INDEPENDENT_CODE
                                                      ON)
 edgellm_set_hidden_visibility(edgellmChatTemplate)
 
+# Built-in backends link their libraries into edgellmCore with $<LINK_ONLY>,
+# which must keep those libraries' include directories out of edgellmCore's own
+# compilation (CMake 3.24 behavior).
+if(POLICY CMP0131)
+  cmake_policy(SET CMP0131 NEW)
+endif()
 add_library(
   edgellmCore STATIC
   ${COMMON_CPP_SRCS}
@@ -298,6 +304,40 @@ if(ENABLE_CUTEDSL_MODULE_TEST_HOOK)
 endif()
 target_link_libraries(edgellmCore PRIVATE ${CMAKE_DL_LIBS} edgellmChatTemplate)
 target_link_libraries(edgellmCore PUBLIC commonLibraryExt)
+
+# The EngineExecutor interface, which a backend implements, must compile without
+# TensorRT. This target recompiles it with an include path that has no TensorRT
+# directory, behind a directory of stubs that turn any TensorRT header into an
+# #error, so the check also holds when TensorRT is installed in a system include
+# directory.
+set(TRT_HEADER_STUB_DIR ${CMAKE_CURRENT_BINARY_DIR}/trtHeaderStubs)
+file(
+  GLOB _trt_headers
+  RELATIVE ${TensorRT_INCLUDE_DIR}
+  "${TensorRT_INCLUDE_DIR}/*.h")
+foreach(_header IN LISTS _trt_headers)
+  file(
+    WRITE ${TRT_HEADER_STUB_DIR}/${_header}
+    "#error \"${_header} reached from the TensorRT-free backend interface\"\n")
+endforeach()
+set(_backend_include_dirs ${CUDA_INCLUDE_DIR})
+list(REMOVE_ITEM _backend_include_dirs ${TensorRT_INCLUDE_DIR})
+# NVTX_INCLUDE_DIR is empty unless ENABLE_NVTX_PROFILING, which makes
+# profiling/nvtx_wrapper.h include nvtx3.hpp.
+set(EDGELLM_BACKEND_SYSTEM_INCLUDE_DIRS
+    ${_backend_include_dirs} ${CMAKE_SOURCE_DIR}/3rdParty/nlohmannJson/include
+    ${NVTX_INCLUDE_DIR})
+add_library(
+  edgellmBackendInterfaceCheck OBJECT
+  runtime/config/llmEngineConfig.cpp runtime/exec/engineExecutor.cpp
+  runtime/exec/tensorRegistry.cpp runtime/state/externalWeightManager.cpp)
+set_target_properties(
+  edgellmBackendInterfaceCheck
+  PROPERTIES INCLUDE_DIRECTORIES
+             "${TRT_HEADER_STUB_DIR};${CMAKE_SOURCE_DIR}/cpp")
+target_include_directories(edgellmBackendInterfaceCheck SYSTEM
+                           PRIVATE ${EDGELLM_BACKEND_SYSTEM_INCLUDE_DIRS})
+add_subdirectory(backends)
 # Guided decoding: XGrammar is referenced only from
 # runtime/decoding/guidedDecoder.cpp; PUBLIC so downstream executables that link
 # edgellmCore statically also pull in the archive.

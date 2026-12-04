@@ -17,11 +17,16 @@
 
 #pragma once
 
+#include "runtime/multiStage/chunkStream.h"
+#include "runtime/multiStage/laneWorker.h"
 #include "runtime/multiStage/stage.h"
 #include "runtime/multiStage/stageConfig.h"
 #include "runtime/streaming.h"
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -77,6 +82,10 @@ class StageRegistry;
  * every model family is a set of values in the config it was handed.
  *
  * Drives one static cohort at a time: submit() up to the cohort limit, run(), then take().
+ *
+ * A topology of one stream_lane runs on the caller's thread. With several, each lane gets a
+ * thread of its own, so stages on different lanes overlap; an edge between lanes is a
+ * chunk_stream, and the executor carries it across.
  */
 class MultiStageRuntime
 {
@@ -95,13 +104,21 @@ public:
      */
     void load(std::string const& configRoot, SharedResources& shared, StageRegistry const* runners = nullptr);
 
+    //! How long every lane with work left may sit waiting on another, with nothing moving, before
+    //! run() fails the cohort as stuck. A lane inside a step never counts as waiting.
+    void setStallGrace(std::chrono::milliseconds grace) noexcept
+    {
+        mStallGrace = grace;
+    }
+
     //! load() for a config the caller parsed and may have adjusted. Paths still resolve
     //! against @p configRoot.
     void load(MultiStageConfig config, std::string const& configRoot, SharedResources& shared,
         StageRegistry const* runners = nullptr);
 
     //! What load() checks of a validated config before it builds a stage: each entry against its
-    //! runner's declaration in @p runners, and each edge against the lanes. Touches no device.
+    //! runner's declaration in @p runners. validate() has already checked the lanes and every edge
+    //! between them. Touches no device.
     static void checkLoadable(MultiStageConfig const& config, StageRegistry const& runners);
 
     MultiStageConfig const& config() const noexcept
@@ -132,11 +149,14 @@ public:
     /*!
      * @brief Drive every admitted request to completion, one response per seat.
      *
-     * Responses come back in admission order. Members share one step loop, so a stage that
-     * batches sees them together; submit() caps the cohort at one on a route through a stage
-     * that does not. Each member's abandon token is polled at every step. A member that is
-     * cancelled, whose prepare(), finish() or diagnostics() throws, or whose stage returns
-     * kFailed does not stop the others; an exception from stepCohort() fails every live member.
+     * Responses come back in admission order, once the whole cohort is done. Members share one step loop, so a
+     * stage that batches sees them together; submit() caps the cohort at one on a route through a stage that does
+     * not. Each member's abandon token is polled at every step. A member that is cancelled, whose prepare(),
+     * finish() or diagnostics() throws, or whose stage returns kFailed does not stop the others; an exception from
+     * stepCohort() fails every live member. A member whose every stage is done is no longer live, even before the
+     * round that finished it ends, and every lane still running then finishes its stages for the member, so its
+     * terminals end while its cohort-mates still run. A member that ends any other way is finished when the cohort
+     * is done.
      */
     std::vector<Response> run();
 
@@ -153,6 +173,74 @@ private:
     struct Lane
     {
         cudaStream_t stream{nullptr};
+        //! Null on a single-lane topology, whose stages run on the caller's thread.
+        std::unique_ptr<LaneWorker> worker;
+    };
+
+    /*!
+     * @brief One port read on another lane, for one cohort row.
+     *
+     * Each lane reads and writes only its own stages' port tables. The producer's lane publishes
+     * how much of the port is written; the consumer's lane binds that much into the consumer's
+     * table. A port that crosses lanes is append-only: its buffer may not move.
+     */
+    struct Feed
+    {
+        int32_t producer{-1};
+        int32_t consumer{-1};
+        std::string port;
+        std::string inputName;
+        ChunkStream stream;
+        //! Device ports only: orders the consumer's stream after the producer's writes.
+        std::unique_ptr<DeviceHandoff> handoff;
+        //! On the current request's route.
+        bool active{false};
+
+        // Producer lane.
+        bool started{false};
+        bool closed{false};
+        int64_t published{0};
+        //! The demand last seen when the producer was held back, so a change wakes it.
+        int64_t demandSeen{-1};
+        //! Request the handoff was last published for; the next request's writes wait for its release.
+        uint64_t epoch{0};
+        //! The value as first published. Written before the release that makes the stream show a
+        //! count or an end, and read on the consumer lane only after seeing one.
+        PortValue prototype;
+
+        //! What the consumer needs next (IStage::inputDemand), stored by the consumer's lane.
+        std::atomic<int64_t> demand{-1};
+
+        // Consumer lane.
+        int64_t seenCount{-1};
+        StreamEnd seenEnd{StreamEnd::kOpen};
+        bool acquired{false};
+        PortValue bound;
+    };
+
+    /*!
+     * @brief What the lanes of one run() share.
+     *
+     * A (stage, member) status or prepared flag is written only by the lane of that stage. A
+     * member's outcome is written once: by the lane that finishes its last stage, or by whichever
+     * lane ends it first.
+     */
+    struct LaneRun
+    {
+        size_t cohort{0};
+        std::vector<StageStatus> status;
+        std::vector<char> prepared;
+        //! Per stage and member, set by the stage's lane when the member ended with that stage unfinished.
+        std::vector<char> unfinished;
+        //! Per stage and member, set by the stage's lane once it has finished the member there. Read by the caller's
+        //! thread only after every lane has returned.
+        std::vector<char> finished;
+        //! 0 while the member runs, else its FinishReason plus one.
+        std::unique_ptr<std::atomic<uint8_t>[]> outcome;
+        //! Stages on the member's route that have not finished it yet.
+        std::unique_ptr<std::atomic<int32_t>[]> remaining;
+        std::mutex errorMutex;
+        std::vector<std::string> errors;
     };
 
     /*!
@@ -174,12 +262,68 @@ private:
     //! actually activates decides; a stage the route pruned cannot constrain it.
     int32_t cohortLimit(Route const& route) const noexcept;
 
+    //! Stop the lane threads; their streams stay.
+    void joinLanes() noexcept;
+    //! joinLanes(), then destroy the streams.
     void destroyLanes() noexcept;
     StageExecContext contextFor(Seat& seat, int32_t stageIndex);
-    //! finish() every active stage for every seat, then collect each seat's report.
-    void finishAll(std::vector<FinishReason> const& reasons, std::vector<Response>& responses);
+    //! finish() every active stage for every seat it has not finished, then collect each seat's report. @p finished
+    //! is per stage and member.
+    void finishAll(
+        std::vector<FinishReason> const& reasons, std::vector<char> const& finished, std::vector<Response>& responses);
+    //! finish() one stage for every seat it has not finished, publishing what that hands downstream.
+    void finishStage(int32_t stageIndex, std::vector<FinishReason> const& reasons, std::vector<char> const& finished,
+        std::vector<Response>& responses);
+    //! finish() one stage for one seat and publish what that hands downstream on its own lane: empty when it
+    //! returned, else what it threw after the stage's name.
+    std::string finishMember(int32_t stageIndex, size_t member, FinishReason reason);
+    //! Each seat's stage diagnostics and terminal reasons, after every finish().
+    void collectReports(std::vector<FinishReason> const& reasons, std::vector<Response>& responses);
+    //! Append @p message to the error of seat @p member's response, which fails it.
+    void failMember(std::vector<Response>& responses, size_t member, std::string const& message) const;
+    //! prepare() stage @p index for one seat: empty when it returned, else what it threw after the stage's name.
+    std::string prepareStage(size_t index, StageExecContext& ctx);
+    //! stepCohort() stage @p index; whatever it throws comes back as a std::runtime_error after the stage's name.
+    void stepStage(size_t index, std::vector<StageExecContext*> const& handles, std::vector<StageStatus>& results);
+    //! The error of a step of stage @p index that returned kFailed for @p slot's request.
+    std::string stepFailure(size_t index, RequestSlot const& slot) const;
     //! True once every input with an edge into this stage on the seat's route has a binding.
     bool inputsReady(int32_t stageIndex, Seat const& seat) const;
+
+    // ---- several lanes ----
+    //! A worker per lane and a feed per cross-lane edge for every cohort row.
+    void buildLanes();
+    //! run() for a topology of several lanes.
+    std::vector<Response> runOnLanes();
+    //! One lane's step loop: its own stages for every member, until every member has an outcome. It finishes its
+    //! stages for a member as soon as it has let the member go and every stage of the member has returned kDone.
+    void runLane(int32_t laneIndex, LaneRun& run);
+    //! On @p laneIndex's thread: finish that lane's stages for @p member, in route order, and release what they read
+    //! of it from other lanes. A failure is the member's alone.
+    void finishOnLane(int32_t laneIndex, size_t member, LaneRun& run);
+    //! The device windows @p consumer took for @p member from other lanes, released for the next request's writes.
+    void releaseHandoffs(int32_t consumer, size_t member);
+    //! Bind what other lanes published into this lane's tables. True when a binding changed.
+    bool receiveFeeds(int32_t laneIndex, LaneRun& run);
+    //! Publish what @p producer wrote for @p member to the lanes that read it.
+    void publishFeeds(int32_t producer, size_t member, bool final);
+    //! True when a feed this lane reads moved since it last looked, or a reader of what it
+    //! produces asked for more since it was held back.
+    bool feedsMoved(int32_t laneIndex) const;
+    //! True when @p producer's outputs already lead every reader that states a demand by its max_lead.
+    bool aheadOfReaders(int32_t producer, std::vector<size_t> const& members);
+    //! Store what @p consumer now needs of each input it reads from another lane, and wake the producers.
+    void reportDemand(int32_t consumer, size_t member, bool done);
+    //! Record that @p member ended with @p reason unless its outcome is already set; true when this call set
+    //! it. A member that did not complete is abandoned. Either way every lane is woken, since each lets the member
+    //! go, or finishes it, on its own.
+    bool endMember(LaneRun& run, size_t member, FinishReason reason, std::string const& error);
+    //! Wake every parked lane to look at its members again.
+    void wakeLanes();
+    int32_t laneOf(int32_t stageIndex) const noexcept
+    {
+        return mConfig.stages[static_cast<size_t>(stageIndex)].streamLane;
+    }
 
     MultiStageConfig mConfig;
     std::string mConfigRoot;
@@ -191,6 +335,10 @@ private:
     //! which is what a stage keying per-request state off ctx.slot->batchSlot indexes by.
     std::vector<Seat> mSeats;
     uint64_t mNextRequestId{1};
+    //! Per cohort row, one per cross-lane edge in the config. Empty on a single-lane topology.
+    std::vector<std::vector<std::unique_ptr<Feed>>> mFeeds;
+    std::unique_ptr<StallWatch> mStallWatch;
+    std::chrono::milliseconds mStallGrace{5000};
 };
 
 } // namespace multiStage

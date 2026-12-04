@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
         "--tokenizer-path",
         required=True,
         type=Path,
-        help="local directory with the family-required tokenizer assets")
+        help="local directory with the model's tokenizer assets")
     parser.add_argument("--output-path",
                         required=True,
                         type=Path,

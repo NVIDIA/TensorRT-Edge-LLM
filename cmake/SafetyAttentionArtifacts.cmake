@@ -31,7 +31,7 @@ function(edgellm_admit_safety_fmha TARGET ARCHITECTURE)
         "Safety FMHA artifact contract/source/compiler/architecture mismatch: ${_manifest}"
     )
   endif()
-  if(CMAKE_SYSTEM_NAME STREQUAL "QNX" AND QNX_SAFE_CUDA)
+  if(IS_QNX_SAFE)
     string(JSON _sdk_compiler GET "${_json}" sdk_compiler)
     if(NOT _sdk_compiler)
       message(

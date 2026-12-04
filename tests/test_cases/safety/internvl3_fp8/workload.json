@@ -1,0 +1,21 @@
+{
+  "max_generate_length": 128,
+  "cases": {
+    "red-panda-label": {
+      "image": "examples/multimodal/pics/red_panda.jpeg",
+      "prompt": "What animal is shown? Answer only red panda, giant panda, or dog."
+    },
+    "giant-panda-label": {
+      "image": "examples/multimodal/pics/giant_panda.jpeg",
+      "prompt": "What animal is shown? Answer only red panda, giant panda, or dog."
+    },
+    "dog-label": {
+      "image": "examples/multimodal/pics/woman_and_dog.jpeg",
+      "prompt": "What animal is next to the person? Answer only red panda, giant panda, or dog."
+    },
+    "beach-caption": {
+      "image": "examples/multimodal/pics/woman_and_dog.jpeg",
+      "prompt": "Describe the people, animals, and setting in one sentence."
+    }
+  }
+}

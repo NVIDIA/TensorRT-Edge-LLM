@@ -17,8 +17,8 @@
 
 #include "runtime/multiDevice/multiDevicePluginCommRegistry.h"
 
+#include "common/dynamicLibrary.h"
 #include "common/logger.h"
-#include "common/trtUtils.h"
 #include "runtime/multiDevice/ncclCollectiveBackend.h"
 
 namespace trt_edgellm
@@ -33,6 +33,7 @@ constexpr char const* kRegisterNcclPluginSymbol = "edgellmRegisterNcclCommForAll
 constexpr char const* kUnregisterNcclPluginSymbol = "edgellmUnregisterNcclCommForAllReducePlugin";
 using RegisterNcclPluginFn = bool (*)(int, void*, void*);
 using UnregisterNcclPluginFn = bool (*)(int, void*);
+
 
 } // namespace
 
@@ -79,6 +80,7 @@ bool unregisterNcclCommForAllReducePlugin(int32_t deviceId, void* ncclComm) noex
     }
     return true;
 }
+
 
 } // namespace rt
 } // namespace trt_edgellm

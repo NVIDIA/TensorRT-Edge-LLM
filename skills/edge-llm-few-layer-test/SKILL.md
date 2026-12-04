@@ -80,8 +80,9 @@ do not enact.
 4. Confirm the golden is real and the intended path ran, before reading the cosine.
 5. Set the gate from the measurement, following `references/thresholds.md`. Triage any
    failure there before touching a threshold.
-6. Register the case under `tests/model_configs/l0/<family>/<base-model>.yml` with
-   `scenario: few_layer`, taking `input_file` from "The request fixture" below rather
+6. Register public cases under `tests/model_configs/l0/public/<family>/<base-model>.yml`
+   and internal-only cases under `tests/model_configs/l0/private/<family>/<base-model>.yml`.
+   Set `scenario: few_layer`, taking `input_file` from "The request fixture" below rather
    than from the case next to it. Compute `requirements.min_gpu_memory_gb` from the **truncated**
    resident size plus headroom, not the checkpoint's full size.
 7. Mutation-test the gate: perturb the numerics the case is supposed to protect and

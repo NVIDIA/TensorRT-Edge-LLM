@@ -83,17 +83,19 @@ the hardware maxima on these tiles. FP16, sliding-window, and other head-dimensi
 variants also retain software reduction. SM100 and SM103 remain supported with
 software row-max reduction; this optimization is enabled only for SM110/legacy SM101.
 
-**MMA row sums:** D64 FP8 kernels with hardware row-max loads and without BLASST
-compute normalization sums with a second MMA, multiplying the stored probabilities
-by a shared-memory matrix of ones. The result occupies unused TMEM columns after
-each output tile and uses the existing MMA-to-correction synchronization.
-These sums use probabilities rounded to the PV input dtype, so outputs can differ
-from the software sum of unrounded FP32 probabilities. Other variants retain
-software row sums. Register budgets are unchanged.
+**MMA row sums:** D64 FP8 kernels with hardware row-max loads, without BLASST, and
+without learned sinks compute normalization sums with a second MMA, multiplying the
+stored probabilities by a shared-memory matrix of ones. The result occupies unused
+TMEM columns after each output tile and uses the existing MMA-to-correction
+synchronization. These sums use probabilities rounded to the PV input dtype, so
+outputs can differ from the `FADD` row sum that the softmax warps accumulate from
+unrounded FP32 probabilities. Other variants retain `FADD` row sums. Register
+budgets are unchanged.
 
-Learned sinks use the unrounded FP32 sum for their attention-mass factor while
-output normalization retains the MMA sum. Sink-free paged launches use a
-separate GPU specialization to avoid the additional reduction work.
+Kernels compiled with learned sinks, such as the packed paged variants, keep the
+`FADD` row sum: the sink attention-mass factor needs the sum of the unrounded FP32
+probabilities. The sink tensor decides this at compile time, so these kernels use
+the `FADD` row sum even when a launch disables its sinks.
 
 The d64–d128 kernels with 16-bit inputs skip the identity O rescale: the
 correction warpgroup takes a warp vote and skips the O rescale (a 128-row TMEM
@@ -291,9 +293,13 @@ a KV tile whose local row max falls below the running max by more than
 independent knobs:
 
 - **compile-time enable** — constructing the kernel with a non-None
-  `skip_softmax_threshold` compiles the skip path in (the `*_skipsoftmax`
-  variants in `build_cutedsl.py` pass a sentinel `1.0` for exactly this);
-  `None` compiles it out, bit-identical to the dense build.
+  `skip_softmax_threshold` compiles the skip path in; `None` compiles it out,
+  bit-identical to the dense build. The FP16 causal variants in
+  `build_cutedsl.py` pass a sentinel `1e-6`, which makes `fmha.py` export ONE
+  module holding both kernels behind one host entry (`make_dual_llm_entry` /
+  `make_dual_paged_entry`): a scale table with fewer than two entries launches
+  the dense kernel, anything else the skip kernel. The two kernels are separate
+  functions, so ptxas allocates their registers independently.
 - **runtime scale table** — deployment never bakes a lambda: the calibrated
   **scale factor S** travels in the engine `config.json` as
   `skip_softmax_prefill_scale_table`, rows of `[seqlen_bin, S]` (a flat S is the one-row
@@ -303,12 +309,12 @@ independent knobs:
   padded to the batch's longest query) and derives
   `log2(lambda_i) = log2(S) - log2(seqlen_kv_i)`. A sequence below the
   first bin, or with `S >= seqlen_kv` (`lambda >= 1` would pass every tile),
-  skips nothing — the dense result to fp16 rounding, inside the skip cubin. The
+  skips nothing — the dense result to fp16 rounding, inside the skip kernel. The
   `skip_softmax_prefill_input` AttentionPlugin attribute (set at export) only
   marks the layers that carry the table input.
 - **dense dispatch** — the runtime binds the table at length 0 when the whole
   prefill batch sits below the table's first skippable length, so short prompts
-  run the independently compiled dense cubin with zero skip-kernel tax.
+  run the module's dense kernel with zero skip-kernel tax.
 
 Restricted to plain causal FP16 attention (no sliding window, no FP8 input,
 no ViT/bidirectional), prefill/context path only.

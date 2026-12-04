@@ -32,7 +32,11 @@ ports flagged `terminal`.
    success, failure, and cancellation. A throw from `prepare()` fails only that request, so
    `prepare()` must not write state that another request reads. To serve more than one request,
    key per-request state by `ctx.slot->batchSlot`, override `stepCohort()`, and refuse in
-   `admit()` a request that cannot share the cohort's settings.
+   `admit()` a request that cannot share the cohort's settings. A request whose stages have all
+   returned `kDone` can be finished at once, on each stage's lane, while the rest of its cohort
+   runs: `finish()` must touch only that request's state, keep what a later step or
+   `diagnostics()` reads until `reset()`, and not depend on the `finish()` of a stage that feeds
+   it from another lane.
 2. **Declare it.** Next to its factory, return its `RunnerDecl`: the runner name, the
    `StageKind`, the ports it can emit, the inputs it accepts, its required config keys, `batches`
    when it overrides `stepCohort()`, and, when it reads the `sampling` or `style` input, the keys
@@ -43,9 +47,8 @@ ports flagged `terminal`.
    `inputs[].from` naming `<stageId>:<portId>` or `request:<field>`, and add the runner to
    `RUNNER_KINDS`, and to `NEEDS_SEQUENCE_BUDGET` if it needs `max_seq`, in
    `tensorrt_edgellm/builder/core/artifacts/multistage.py`. `MultiStageRuntime::load()` checks the
-   structure with `validate()`, then the entry against the runner's declaration and the edges
-   against the lanes with `checkLoadable()`, which `multistage_inference --validate-config` also
-   runs.
+   structure, lanes included, with `validate()`, then the entry against the runner's declaration
+   with `checkLoadable()`; `multistage_inference --validate-config` runs both.
 
 ## `on_missing`
 
@@ -55,4 +58,13 @@ ports flagged `terminal`.
 | `skip` | The stage runs without the input: `ctx.in->find(name)` returns `nullptr`, not an empty tensor. |
 | `prune` | Same as `fail`; the name marks a stage that has nothing to compute without the source. |
 
-Keep every stage on `stream_lane` 0: `MultiStageRuntime::load()` rejects edges between lanes.
+## Lanes
+
+`stream_lane` picks the CUDA stream and must be below the number of stages. Stages on one lane run
+on the caller's thread; with several lanes, each lane steps its own stages on a thread of its own.
+An edge between lanes must be `transport: chunk_stream`: the producer's lane publishes how much of
+the port is written, the consumer's lane binds that much, and a device port also orders the two
+streams with events. A port read on another lane is append-only, so its producer writes it into
+storage claimed at `preallocate()`. A stage-level `max_lead` holds a producer that is that far
+past what each reader says it needs next (`IStage::inputDemand()`); a reader that cannot say never
+holds it.

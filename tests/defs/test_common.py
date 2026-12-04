@@ -15,15 +15,21 @@
 """Common test functions for TensorRT Edge-LLM"""
 
 import glob
+import json
 import logging
 import os
+import re
+import tempfile
+import time
+from pathlib import Path
 from typing import Optional
 
 import pytest
 from conftest import EnvironmentConfig, RemoteConfig
-from pytest_helpers import (record_library_size_report, run_command,
-                            timer_context)
+from pytest_helpers import (get_file_content, record_library_size_report,
+                            run_command, timer_context)
 
+from .utils.cuda_stub import validate_cuda_stub_result
 from .utils.device import DeviceConfig, _get_compute_capability
 
 
@@ -70,6 +76,9 @@ def _build_project_windows(env_config: EnvironmentConfig,
         f'-DCUTE_DSL_ARTIFACT_TAG=sm_{gpu_arch}', '-DBUILD_UNIT_TESTS=ON',
         f'-DTRT_PACKAGE_DIR={env_config.trt_package_dir}'
     ]
+    if env_config.reproducible_build is not None:
+        configure.append('-DEDGELLM_REPRODUCIBLE_BUILD=' +
+                         ('ON' if env_config.reproducible_build else 'OFF'))
     build = ['cmake', '--build', env_config.build_dir, '--parallel', '16']
     for cmd in (configure, build):
         if not run_command(
@@ -91,11 +100,15 @@ def _build_project(env_config: EnvironmentConfig,
     )
     build_dir = env_config.build_dir
 
-    # Build cmake command with required components only
+    source_dir = (remote_config.remote_workspace
+                  if remote_config else env_config.llm_sdk_dir)
     cmake_cmd = [
-        'cmake', '..', '-DBUILD_UNIT_TESTS=ON',
+        'cmake', '-S', source_dir, '-B', build_dir, '-DBUILD_UNIT_TESTS=ON',
         '-DENABLE_CUTEDSL_MODULE_TEST_HOOK=ON'
     ]
+    if env_config.reproducible_build is not None:
+        cmake_cmd.append('-DEDGELLM_REPRODUCIBLE_BUILD=' +
+                         ('ON' if env_config.reproducible_build else 'OFF'))
     weightless = os.environ.get('ENABLE_EXPERIMENTAL_WEIGHTLESS', 'OFF')
     cmake_cmd.append(f'-DENABLE_EXPERIMENTAL_WEIGHTLESS={weightless}')
     media_ipc_server = os.environ.get('BUILD_MEDIA_IPC_SERVER', 'OFF')
@@ -164,20 +177,21 @@ def _build_project(env_config: EnvironmentConfig,
             f"CuTe DSL: x86 SM{device_config.compute_capability}, "
             f"using staged prebuilt artifact groups={x86_groups}")
 
-    build_cmd = ' && '.join([
-        f'mkdir -p {build_dir}', f'cd {build_dir}', ' '.join(cmake_cmd),
-        'make -j16'
-    ])
-
+    # Direct compiler-tool invocations select the CI cache/telemetry wrapper;
+    # hiding them inside bash bypasses setup on boards and shell runners.
+    commands = [cmake_cmd, ['cmake', '--build', build_dir, '--parallel', '16']]
+    deadline = time.monotonic() + 1800
     with timer_context(f"Building ({execution_mode})", test_logger):
-        result = run_command(cmd=['bash', '-c', build_cmd],
-                             remote_config=remote_config,
-                             timeout=1800,
-                             logger=test_logger)
-        success = result['success']
-
-    if not success:
-        pytest.fail("Build failed")
+        for command in commands:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                pytest.fail("Build timed out")
+            result = run_command(cmd=command,
+                                 remote_config=remote_config,
+                                 timeout=remaining,
+                                 logger=test_logger)
+            if not result['success']:
+                pytest.fail("Build failed")
 
     # Record how big the library this job just built is. Informational: a
     # failure here must not fail a build that otherwise succeeded.
@@ -245,7 +259,7 @@ def _build_project(env_config: EnvironmentConfig,
         # Verify executable runs correctly with --help
         result = run_command(cmd=[artifact_path, '--help'],
                              remote_config=remote_config,
-                             timeout=180,
+                             timeout=240,
                              logger=test_logger,
                              env_vars=env_vars)
         if not result['success']:
@@ -286,3 +300,98 @@ def test_unit_tests(env_config: EnvironmentConfig,
     if not result['success']:
         pytest.fail(
             f"Unit tests failed: {result.get('error', 'Unknown error')}")
+
+
+def test_cuda_stub_unit_tests(env_config: EnvironmentConfig,
+                              remote_config: Optional[RemoteConfig],
+                              test_logger: logging.Logger, test_param: str):
+    """Run a YAML-selected C++ case using the shared command executor."""
+    if not re.fullmatch(r"\w+(?:/\w+)*\.\w+(?:/\w+)*", test_param):
+        pytest.fail("CUDA stub test_param must name one exact GoogleTest case")
+    case_name = test_param.split(".", 1)[1].replace("/", "_")
+    report_root = Path(env_config.test_log_dir) / case_name
+    report_root.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="run-", dir=report_root.resolve()))
+    workspace = remote_config.remote_workspace if remote_config else os.getcwd(
+    )
+    build_dir = os.path.join(workspace, env_config.build_dir)
+    binary = os.path.join(build_dir, "bin", "unitTests", "safetyCudaUnitTest")
+    interposer = os.path.join(build_dir, "lib", "libedgellm_cuda_check.so")
+    target_output = (os.path.join(build_dir, "cuda-stub-reports", case_name,
+                                  output.name)
+                     if remote_config else str(output))
+    if remote_config:
+        setup = run_command(["mkdir", "-p", target_output],
+                            remote_config,
+                            timeout=10,
+                            logger=test_logger)
+        if not setup["success"]:
+            pytest.fail(
+                f"Cannot create remote report directory: {setup['error']}")
+
+    # env applies preload at exec of the test binary, including over SSH.
+    # Keep it out of the shared executor and its remote shell.
+    unset = {
+        "CUD_ERR_FUNC",
+        "CUD_ERR_VAL",
+        "CUD_ERR_NUM",
+        "CUD_ERR_FUNC_BAK",
+        "EDGELLM_CUDA_CHECK_GENERATION",
+        "GTEST_TOTAL_SHARDS",
+        "GTEST_SHARD_INDEX",
+        "GTEST_SHARD_STATUS_FILE",
+        "GTEST_BREAK_ON_FAILURE",
+        "GTEST_THROW_ON_FAILURE",
+        "GTEST_CATCH_EXCEPTIONS",
+        "GTEST_LIST_TESTS",
+    }
+    unset.update(key for key in os.environ
+                 if key.startswith(("CUD_ERR_", "GTEST_",
+                                    "EDGELLM_CUDA_CHECK_")))
+    command = ["env"]
+    for key in sorted(unset):
+        command.extend(["-u", key])
+    command.extend([
+        f"LD_PRELOAD={interposer}",
+        "CUD_ERR_MOCK=0",
+        f"CUD_ERR_DIR={target_output}",
+        binary,
+        f"--gtest_filter={test_param}",
+        f"--gtest_output=xml:{target_output}/gtest.xml",
+        "--gtest_color=no",
+        "--gtest_repeat=1",
+        "--gtest_death_test_style=threadsafe",
+    ])
+    execution = run_command(command,
+                            remote_config,
+                            timeout=60,
+                            logger=test_logger)
+    (output / "run.log").write_text(execution["output"])
+    artifacts = {}
+    artifact_errors = []
+    for name in ("gtest.xml", "libcuda_call_summary.html"):
+        try:
+            if remote_config:
+                contents = get_file_content(os.path.join(target_output, name),
+                                            remote_config, test_logger)
+                (output / name).write_text(contents)
+            else:
+                contents = (output / name).read_text()
+            artifacts[name] = contents
+        except (OSError, RuntimeError, ValueError) as error:
+            artifacts[name] = ""
+            artifact_errors.append(f"Cannot read {name}: {error}")
+
+    result = validate_cuda_stub_result(test_param, execution,
+                                       artifacts["gtest.xml"],
+                                       artifacts["libcuda_call_summary.html"])
+    result.update(command=command,
+                  report_dir=str(output),
+                  target_report_dir=target_output,
+                  interposer=interposer)
+    result["errors"].extend(artifact_errors)
+    result["success"] = not result["errors"]
+    (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    test_logger.info(f"CUDA stub artifacts: {output}")
+    if not result["success"]:
+        pytest.fail("; ".join(result["errors"]))

@@ -19,10 +19,12 @@
 
 #include "common/checkMacros.h"
 #include "common/logger.h"
+#include "profiling/timer.h"
 #include "runtime/multiStage/route.h"
 #include "runtime/multiStage/stageRegistry.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cuda_runtime_api.h>
 #include <exception>
@@ -121,44 +123,16 @@ void publishRequestInputs(RequestSlot const& slot, std::vector<PortBindings>& bi
     }
 }
 
-/*!
- * @brief Refuse a topology whose data edges cross a lane boundary.
- *
- * Two stages on different streams need an inter-stream handshake before the consumer
- * may read the producer's buffer, and no transport implements one, so every data edge
- * must stay inside one lane.
- */
-void rejectCrossLaneEdges(MultiStageConfig const& config)
-{
-    for (auto const& stage : config.stages)
-    {
-        for (auto const& input : stage.inputs)
-        {
-            SourceRef const ref = parseSourceRef(input.from);
-            if (ref.fromRequest)
-            {
-                continue;
-            }
-            auto const* producer = config.findStage(ref.stageId);
-            ELLM_CHECK(producer != nullptr, "stage '" + stage.id + "': unknown source stage '" + ref.stageId + "'");
-            ELLM_CHECK(producer->streamLane == stage.streamLane,
-                "stage '" + stage.id + "' input '" + input.name + "' crosses a lane boundary ("
-                    + std::to_string(producer->streamLane) + " -> " + std::to_string(stage.streamLane)
-                    + "); cross-lane data transport is not implemented");
-        }
-    }
-}
-
-//! Bind a producer's port values to the inputs that consume them.
+//! Bind a producer's port values to the inputs on its own lane that consume them; the lanes
+//! carry the rest.
 void publishOutputs(int32_t producer, Route const& route, std::vector<PortBindings>& bindings)
 {
     for (auto const& edge : route.edges())
     {
-        if (edge.producer != producer)
+        if (edge.producer != producer || edge.crossLane)
         {
             continue;
         }
-        ELLM_CHECK(!edge.crossLane, "cross-lane edge reached publishOutputs; load() should have rejected it");
         auto const* value = bindings[static_cast<size_t>(producer)].find(edge.port);
         if (value != nullptr)
         {
@@ -193,6 +167,16 @@ namespace
 int32_t stageWidth(StageConfig const& stage, RunnerDecl const& decl) noexcept
 {
     return decl.batches ? std::max(stage.maxBatch, 1) : 1;
+}
+
+//! Above any count a port reaches; a feed only checks that counts never run backwards.
+constexpr int64_t kUnboundedCount = int64_t{1} << 40;
+//! How long a parked lane sleeps before looking again on its own; a publish or a cancel wakes it sooner.
+constexpr std::chrono::milliseconds kParkTimeout{50};
+
+bool livesOnDevice(PortKind kind) noexcept
+{
+    return kind == PortKind::kEmbeds || kind == PortKind::kHidden;
 }
 
 } // namespace
@@ -268,8 +252,19 @@ bool MultiStageRuntime::inputsReady(int32_t stageIndex, Seat const& seat) const
     return true;
 }
 
+void MultiStageRuntime::joinLanes() noexcept
+{
+    mFeeds.clear();
+    mStallWatch.reset();
+    for (auto& lane : mLanes)
+    {
+        lane.worker.reset();
+    }
+}
+
 void MultiStageRuntime::destroyLanes() noexcept
 {
+    joinLanes();
     for (auto& lane : mLanes)
     {
         if (lane.stream != nullptr)
@@ -284,9 +279,10 @@ MultiStageRuntime::MultiStageRuntime() = default;
 
 MultiStageRuntime::~MultiStageRuntime()
 {
-    // Reverse of load(). Stages record work on their lane's stream, so the streams have to
-    // outlive them.
+    // Reverse of load(). A stage is torn down with no lane thread left to step it, and before the
+    // streams it records work on.
     mSeats.clear();
+    joinLanes();
     mStages.clear();
     destroyLanes();
 }
@@ -294,7 +290,6 @@ MultiStageRuntime::~MultiStageRuntime()
 void MultiStageRuntime::checkLoadable(MultiStageConfig const& config, StageRegistry const& runners)
 {
     validateRunners(config, runners);
-    rejectCrossLaneEdges(config);
 }
 
 void MultiStageRuntime::load(std::string const& configRoot, SharedResources& shared, StageRegistry const* runners)
@@ -327,9 +322,16 @@ void MultiStageRuntime::load(
             lanes = std::max(lanes, stage.streamLane + 1);
         }
         mLanes.resize(static_cast<size_t>(lanes));
-        for (auto& lane : mLanes)
+        // A lane further downstream is closer to the output a listener waits for, so it outranks
+        // the lanes feeding it; one lane keeps the default priority.
+        int32_t leastPriority = 0;
+        int32_t greatestPriority = 0;
+        CUDA_CHECK(cudaDeviceGetStreamPriorityRange(&leastPriority, &greatestPriority));
+        for (size_t index = 0; index < mLanes.size(); ++index)
         {
-            CUDA_CHECK(cudaStreamCreateWithFlags(&lane.stream, cudaStreamNonBlocking));
+            int32_t const priority
+                = lanes > 1 ? std::max(greatestPriority, leastPriority - static_cast<int32_t>(index)) : leastPriority;
+            CUDA_CHECK(cudaStreamCreateWithPriority(&mLanes[index].stream, cudaStreamNonBlocking, priority));
         }
 
         mStages.resize(mConfig.stages.size());
@@ -361,11 +363,16 @@ void MultiStageRuntime::load(
             }
         }
 
+        if (lanes > 1)
+        {
+            buildLanes();
+        }
         LOG_INFO("multistage topology '%s': %zu stages on %d lane(s)", mConfig.label.c_str(), mStages.size(), lanes);
     }
     catch (...)
     {
-        // Nothing half-built escapes: drop the stages, then the streams.
+        // Nothing half-built escapes: stop the lanes, drop the stages, then the streams.
+        joinLanes();
         mStages.clear();
         mStageWidths.clear();
         mSeats.clear();
@@ -468,7 +475,22 @@ RequestSlot* MultiStageRuntime::submit(PortBindings const& payload, Sinks const&
             auto const& stage = mConfig.stages[index];
             auto ctx = contextFor(seat, stageIndex);
             std::string reason;
-            if (!mStages[index]->admit(ctx, reason))
+            bool admitted = false;
+            try
+            {
+                admitted = mStages[index]->admit(ctx, reason);
+            }
+            catch (std::exception const& admitError)
+            {
+                error = where(stage) + admitError.what();
+                return nullptr;
+            }
+            catch (...)
+            {
+                error = where(stage) + "unknown exception in admit()";
+                return nullptr;
+            }
+            if (!admitted)
             {
                 // admit() does no GPU work, and the seat dies with its bindings, so nothing
                 // has to be unwound before the caller sees the refusal.
@@ -487,11 +509,20 @@ RequestSlot* MultiStageRuntime::submit(PortBindings const& payload, Sinks const&
         error = admissionError.what();
         return nullptr;
     }
+    catch (...)
+    {
+        error = "unknown exception in submit()";
+        return nullptr;
+    }
 }
 
 std::vector<Response> MultiStageRuntime::run()
 {
     ELLM_CHECK(!mSeats.empty(), "run() with nothing admitted");
+    if (mLanes.size() > 1)
+    {
+        return runOnLanes();
+    }
 
     auto const cohort = mSeats.size();
     auto const stageCount = mConfig.stages.size();
@@ -513,9 +544,14 @@ std::vector<Response> MultiStageRuntime::run()
         = [cohort](int32_t stageIndex, size_t member) { return static_cast<size_t>(stageIndex) * cohort + member; };
 
     std::vector<FinishReason> reasons(cohort, FinishReason::kCompleted);
-    // Cleared once a member is cancelled or fails: it stops being stepped, but the others
-    // keep going, and finishAll() still runs for every seat.
+    // Cleared once a member is cancelled, fails or finishes: it stops being stepped, but the others
+    // keep going, and every seat is still finished.
     std::vector<char> live(cohort, 1);
+    // Route stages each member has not finished. A member leaves the live set the moment its last one
+    // is done, so a cohort-mate's throw later in the same round cannot rewrite its outcome.
+    std::vector<size_t> remaining(cohort, order.size());
+    // Per stage and member, set when a member is finished before the cohort ends.
+    std::vector<char> finished(stageCount * cohort, 0);
 
     // Reserved once so the per-round clear() and push_back() calls reuse their storage.
     std::vector<size_t> members;
@@ -575,20 +611,10 @@ std::vector<Response> MultiStageRuntime::run()
                             continue;
                         }
                         auto prepareCtx = contextFor(mSeats[member], stageIndex);
-                        try
+                        auto failure = prepareStage(index, prepareCtx);
+                        if (!failure.empty())
                         {
-                            mStages[index]->prepare(prepareCtx);
-                        }
-                        catch (std::exception const& error)
-                        {
-                            responses[member].error = where(mConfig.stages[index]) + error.what();
-                            retire(member, FinishReason::kFailed);
-                            progressed = true;
-                            continue;
-                        }
-                        catch (...)
-                        {
-                            responses[member].error = where(mConfig.stages[index]) + "unknown exception in prepare()";
+                            responses[member].error = std::move(failure);
                             retire(member, FinishReason::kFailed);
                             progressed = true;
                             continue;
@@ -617,28 +643,22 @@ std::vector<Response> MultiStageRuntime::run()
                     handles.push_back(&ctx);
                 }
                 results.assign(members.size(), StageStatus::kFailed);
-                try
-                {
-                    mStages[index]->stepCohort(handles, results);
-                }
-                catch (std::exception const& error)
-                {
-                    throw std::runtime_error(where(mConfig.stages[index]) + error.what());
-                }
-                catch (...)
-                {
-                    throw std::runtime_error(where(mConfig.stages[index]) + "unknown exception in stepCohort()");
-                }
+                stepStage(index, handles, results);
 
                 for (size_t i = 0; i < members.size(); ++i)
                 {
                     auto const member = members[i];
                     status[at(stageIndex, member)] = results[i];
+                    if (results[i] == StageStatus::kDone && --remaining[member] == 0)
+                    {
+                        live[member] = 0;
+                    }
                     if (results[i] == StageStatus::kFailed)
                     {
-                        LOG_ERROR("%sstep failed for request %llu", where(mConfig.stages[index]).c_str(),
-                            static_cast<unsigned long long>(mSeats[member].slot->requestId));
-                        responses[member].error = where(mConfig.stages[index]) + "step failed";
+                        responses[member].error = stepFailure(index, *mSeats[member].slot);
+                        LOG_ERROR("multistage request %llu failed: %s",
+                            static_cast<unsigned long long>(mSeats[member].slot->requestId),
+                            responses[member].error.c_str());
                         retire(member, FinishReason::kFailed);
                         continue;
                     }
@@ -657,30 +677,29 @@ std::vector<Response> MultiStageRuntime::run()
                         retire(member, FinishReason::kCancelled);
                     }
                 }
+
+                // A member this step left with every stage done is finished now rather than when the cohort is:
+                // after the read above, so that a cancel seen in its last step still reads as one, and after every
+                // member's outputs from the step are published.
+                for (auto const member : members)
+                {
+                    if (remaining[member] != 0)
+                    {
+                        continue;
+                    }
+                    for (auto const routeStage : order)
+                    {
+                        auto const failure = finishMember(routeStage, member, reasons[member]);
+                        finished[at(routeStage, member)] = 1;
+                        if (!failure.empty())
+                        {
+                            failMember(responses, member, failure);
+                        }
+                    }
+                }
             }
 
-            bool anyLive = false;
-            for (size_t member = 0; member < cohort; ++member)
-            {
-                if (live[member] == 0)
-                {
-                    continue;
-                }
-                bool done = true;
-                for (auto const stageIndex : order)
-                {
-                    done = done && status[at(stageIndex, member)] == StageStatus::kDone;
-                }
-                // A finished member leaves the live set, so a cohort-mate's later throw or stall
-                // cannot rewrite its outcome.
-                if (done)
-                {
-                    live[member] = 0;
-                    continue;
-                }
-                anyLive = true;
-            }
-            if (!anyLive)
+            if (std::none_of(live.begin(), live.end(), [](char isLive) { return isLive != 0; }))
             {
                 break;
             }
@@ -736,7 +755,7 @@ std::vector<Response> MultiStageRuntime::run()
 
     // Reached from every exit above, including the two catches: a stage that never gets
     // finish() never emits its terminating chunk, and the caller waits forever.
-    finishAll(reasons, responses);
+    finishAll(reasons, finished, responses);
     for (size_t member = 0; member < cohort; ++member)
     {
         responses[member].ok = reasons[member] != FinishReason::kFailed && responses[member].error.empty();
@@ -756,54 +775,877 @@ IStage const* MultiStageRuntime::stage(std::string const& stageId) const noexcep
     return nullptr;
 }
 
-void MultiStageRuntime::cancel(RequestSlot& slot) noexcept
+void MultiStageRuntime::buildLanes()
 {
-    // One flag on the slot. The step loop reads it before and after each of this member's
-    // steps, and finishAll() then calls finish(kCancelled) on every active stage for it, so
-    // cancellation reaches the whole topology rather than stopping at whichever stage was running.
-    slot.abandon.request();
+    int32_t device = 0;
+    CUDA_CHECK(cudaGetDevice(&device));
+    std::vector<LaneWorker const*> workers;
+    for (auto& lane : mLanes)
+    {
+        lane.worker = std::make_unique<LaneWorker>(device);
+        workers.push_back(lane.worker.get());
+    }
+    mStallWatch = std::make_unique<StallWatch>(std::move(workers));
+
+    // One row per member a cohort can hold, so a run never builds a feed.
+    int32_t rows = 1;
+    for (auto const width : mStageWidths)
+    {
+        rows = std::max(rows, width);
+    }
+    mFeeds.resize(static_cast<size_t>(rows));
+    for (auto& feeds : mFeeds)
+    {
+        for (size_t consumer = 0; consumer < mConfig.stages.size(); ++consumer)
+        {
+            auto const& stage = mConfig.stages[consumer];
+            for (auto const& input : stage.inputs)
+            {
+                auto const ref = parseSourceRef(input.from);
+                if (ref.fromRequest)
+                {
+                    continue;
+                }
+                auto const producer = mConfig.stageIndex(ref.stageId);
+                auto const& source = mConfig.stages[static_cast<size_t>(producer)];
+                if (source.streamLane == stage.streamLane)
+                {
+                    continue;
+                }
+                auto feed = std::make_unique<Feed>();
+                feed->producer = producer;
+                feed->consumer = static_cast<int32_t>(consumer);
+                feed->port = ref.portId;
+                feed->inputName = input.name;
+                auto* const signal = &mLanes[static_cast<size_t>(stage.streamLane)].worker->signal();
+                feed->stream.bind(nullptr, kUnboundedCount, signal);
+                auto const* port = source.findPort(ref.portId);
+                if (port != nullptr && livesOnDevice(port->kind))
+                {
+                    feed->handoff = std::make_unique<DeviceHandoff>();
+                    feed->handoff->bind(signal);
+                }
+                feeds.push_back(std::move(feed));
+            }
+        }
+    }
 }
 
-void MultiStageRuntime::finishAll(std::vector<FinishReason> const& reasons, std::vector<Response>& responses)
+std::vector<Response> MultiStageRuntime::runOnLanes()
 {
     auto const cohort = mSeats.size();
-    auto const& order = mSeats.front().slot->route.order();
+    auto const stageCount = mConfig.stages.size();
 
-    auto const fail = [&](size_t member, std::string const& message) {
-        LOG_ERROR("multistage request %llu failed: %s", static_cast<unsigned long long>(mSeats[member].slot->requestId),
-            message.c_str());
-        auto& error = responses[member].error;
-        error += (error.empty() ? "" : "; ") + message;
-    };
-    for (auto const stageIndex : order)
+    std::vector<Response> responses(cohort);
+    LaneRun run;
+    run.cohort = cohort;
+    run.status.assign(stageCount * cohort, StageStatus::kMore);
+    run.prepared.assign(stageCount * cohort, 0);
+    run.unfinished.assign(stageCount * cohort, 0);
+    run.finished.assign(stageCount * cohort, 0);
+    run.outcome = std::make_unique<std::atomic<uint8_t>[]>(cohort);
+    run.remaining = std::make_unique<std::atomic<int32_t>[]>(cohort);
+    run.errors.assign(cohort, std::string{});
+    for (size_t member = 0; member < cohort; ++member)
     {
-        auto const index = static_cast<size_t>(stageIndex);
-        auto const& stage = mConfig.stages[index];
-        for (size_t member = 0; member < cohort; ++member)
+        auto& seat = mSeats[member];
+        responses[member].requestId = seat.slot->requestId;
+        run.outcome[member].store(0, std::memory_order_relaxed);
+        run.remaining[member].store(static_cast<int32_t>(seat.slot->route.order().size()), std::memory_order_relaxed);
+        for (auto& feed : mFeeds[static_cast<size_t>(seat.slot->batchSlot)])
         {
-            auto& seat = mSeats[member];
-            auto ctx = contextFor(seat, stageIndex);
+            feed->active = std::any_of(
+                seat.slot->route.edges().begin(), seat.slot->route.edges().end(), [&feed](RouteEdge const& edge) {
+                    return edge.producer == feed->producer && edge.consumer == feed->consumer
+                        && edge.inputName == feed->inputName;
+                });
+            feed->stream.rearm();
+            feed->started = false;
+            feed->closed = false;
+            feed->published = 0;
+            feed->demandSeen = -1;
+            feed->demand.store(-1, std::memory_order_relaxed);
+            feed->prototype = PortValue{};
+            feed->seenCount = -1;
+            feed->seenEnd = StreamEnd::kOpen;
+            feed->acquired = false;
+        }
+        // A lane parked on another lane's output learns of a cancel only through its signal.
+        seat.slot->abandon.onRequest([this]() {
+            for (auto& lane : mLanes)
+            {
+                lane.worker->signal().notify();
+            }
+        });
+    }
+
+    bool const profiling = getProfilingEnabled();
+    for (size_t lane = 0; lane < mLanes.size(); ++lane)
+    {
+        mLanes[lane].worker->launch([this, lane, &run]() { runLane(static_cast<int32_t>(lane), run); }, profiling);
+    }
+    // Sampled between the waits below rather than waited on, so lanes that finish return run() at once.
+    mStallWatch->reset();
+    // The members the stall check failed; sized only when it fires.
+    std::vector<char> stallFailed;
+    while (true)
+    {
+        bool idle = true;
+        for (size_t laneIndex = 0; laneIndex < mLanes.size(); ++laneIndex)
+        {
+            auto& worker = *mLanes[laneIndex].worker;
+            if (!worker.waitFor(std::chrono::milliseconds(10)))
+            {
+                idle = false;
+                continue;
+            }
+            // Joined as soon as its job returns: a lane whose thread could not run the job never steps its stages,
+            // and the other lanes wait for every member's outcome. One the route does not reach keeps none waiting.
             try
             {
-                mStages[index]->finish(ctx, reasons[member]);
-                // finish() is where a producer marks its stream complete and a vocoder drains
-                // its tail. Publishing here, in order(), is what lets the consumer's finish()
-                // see that last binding.
-                publishOutputs(stageIndex, seat.slot->route, seat.bindings);
+                worker.join();
             }
             catch (std::exception const& error)
             {
-                // Keep going: one stage throwing must not cost the others their terminating
-                // chunk, and the failure is this member's alone.
-                fail(member, where(stage) + error.what());
+                auto const& order = mSeats.front().slot->route.order();
+                if (std::any_of(order.begin(), order.end(),
+                        [&](int32_t stageIndex) { return laneOf(stageIndex) == static_cast<int32_t>(laneIndex); }))
+                {
+                    for (size_t member = 0; member < cohort; ++member)
+                    {
+                        endMember(run, member, FinishReason::kFailed, error.what());
+                    }
+                }
             }
-            catch (...)
+        }
+        if (idle)
+        {
+            break;
+        }
+        if (stallFailed.empty() && mStallWatch->sample(mStallGrace, std::chrono::steady_clock::now()))
+        {
+            // Lanes park only on another lane's output and the graph has no cycles, so this is a
+            // producer that stopped short of what its consumer waits for.
+            stallFailed.assign(cohort, 0);
+            for (size_t member = 0; member < cohort; ++member)
             {
-                fail(member, where(stage) + "unknown exception in finish()");
+                stallFailed[member] = endMember(run, member, FinishReason::kFailed,
+                    "every lane with work left waited " + std::to_string(mStallGrace.count())
+                        + " ms on another lane with nothing moving");
             }
         }
     }
 
+    std::vector<FinishReason> reasons(cohort, FinishReason::kCompleted);
+    for (size_t member = 0; member < cohort; ++member)
+    {
+        auto const outcome = run.outcome[member].load(std::memory_order_acquire);
+        if (outcome != 0)
+        {
+            reasons[member] = static_cast<FinishReason>(outcome - 1);
+        }
+        responses[member].error = run.errors[member];
+        if (!stallFailed.empty() && stallFailed[member] != 0)
+        {
+            // Each lane marked what it left unfinished as it let the member go.
+            auto const& order = mSeats.front().slot->route.order();
+            std::vector<StageStatus> memberStatus(stageCount, StageStatus::kDone);
+            for (auto const stageIndex : order)
+            {
+                if (run.unfinished[static_cast<size_t>(stageIndex) * cohort + member] != 0)
+                {
+                    memberStatus[static_cast<size_t>(stageIndex)] = StageStatus::kMore;
+                }
+            }
+            responses[member].error += "; still blocked: " + blockedStages(mConfig, order, memberStatus);
+        }
+    }
+
+    // In route order, each on its own lane: finish() is where a producer completes what it hands
+    // downstream, so the next stage's finish() reads it on the lane that receives it. The members whose
+    // every stage completed were finished by their lanes already.
+    for (auto const stageIndex : mSeats.front().slot->route.order())
+    {
+        auto const first = run.finished.begin() + static_cast<std::ptrdiff_t>(static_cast<size_t>(stageIndex) * cohort);
+        if (std::all_of(first, first + static_cast<std::ptrdiff_t>(cohort), [](char done) { return done != 0; }))
+        {
+            continue;
+        }
+        auto const laneIndex = laneOf(stageIndex);
+        auto& worker = *mLanes[static_cast<size_t>(laneIndex)].worker;
+        auto const note = [&](char const* what) {
+            for (size_t member = 0; member < cohort; ++member)
+            {
+                if (run.finished[static_cast<size_t>(stageIndex) * cohort + member] != 0)
+                {
+                    continue;
+                }
+                auto& message = responses[member].error;
+                message
+                    += (message.empty() ? "" : "; ") + where(mConfig.stages[static_cast<size_t>(stageIndex)]) + what;
+            }
+        };
+        bool reached = false;
+        worker.launch(
+            [this, stageIndex, laneIndex, &run, &reasons, &responses, &note, &reached]() {
+                try
+                {
+                    receiveFeeds(laneIndex, run);
+                }
+                catch (std::exception const& error)
+                {
+                    note(error.what());
+                }
+                finishStage(stageIndex, reasons, run.finished, responses);
+                reached = true;
+                for (size_t member = 0; member < run.cohort; ++member)
+                {
+                    if (run.finished[static_cast<size_t>(stageIndex) * run.cohort + member] != 0)
+                    {
+                        continue;
+                    }
+                    publishFeeds(stageIndex, member, /*final=*/true);
+                    releaseHandoffs(stageIndex, member);
+                }
+            },
+            profiling);
+        try
+        {
+            worker.join();
+        }
+        catch (std::exception const& error)
+        {
+            note(error.what());
+        }
+        if (!reached)
+        {
+            // The lane's thread never ran it, so the caller's does: finish() is what ends this stage's channels.
+            finishStage(stageIndex, reasons, run.finished, responses);
+        }
+    }
+    if (profiling)
+    {
+        // Lanes time into timers of their own; a caller reads the one on its thread, as on a single lane.
+        for (auto& lane : mLanes)
+        {
+            gTimer.absorb(*lane.worker->laneTimer());
+        }
+    }
+    collectReports(reasons, responses);
+    for (size_t member = 0; member < cohort; ++member)
+    {
+        responses[member].ok = reasons[member] != FinishReason::kFailed && responses[member].error.empty();
+    }
+    return responses;
+}
+
+void MultiStageRuntime::runLane(int32_t laneIndex, LaneRun& run)
+{
+    auto const cohort = run.cohort;
+    auto const& order = mSeats.front().slot->route.order();
+    auto& lane = mLanes[static_cast<size_t>(laneIndex)];
+    auto const at
+        = [cohort](int32_t stageIndex, size_t member) { return static_cast<size_t>(stageIndex) * cohort + member; };
+
+    std::vector<char> ended(cohort, 0);
+    //! Members this lane let go of and has since finished its stages for.
+    std::vector<char> settled(cohort, 0);
+    std::vector<char> stepped(mConfig.stages.size(), 0);
+    //! Stages this round held back for their readers (max_lead).
+    std::vector<char> held(mConfig.stages.size(), 0);
+    std::vector<size_t> members;
+    std::vector<StageExecContext> contexts;
+    std::vector<StageExecContext*> handles;
+    std::vector<StageStatus> results;
+    members.reserve(cohort);
+    contexts.reserve(cohort);
+    handles.reserve(cohort);
+    results.reserve(cohort);
+    bool const holdsStage
+        = std::any_of(order.begin(), order.end(), [&](int32_t stageIndex) { return laneOf(stageIndex) == laneIndex; });
+
+    // Stops this lane's stages for a member another lane ended or the caller cancelled.
+    auto const live = [&](size_t member) {
+        if (ended[member] != 0)
+        {
+            return false;
+        }
+        if (run.outcome[member].load(std::memory_order_acquire) == 0 && !mSeats[member].slot->abandon.requested())
+        {
+            return true;
+        }
+        endMember(run, member, FinishReason::kCancelled, {});
+        ended[member] = 1;
+        for (auto const stageIndex : order)
+        {
+            if (laneOf(stageIndex) == laneIndex)
+            {
+                auto& status = run.status[at(stageIndex, member)];
+                run.unfinished[at(stageIndex, member)] = status != StageStatus::kDone;
+                status = StageStatus::kDone;
+            }
+        }
+        return false;
+    };
+    // Only a member whose every stage returned kDone is finished before the cohort ends: finish() for a member a
+    // stage still holds may have to step it out, and a backbone steps its whole cohort to do so. A stage on another
+    // lane may still return kDone for a member this lane let go of, so the check repeats until the lane stops.
+    auto const finishable = [&](size_t member) {
+        return ended[member] != 0 && settled[member] == 0 && run.remaining[member].load(std::memory_order_acquire) == 0;
+    };
+    auto const woken = [&]() {
+        for (size_t member = 0; member < cohort; ++member)
+        {
+            if (ended[member] == 0
+                && (run.outcome[member].load(std::memory_order_acquire) != 0
+                    || mSeats[member].slot->abandon.requested()))
+            {
+                return true;
+            }
+            if (finishable(member))
+            {
+                return true;
+            }
+        }
+        if (feedsMoved(laneIndex))
+        {
+            return true;
+        }
+        // A producer held back for its readers resumes when one of them asks for more. Only a held
+        // producer is checked, so the producer-owned fields read here belong to this lane.
+        for (size_t member = 0; member < cohort; ++member)
+        {
+            for (auto const& feed : mFeeds[static_cast<size_t>(mSeats[member].slot->batchSlot)])
+            {
+                if (held[static_cast<size_t>(feed->producer)] != 0 && ended[member] == 0 && feed->active
+                    && !feed->closed && feed->demand.load(std::memory_order_acquire) != feed->demandSeen)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    try
+    {
+        // The previous request's readers have to be done with a window before this lane rewrites it.
+        for (auto& feeds : mFeeds)
+        {
+            for (auto& feed : feeds)
+            {
+                if (feed->handoff != nullptr && laneOf(feed->producer) == laneIndex && feed->epoch != 0)
+                {
+                    feed->handoff->awaitRelease(lane.stream, feed->epoch);
+                }
+            }
+        }
+
+        while (true)
+        {
+            bool progressed = receiveFeeds(laneIndex, run);
+            std::fill(held.begin(), held.end(), 0);
+            for (auto const stageIndex : order)
+            {
+                if (laneOf(stageIndex) != laneIndex)
+                {
+                    continue;
+                }
+                auto const index = static_cast<size_t>(stageIndex);
+                members.clear();
+                contexts.clear();
+                bool waiting = false;
+                for (size_t member = 0; member < cohort; ++member)
+                {
+                    if (!live(member) || run.status[at(stageIndex, member)] == StageStatus::kDone)
+                    {
+                        continue;
+                    }
+                    if (run.prepared[at(stageIndex, member)] == 0)
+                    {
+                        if (!inputsReady(stageIndex, mSeats[member]))
+                        {
+                            waiting = true;
+                            continue;
+                        }
+                        auto prepareCtx = contextFor(mSeats[member], stageIndex);
+                        auto const failure = prepareStage(index, prepareCtx);
+                        if (!failure.empty())
+                        {
+                            endMember(run, member, FinishReason::kFailed, failure);
+                            reportDemand(stageIndex, member, /*done=*/true);
+                            progressed = true;
+                            continue;
+                        }
+                        publishOutputs(stageIndex, mSeats[member].slot->route, mSeats[member].bindings);
+                        publishFeeds(stageIndex, member, /*final=*/false);
+                        run.prepared[at(stageIndex, member)] = 1;
+                        progressed = true;
+                    }
+                    members.push_back(member);
+                }
+                // A stage forms its cohort on its first step. Inputs from another lane can reach the
+                // members in different rounds, so that step waits for all of them.
+                if (members.empty() || (waiting && stepped[index] == 0))
+                {
+                    continue;
+                }
+                if (mConfig.stages[index].maxLead > 0 && aheadOfReaders(stageIndex, members))
+                {
+                    held[index] = 1;
+                    continue;
+                }
+
+                for (auto const member : members)
+                {
+                    contexts.push_back(contextFor(mSeats[member], stageIndex));
+                }
+                handles.clear();
+                for (auto& ctx : contexts)
+                {
+                    handles.push_back(&ctx);
+                }
+                results.assign(members.size(), StageStatus::kFailed);
+                stepStage(index, handles, results);
+                stepped[index] = 1;
+
+                for (size_t i = 0; i < members.size(); ++i)
+                {
+                    auto const member = members[i];
+                    run.status[at(stageIndex, member)] = results[i];
+                    if (results[i] == StageStatus::kFailed)
+                    {
+                        endMember(run, member, FinishReason::kFailed, stepFailure(index, *mSeats[member].slot));
+                        reportDemand(stageIndex, member, /*done=*/true);
+                        continue;
+                    }
+                    publishOutputs(stageIndex, mSeats[member].slot->route, mSeats[member].bindings);
+                    publishFeeds(stageIndex, member, /*final=*/results[i] == StageStatus::kDone);
+                    reportDemand(stageIndex, member, /*done=*/results[i] == StageStatus::kDone);
+                    if (results[i] != StageStatus::kBlocked)
+                    {
+                        progressed = true;
+                    }
+                    // Its last stage done, the member keeps its outcome whatever a cohort-mate does later.
+                    // A cancel that landed during that step still reads as one, as on a single lane. One
+                    // ended first elsewhere wakes the lanes too, since its stages can now be finished.
+                    if (results[i] == StageStatus::kDone
+                        && run.remaining[member].fetch_sub(1, std::memory_order_acq_rel) == 1
+                        && !endMember(run, member,
+                            mSeats[member].slot->abandon.requested() ? FinishReason::kCancelled
+                                                                     : FinishReason::kCompleted,
+                            {}))
+                    {
+                        wakeLanes();
+                    }
+                }
+            }
+
+            // The lane stays until every member has an outcome, even with nothing of its own left to step, since a
+            // member another lane completes is finished here, on this lane's thread.
+            bool open = false;
+            for (size_t member = 0; member < cohort; ++member)
+            {
+                open = live(member) || open;
+            }
+            for (size_t member = 0; member < cohort; ++member)
+            {
+                if (finishable(member))
+                {
+                    settled[member] = 1;
+                    finishOnLane(laneIndex, member, run);
+                    progressed = true;
+                }
+            }
+            if (!holdsStage || !open)
+            {
+                break;
+            }
+            if (progressed)
+            {
+                lane.worker->noteProgress();
+            }
+            else
+            {
+                lane.worker->park(woken, kParkTimeout);
+            }
+        }
+    }
+    catch (std::exception const& error)
+    {
+        // As on one lane: a throw from stepCohort() cannot be pinned on one member.
+        for (size_t member = 0; member < cohort; ++member)
+        {
+            endMember(run, member, FinishReason::kFailed, error.what());
+        }
+    }
+    catch (...)
+    {
+        for (size_t member = 0; member < cohort; ++member)
+        {
+            endMember(run, member, FinishReason::kFailed, "unknown exception on lane " + std::to_string(laneIndex));
+        }
+    }
+}
+
+bool MultiStageRuntime::receiveFeeds(int32_t laneIndex, LaneRun& run)
+{
+    bool changed = false;
+    auto const stream = mLanes[static_cast<size_t>(laneIndex)].stream;
+    for (size_t member = 0; member < run.cohort; ++member)
+    {
+        auto& seat = mSeats[member];
+        for (auto& feed : mFeeds[static_cast<size_t>(seat.slot->batchSlot)])
+        {
+            if (!feed->active || laneOf(feed->consumer) != laneIndex)
+            {
+                continue;
+            }
+            auto const view = feed->stream.view();
+            if (view.count == feed->seenCount && view.end == feed->seenEnd)
+            {
+                continue;
+            }
+            feed->seenCount = view.count;
+            feed->seenEnd = view.end;
+            // Nothing published yet, so the prototype is not this request's to read.
+            if (view.count == 0 && view.end == StreamEnd::kOpen)
+            {
+                continue;
+            }
+            if (feed->handoff != nullptr && !feed->acquired && feed->prototype.data != nullptr)
+            {
+                ELLM_CHECK(feed->handoff->acquire(stream, seat.slot->requestId),
+                    where(mConfig.stages[static_cast<size_t>(feed->producer)]) + "port '" + feed->port
+                        + "' was published to another lane without its device handoff");
+                feed->acquired = true;
+            }
+            feed->bound = feed->prototype;
+            if (feed->bound.shape.empty())
+            {
+                feed->bound.shape.push_back(0);
+            }
+            feed->bound.shape.front() = view.count;
+            feed->bound.complete = view.end != StreamEnd::kOpen;
+            seat.bindings[static_cast<size_t>(feed->consumer)].bind(feed->inputName, feed->bound);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+void MultiStageRuntime::publishFeeds(int32_t producer, size_t member, bool final)
+{
+    if (mFeeds.empty())
+    {
+        return;
+    }
+    auto& seat = mSeats[member];
+    auto const stream = mLanes[static_cast<size_t>(laneOf(producer))].stream;
+    for (auto& feed : mFeeds[static_cast<size_t>(seat.slot->batchSlot)])
+    {
+        if (!feed->active || feed->producer != producer || feed->closed)
+        {
+            continue;
+        }
+        auto const* value = seat.bindings[static_cast<size_t>(producer)].find(feed->port);
+        int64_t const rows = value != nullptr && !value->shape.empty() ? value->shape.front() : 0;
+        bool const complete = value != nullptr && value->complete;
+        if (!feed->started && value != nullptr && (rows > 0 || complete))
+        {
+            feed->prototype = *value;
+            feed->started = true;
+            if (feed->handoff != nullptr)
+            {
+                feed->handoff->publish(stream, seat.slot->requestId);
+                feed->epoch = seat.slot->requestId;
+            }
+        }
+        if (feed->started)
+        {
+            ELLM_CHECK(value != nullptr && value->data == feed->prototype.data,
+                where(mConfig.stages[static_cast<size_t>(producer)]) + "port '" + feed->port
+                    + "' moved its buffer while another lane reads it");
+        }
+        // A stage that is done produces nothing more, whether or not it said so on the port.
+        if (complete || final)
+        {
+            feed->stream.close(StreamEnd::kCompleted, feed->started ? rows : 0);
+            feed->closed = true;
+        }
+        else if (feed->started)
+        {
+            feed->stream.publish(rows);
+            feed->published = rows;
+        }
+    }
+}
+
+bool MultiStageRuntime::feedsMoved(int32_t laneIndex) const
+{
+    for (auto const& seat : mSeats)
+    {
+        for (auto const& feed : mFeeds[static_cast<size_t>(seat.slot->batchSlot)])
+        {
+            if (!feed->active || laneOf(feed->consumer) != laneIndex)
+            {
+                continue;
+            }
+            auto const view = feed->stream.view();
+            if (view.count != feed->seenCount || view.end != feed->seenEnd)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool MultiStageRuntime::aheadOfReaders(int32_t producer, std::vector<size_t> const& members)
+{
+    auto const lead = static_cast<int64_t>(mConfig.stages[static_cast<size_t>(producer)].maxLead);
+    bool held = false;
+    for (auto const member : members)
+    {
+        for (auto& feed : mFeeds[static_cast<size_t>(mSeats[member].slot->batchSlot)])
+        {
+            if (!feed->active || feed->producer != producer || feed->closed)
+            {
+                continue;
+            }
+            auto const demand = feed->demand.load(std::memory_order_acquire);
+            feed->demandSeen = demand;
+            // A reader that cannot say what it needs may need everything, so it never holds the producer.
+            if (demand < 0 || feed->published - demand < lead)
+            {
+                return false;
+            }
+            held = true;
+        }
+    }
+    return held;
+}
+
+void MultiStageRuntime::reportDemand(int32_t consumer, size_t member, bool done)
+{
+    auto& seat = mSeats[member];
+    for (auto& feed : mFeeds[static_cast<size_t>(seat.slot->batchSlot)])
+    {
+        if (!feed->active || feed->consumer != consumer)
+        {
+            continue;
+        }
+        int64_t const demand
+            = done ? -1 : mStages[static_cast<size_t>(consumer)]->inputDemand(*seat.slot, feed->inputName);
+        if (feed->demand.exchange(demand, std::memory_order_acq_rel) != demand)
+        {
+            mLanes[static_cast<size_t>(laneOf(feed->producer))].worker->signal().notify();
+        }
+    }
+}
+
+bool MultiStageRuntime::endMember(LaneRun& run, size_t member, FinishReason reason, std::string const& error)
+{
+    uint8_t expected = 0;
+    if (!run.outcome[member].compare_exchange_strong(
+            expected, static_cast<uint8_t>(static_cast<uint8_t>(reason) + 1), std::memory_order_acq_rel))
+    {
+        return false;
+    }
+    if (!error.empty())
+    {
+        LOG_ERROR("multistage request %llu: %s", static_cast<unsigned long long>(mSeats[member].slot->requestId),
+            error.c_str());
+        // A lane that saw the outcome above may already have recorded what finishing the member threw.
+        std::lock_guard<std::mutex> const guard(run.errorMutex);
+        auto& message = run.errors[member];
+        message = message.empty() ? error : error + "; " + message;
+    }
+    if (reason != FinishReason::kCompleted)
+    {
+        // Wakes every lane, and stops the stages that watch the token.
+        mSeats[member].slot->abandon.request();
+    }
+    else
+    {
+        wakeLanes();
+    }
+    return true;
+}
+
+void MultiStageRuntime::wakeLanes()
+{
+    for (auto& lane : mLanes)
+    {
+        lane.worker->signal().notify();
+    }
+}
+
+void MultiStageRuntime::cancel(RequestSlot& slot) noexcept
+{
+    // One flag on the slot. The step loop reads it before and after each of this member's
+    // steps, and every active stage then finishes it with kCancelled, so cancellation
+    // reaches the whole topology rather than stopping at whichever stage was running.
+    slot.abandon.request();
+}
+
+void MultiStageRuntime::finishAll(
+    std::vector<FinishReason> const& reasons, std::vector<char> const& finished, std::vector<Response>& responses)
+{
+    for (auto const stageIndex : mSeats.front().slot->route.order())
+    {
+        finishStage(stageIndex, reasons, finished, responses);
+    }
+    collectReports(reasons, responses);
+}
+
+void MultiStageRuntime::finishStage(int32_t stageIndex, std::vector<FinishReason> const& reasons,
+    std::vector<char> const& finished, std::vector<Response>& responses)
+{
+    auto const cohort = mSeats.size();
+    for (size_t member = 0; member < cohort; ++member)
+    {
+        if (finished[static_cast<size_t>(stageIndex) * cohort + member] != 0)
+        {
+            continue;
+        }
+        // Keep going: one stage throwing must not cost the others their terminating
+        // chunk, and the failure is this member's alone.
+        auto const failure = finishMember(stageIndex, member, reasons[member]);
+        if (!failure.empty())
+        {
+            failMember(responses, member, failure);
+        }
+    }
+}
+
+std::string MultiStageRuntime::finishMember(int32_t stageIndex, size_t member, FinishReason reason)
+{
+    auto const index = static_cast<size_t>(stageIndex);
+    auto& seat = mSeats[member];
+    auto ctx = contextFor(seat, stageIndex);
+    try
+    {
+        mStages[index]->finish(ctx, reason);
+        // finish() is where a producer marks its stream complete and a vocoder drains
+        // its tail. Publishing here, in order(), is what lets the consumer's finish()
+        // see that last binding.
+        publishOutputs(stageIndex, seat.slot->route, seat.bindings);
+        return {};
+    }
+    catch (std::exception const& error)
+    {
+        return where(mConfig.stages[index]) + error.what();
+    }
+    catch (...)
+    {
+        return where(mConfig.stages[index]) + "unknown exception in finish()";
+    }
+}
+
+void MultiStageRuntime::finishOnLane(int32_t laneIndex, size_t member, LaneRun& run)
+{
+    auto const reason = static_cast<FinishReason>(run.outcome[member].load(std::memory_order_acquire) - 1);
+    for (auto const stageIndex : mSeats[member].slot->route.order())
+    {
+        if (laneOf(stageIndex) != laneIndex)
+        {
+            continue;
+        }
+        auto failure = finishMember(stageIndex, member, reason);
+        try
+        {
+            // Even when finish() threw: a reader on another lane must still see the end.
+            publishFeeds(stageIndex, member, /*final=*/true);
+            releaseHandoffs(stageIndex, member);
+        }
+        catch (std::exception const& error)
+        {
+            failure += (failure.empty() ? "" : "; ") + where(mConfig.stages[static_cast<size_t>(stageIndex)])
+                + error.what();
+        }
+        catch (...)
+        {
+            failure += (failure.empty() ? "" : "; ") + where(mConfig.stages[static_cast<size_t>(stageIndex)])
+                + "unknown exception publishing its end";
+        }
+        run.finished[static_cast<size_t>(stageIndex) * run.cohort + member] = 1;
+        if (!failure.empty())
+        {
+            LOG_ERROR("multistage request %llu failed: %s",
+                static_cast<unsigned long long>(mSeats[member].slot->requestId), failure.c_str());
+            std::lock_guard<std::mutex> const guard(run.errorMutex);
+            auto& error = run.errors[member];
+            error += (error.empty() ? "" : "; ") + failure;
+        }
+    }
+}
+
+void MultiStageRuntime::releaseHandoffs(int32_t consumer, size_t member)
+{
+    auto const stream = mLanes[static_cast<size_t>(laneOf(consumer))].stream;
+    auto const& slot = *mSeats[member].slot;
+    for (auto& feed : mFeeds[static_cast<size_t>(slot.batchSlot)])
+    {
+        if (feed->consumer == consumer && feed->acquired)
+        {
+            feed->handoff->release(stream, slot.requestId);
+        }
+    }
+}
+
+void MultiStageRuntime::failMember(std::vector<Response>& responses, size_t member, std::string const& message) const
+{
+    LOG_ERROR("multistage request %llu failed: %s", static_cast<unsigned long long>(mSeats[member].slot->requestId),
+        message.c_str());
+    auto& error = responses[member].error;
+    error += (error.empty() ? "" : "; ") + message;
+}
+
+std::string MultiStageRuntime::prepareStage(size_t index, StageExecContext& ctx)
+{
+    try
+    {
+        mStages[index]->prepare(ctx);
+        return {};
+    }
+    catch (std::exception const& error)
+    {
+        return where(mConfig.stages[index]) + error.what();
+    }
+    catch (...)
+    {
+        return where(mConfig.stages[index]) + "unknown exception in prepare()";
+    }
+}
+
+void MultiStageRuntime::stepStage(
+    size_t index, std::vector<StageExecContext*> const& handles, std::vector<StageStatus>& results)
+{
+    try
+    {
+        mStages[index]->stepCohort(handles, results);
+    }
+    catch (std::exception const& error)
+    {
+        throw std::runtime_error(where(mConfig.stages[index]) + error.what());
+    }
+    catch (...)
+    {
+        throw std::runtime_error(where(mConfig.stages[index]) + "unknown exception in stepCohort()");
+    }
+}
+
+std::string MultiStageRuntime::stepFailure(size_t index, RequestSlot const& slot) const
+{
+    auto const reason = mStages[index]->failureReason(slot);
+    return where(mConfig.stages[index]) + (reason.empty() ? std::string("step failed") : reason);
+}
+
+void MultiStageRuntime::collectReports(std::vector<FinishReason> const& reasons, std::vector<Response>& responses)
+{
+    auto const cohort = mSeats.size();
+    auto const& order = mSeats.front().slot->route.order();
     for (size_t member = 0; member < cohort; ++member)
     {
         auto const& slot = *mSeats[member].slot;
@@ -820,11 +1662,11 @@ void MultiStageRuntime::finishAll(std::vector<FinishReason> const& reasons, std:
             }
             catch (std::exception const& error)
             {
-                fail(member, where(mConfig.stages[index]) + error.what());
+                failMember(responses, member, where(mConfig.stages[index]) + error.what());
             }
             catch (...)
             {
-                fail(member, where(mConfig.stages[index]) + "unknown exception in diagnostics()");
+                failMember(responses, member, where(mConfig.stages[index]) + "unknown exception in diagnostics()");
             }
         }
 

@@ -56,7 +56,7 @@ enum class Transport : uint8_t
 {
     kDeviceTensor, //!< Direct binding. Producer must not overwrite while the consumer holds it.
     kHostValue,    //!< Small host-side value.
-    kChunkStream,  //!< The only transport validate() accepts across lanes; load() rejects every cross-lane edge.
+    kChunkStream,  //!< The only transport validate() accepts across lanes.
 };
 
 //! What the route does when this input's source is not active for THIS request.
@@ -116,6 +116,9 @@ struct StageConfig
     int32_t maxBatch{1};
     int32_t maxSeq{0};
     int32_t streamLane{0};
+    //! How far this stage's outputs may run ahead of what a reader on another lane says it needs
+    //! next; 0 lets them run free. A producer that races ahead competes with its readers for the GPU.
+    int32_t maxLead{0};
 
     //! Validated by the runner's own schema, not here. An empty object rather than a null:
     //! a stage that names no options has no options, and every runner reads this with

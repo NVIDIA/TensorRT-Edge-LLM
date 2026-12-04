@@ -44,8 +44,11 @@ dense.
 Invariants the runtime relies on: paged pool `[2 * NPAGES, 128, Hkv, D]` with V page ids pre-offset in row 1 of the
 `[B, 2, MAXP]` page table; live splits are derived on device from `seq_lens`, so cost tracks the live KV length; the
 split-K rendezvous token is a per-group generation word in device memory (a host counter would freeze into the decode
-CUDA graph); `redux.sync` is emitted only for `--target_sm` 100/101 (butterfly on SM110). Bounded-SWA page tables
-(retired `-1` entries) are safe: the kernels never touch a page before the window's first page.
+CUDA graph); a multi-split launch whose join spins on its siblings (unclustered e4m3, the fp16 D = 512 spread fold,
+an unclustered tree) is cooperative, so a grid on another stream cannot hold the SMs its other splits need, and the
+host plan keeps every multi-split grid within the SM count; `redux.sync` is emitted only for `--target_sm` 100/101
+(butterfly on SM110). Bounded-SWA page tables (retired `-1` entries) are safe: the kernels never touch a page before
+the window's first page.
 
 The host dispatch lives in `cpp/kernels/decodeAttentionKernels/ctmDecodeAttentionRunner.{h,cpp}`; the attention plugin routes
 every TP=1 decode to it on Blackwell (SM100/101/103/110); TP>1 ranks decode on XQA on every SM, and pre-Blackwell

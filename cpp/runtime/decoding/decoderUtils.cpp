@@ -25,6 +25,7 @@
 #include "runtime/config/llmEngineConfig.h"
 #include "runtime/debug/layerDebugger.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/decoding/requestStableRng.h"
 #include "runtime/state/pipelineIO.h"
 #include "sampler/sampling.h"
@@ -49,13 +50,18 @@ void zeroActiveRegion(Tensor& tensor, cudaStream_t stream)
     CUDA_CHECK(cudaMemsetAsync(tensor.rawPointer(), 0, bytes, stream));
 }
 
-void prepareSpecRaggedBindings(DecodingRuntimeContext& runtime, LLMEngineConfig const& cfg, int32_t kvCacheIndex,
-    Tensor const& attentionPositions, Tensor const& committedPastLengths, Tensor const* validCounts,
-    Tensor const& selectedTokenIndices, int32_t selectedRows, std::vector<ResidentRef> const* residentRefs,
-    int32_t batchSize, int32_t queryWidth, InferenceDims const& dims, cudaStream_t stream)
+void prepareSpecCacheBindings(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& cfg,
+    int32_t kvCacheIndex, Tensor const& attentionPositions, Tensor const& committedPastLengths,
+    Tensor const* validCounts, std::vector<ResidentRef> const* residentRefs, int32_t batchSize, int32_t queryWidth,
+    ExecutionPhase phase, cudaStream_t stream)
 {
-    ExecutionPhase const phase = executionPhase(dims);
-    PipelineIO& io = runtime.base.pipelineIO;
+    check::check(queryWidth > 0 && batchSize > 0 && batchSize <= std::numeric_limits<int32_t>::max() / queryWidth,
+        "Speculative ragged physical-token count is invalid");
+    if (cfg.isSpecDecodeBase)
+    {
+        check::check(queryWidth <= cfg.maxSpecVerifyTokens,
+            "Speculative verification width exceeds the configured target reservation");
+    }
     int32_t const physicalTokens = batchSize * queryWidth;
     check::check(io.positions.reshape({physicalTokens}), "Tensor reshape failed");
     check::check(io.queryStartOffsets.reshape({batchSize + 1}), "Tensor reshape failed");
@@ -79,12 +85,50 @@ void prepareSpecRaggedBindings(DecodingRuntimeContext& runtime, LLMEngineConfig 
         io.queryLengths.dataPointer<int32_t>(), io.pastLengths.dataPointer<int32_t>(),
         io.attentionSequenceLengths.dataPointer<int32_t>(), treeParentIds, treeDepths,
         phase == ExecutionPhase::kSpecDraftProposal, batchSize, stream);
+    prepareTargetPageTables(io, resources, cfg, kvCacheIndex, batchSize, stream);
+}
+
+void prepareSpecRaggedBindings(DecodingRuntimeContext& runtime, LLMEngineConfig const& cfg, int32_t kvCacheIndex,
+    Tensor const& attentionPositions, Tensor const& committedPastLengths, Tensor const* validCounts,
+    Tensor const& selectedTokenIndices, int32_t selectedRows, std::vector<ResidentRef> const* residentRefs,
+    int32_t batchSize, int32_t queryWidth, InferenceDims const& dims, cudaStream_t stream)
+{
+    ExecutionPhase const phase = executionPhase(dims);
+    PipelineIO& io = runtime.base.pipelineIO;
+    prepareSpecCacheBindings(io, runtime.base.sharedResources, cfg, kvCacheIndex, attentionPositions,
+        committedPastLengths, validCounts, residentRefs, batchSize, queryWidth, phase, stream);
     check::check(io.logitsIndices.reshape({selectedRows}), "Tensor reshape failed");
     CUDA_CHECK(cudaMemcpyAsync(io.logitsIndices.rawPointer(), selectedTokenIndices.rawPointer(),
         static_cast<size_t>(selectedRows) * sizeof(int64_t), cudaMemcpyDeviceToDevice, stream));
     check::check(io.contextSequenceCountCarrier.reshape({0}), "Tensor reshape failed");
-    prepareRaggedKVPageTable(io, *runtime.base.sharedResources.kvPageTables.at(kvCacheIndex), batchSize, stream);
-    prepareRaggedRope(io, runtime.base.sharedResources, cfg, physicalTokens, batchSize, stream);
+    prepareRaggedRope(io, runtime.base.sharedResources, cfg, batchSize * queryWidth, batchSize, stream);
+}
+
+void prepareSharedTargetCacheBindings(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& targetConfig,
+    std::vector<int32_t> const& committedLengths, std::vector<ResidentRef> const& residents, int32_t batchSize,
+    RaggedExecutionBatch& metadata, cudaStream_t stream)
+{
+    check::check(batchSize > 0 && committedLengths.size() >= static_cast<size_t>(batchSize)
+            && residents.size() >= static_cast<size_t>(batchSize),
+        "Shared assistant cache metadata does not cover the active batch");
+    metadata.shape = {batchSize, batchSize, batchSize, 1, 0, 0, 0};
+    metadata.positions.resize(batchSize);
+    metadata.queryStartOffsets.resize(batchSize + 1);
+    metadata.queryLengths.assign(batchSize, 1);
+    metadata.pastLengths.assign(committedLengths.begin(), committedLengths.begin() + batchSize);
+    metadata.attentionSequenceLengths = metadata.pastLengths;
+    metadata.stateIndices.resize(batchSize);
+    metadata.logitsIndices.clear();
+    for (int32_t row = 0; row < batchSize; ++row)
+    {
+        check::check(committedLengths[row] > 0, "Shared assistant requires non-empty target history");
+        metadata.positions[row] = committedLengths[row] - 1;
+        metadata.queryStartOffsets[row] = row;
+        metadata.stateIndices[row] = residents[row].slot;
+    }
+    metadata.queryStartOffsets[batchSize] = batchSize;
+    io.uploadRaggedMetadata(metadata, stream);
+    prepareTargetPageTables(io, resources, targetConfig, 0, batchSize, stream);
 }
 
 RaggedExecutionBatch buildSpecPrefillRaggedBatch(
@@ -160,7 +204,7 @@ void prepareSpecPrefillRaggedBindings(DecodingRuntimeContext& runtime, LLMEngine
     int32_t const physicalTokens = batch.shape.physicalTokens;
     PipelineIO& io = runtime.base.pipelineIO;
     io.uploadRaggedMetadata(batch, stream);
-    prepareRaggedKVPageTable(io, *runtime.base.sharedResources.kvPageTables.at(kvCacheIndex), batchSize, stream);
+    prepareTargetPageTables(io, runtime.base.sharedResources, cfg, kvCacheIndex, batchSize, stream);
     prepareRaggedRope(io, runtime.base.sharedResources, cfg, physicalTokens, batchSize, stream);
 }
 
@@ -263,7 +307,7 @@ std::unique_ptr<EngineExecutor> loadDraftEngine(std::filesystem::path const& eng
         throw std::runtime_error("Failed to initialize draft EngineExecutor: " + std::string(e.what()));
     }
     LOG_INFO("Draft EngineExecutor successfully loaded from %s.", draftEnginePath.c_str());
-    validateAgainstEngine(*deployment.draft, *draftExecutor, "draft");
+    draftExecutor->certify(*deployment.draft, "draft");
     return draftExecutor;
 }
 
@@ -365,6 +409,10 @@ bool enqueueSamplingForRows(DecodingRuntimeContext& runtime, DecodingInferenceCo
         "Row-set sampling expects one [vocab] logits row per selected context row");
 
     applyLogitBiasForRows(runtime.logitBias, logits, context, contextRows, stream);
+    if (context.hasPenalty)
+    {
+        applyPenaltiesForRows(runtime.penalty, logits, context, contextRows, stream);
+    }
 
     SamplingBuffers& sampling = runtime.sampling;
     check::check(sampling.indices.reshape({rows, 1}), "Tensor reshape failed");
@@ -434,7 +482,7 @@ bool acceptedPositionIsForced(ForcedPathInfo const& info, int32_t slot, int32_t 
 void appendAcceptedTokens(DecodingInferenceContext& context, Tensor& hostAcceptLengths, Tensor& hostAcceptedTokenIds,
     Tensor const& deviceAcceptLength, Tensor const& deviceAcceptedTokenIds, int32_t maxAcceptDepth,
     tokenizer::Tokenizer const& tokenizer, cudaStream_t stream, int32_t proposedDraftsPerRound,
-    int32_t const* perSlotProposedDrafts, int32_t forcedAcceptanceLength, bool proposedDraftsExact,
+    int32_t const* perSlotProposedDrafts, int32_t forcedAcceptanceLength, ValidTreeCounts const* validTreeCounts,
     ForcedPathInfo const* forcedPath)
 {
     int32_t const activeBatchSize = context.activeBatchSize;
@@ -454,6 +502,17 @@ void appendAcceptedTokens(DecodingInferenceContext& context, Tensor& hostAcceptL
         CUDA_CHECK(cudaMemcpyAsync(forcedPath->hostRows->rawPointer(), forcedPath->deviceRows->rawPointer(),
             static_cast<size_t>(activeBatchSize) * static_cast<size_t>(maxAcceptDepth) * sizeof(int32_t),
             cudaMemcpyDeviceToHost, stream));
+    }
+    int32_t const* hostValidTreeCountsData = nullptr;
+    if (validTreeCounts != nullptr)
+    {
+        check::check(validTreeCounts->deviceCounts != nullptr && validTreeCounts->hostCounts != nullptr,
+            "ValidTreeCounts needs both its device and host count buffers");
+        check::check(validTreeCounts->hostCounts->reshape({activeBatchSize}), "Tensor reshape failed");
+        CUDA_CHECK(
+            cudaMemcpyAsync(validTreeCounts->hostCounts->rawPointer(), validTreeCounts->deviceCounts->rawPointer(),
+                static_cast<size_t>(activeBatchSize) * sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
+        hostValidTreeCountsData = validTreeCounts->hostCounts->dataPointer<int32_t>();
     }
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
@@ -487,7 +546,9 @@ void appendAcceptedTokens(DecodingInferenceContext& context, Tensor& hostAcceptL
             "Speculative acceptance is missing the host committed-length frontier");
         context.committedLengths[batchIdx] += acceptLength;
         context.scheduledStep.sequences[static_cast<size_t>(batchIdx)].queryLength = acceptLength;
-        int32_t const proposedDrafts = perSlotProposedDrafts ? perSlotProposedDrafts[batchIdx] : proposedDraftsPerRound;
+        int32_t const proposedDrafts = hostValidTreeCountsData != nullptr
+            ? std::max(0, hostValidTreeCountsData[batchIdx] - 1)
+            : (perSlotProposedDrafts ? perSlotProposedDrafts[batchIdx] : proposedDraftsPerRound);
         int32_t appended = 0;
         for (int32_t i = 0; i < acceptLength; i++)
         {
@@ -520,7 +581,7 @@ void appendAcceptedTokens(DecodingInferenceContext& context, Tensor& hostAcceptL
         context.proposedDraftTokens[batchIdx] += proposedDrafts;
         gTimer.recordAcceptance(context.batchIndexMapping[batchIdx], proposedDrafts, acceptedDrafts, appended,
             appended - acceptedDrafts - forcedTokens, context.committedLengths[batchIdx], forcedAcceptanceLength > 0,
-            proposedDraftsExact);
+            /*proposedExact=*/true);
         LOG_DEBUG(
             "SpecRound %d batchIdx %d: generated=%d, acceptedDrafts=%d, proposedDrafts=%d, "
             "cumGenerateLength=%d",

@@ -17,12 +17,14 @@
 The official checkpoint quantizes the routed experts and nothing else in this
 block: the router, the shared expert and its gate stay in checkpoint
 precision, so only the expert bank reaches a quantized MoE operation. The
-decoder stack's banks are NVFP4; the MTP draft's bank can be FP8 or BF16.
+decoder stack's banks are NVFP4, or BF16 where the FP16 MoE operation
+supports the routing; the MTP draft's bank can be FP8 or BF16.
 """
 
 import logging
 
 from ...core import quantization
+from ...core.weights import Weights
 from ...ops import (BuildContext, GatedExperts, GatedMLP, Linear, Module,
                     Tensor, TopKRouter)
 from ...ops import functional as F
@@ -67,11 +69,18 @@ class Qwen4ExpSparseMoeBlock(Module):
                 quantization.QUANT_FP8_BLOCK):
             return self._floating_routed(
                 router_logits, hidden_states) + self._shared(hidden_states)
+        if (expert_quant == quantization.QUANT_FP16
+                and weight_conversion.fp16_moe_supports(
+                    cfg.num_experts, cfg.num_experts_per_tok)):
+            self._reject_quantized_storage()
+            return self._fp16_routed(
+                router_logits, hidden_states) + self._shared(hidden_states)
         if expert_quant != quantization.QUANT_NVFP4:
             raise ValueError(
-                "Qwen4-Exp routed experts require NVFP4 (floating experts "
-                f"only for the MTP draft); {self.experts.prefix} is "
-                f"{expert_quant!r}")
+                "Qwen4-Exp routed experts require NVFP4, or FP16 routing the "
+                "FP16 MoE operation supports (FP8 only for the MTP draft); "
+                f"{self.experts.prefix} is {expert_quant!r} with "
+                f"{cfg.num_experts} experts, top-{cfg.num_experts_per_tok}")
         moe_weights = self.weights.parameter_value(
             "nvfp4_moe",
             self.experts.prefix,
@@ -107,24 +116,7 @@ class Qwen4ExpSparseMoeBlock(Module):
         cfg = self.cfg
         if weight_conversion.fp16_moe_supports(cfg.num_experts,
                                                cfg.num_experts_per_tok):
-            LOGGER.info("%s: floating experts converted to FP16", self.prefix)
-            return F.fp16_moe(router_logits,
-                              hidden_states,
-                              weight_conversion.dequantized_fp16_experts(
-                                  self.experts, cfg.hidden_size,
-                                  cfg.moe_intermediate_size),
-                              cfg.num_experts,
-                              cfg.num_experts_per_tok,
-                              cfg.hidden_size,
-                              cfg.moe_intermediate_size,
-                              weight_prefix=self.experts.prefix,
-                              weight_bindings={},
-                              norm_topk_prob=self.norm_topk_prob,
-                              activation_type=self.activation_type,
-                              routing_mode=self.routing_mode,
-                              n_group=self.n_group,
-                              topk_group=self.topk_group,
-                              routed_scaling_factor=self.routed_scaling_factor)
+            return self._fp16_routed(router_logits, hidden_states)
         LOGGER.info(
             "%s: floating experts requantized to W4A16 (%d experts, "
             "top-%d is outside the FP16 MoE operation)", self.prefix,
@@ -154,6 +146,43 @@ class Qwen4ExpSparseMoeBlock(Module):
                           weight_prefix=self.experts.prefix,
                           weight_bindings={},
                           zero_point_offset=0)
+
+    def _reject_quantized_storage(self) -> None:
+        # Expert precision comes from the quantization metadata; a quantized
+        # bank it misses would be decoded into FP16 constants without notice.
+        for projection in ("gate_proj", "up_proj", "down_proj"):
+            prefix = self.experts.key(f"0.{projection}")
+            stored = [
+                marker for marker in Weights._QUANT_MARKERS
+                if self.weights.has(prefix + marker)
+            ]
+            if stored:
+                raise ValueError(
+                    f"{prefix} stores quantized tensors ({', '.join(stored)}) "
+                    "but the quantization metadata classifies the expert bank "
+                    "as FP16")
+
+    def _fp16_routed(self, router_logits: Tensor,
+                     hidden_states: Tensor) -> Tensor:
+        cfg = self.cfg
+        LOGGER.info("%s: floating experts converted to FP16", self.prefix)
+        return F.fp16_moe(router_logits,
+                          hidden_states,
+                          weight_conversion.dequantized_fp16_experts(
+                              self.experts, cfg.hidden_size,
+                              cfg.moe_intermediate_size),
+                          cfg.num_experts,
+                          cfg.num_experts_per_tok,
+                          cfg.hidden_size,
+                          cfg.moe_intermediate_size,
+                          weight_prefix=self.experts.prefix,
+                          weight_bindings={},
+                          norm_topk_prob=self.norm_topk_prob,
+                          activation_type=self.activation_type,
+                          routing_mode=self.routing_mode,
+                          n_group=self.n_group,
+                          topk_group=self.topk_group,
+                          routed_scaling_factor=self.routed_scaling_factor)
 
     def _shared(self, hidden_states: Tensor) -> Tensor:
         shared = self.shared_expert(hidden_states)

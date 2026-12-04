@@ -700,10 +700,6 @@ TEST(StreamChunkTest, IsMovable)
     EXPECT_EQ(d.reason, FinishReason::kEndId);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Token callback emission
-// ─────────────────────────────────────────────────────────────────────────────
-
 TEST(StreamMetricsTest, PublishesRequestedMetricsOnCompletionCancellationAndAbort)
 {
     // Given opt-in metrics, when a stream terminates, then its final chunk carries the snapshot.
@@ -776,53 +772,6 @@ TEST_F(StreamChannelTest, FlushesStopHoldbackWhenEosOrLengthBecomesFinal)
         EXPECT_EQ(chunk->text, flush ? "123" : "");
         EXPECT_EQ(slot.stopMatchBuffer, flush ? "" : "123");
     }
-}
-
-TEST(TokenCallbackTest, EmitsAllNewTokensAndMarksOnlyLastFinished)
-{
-    rt::DecodingInferenceContext context;
-    context.activeBatchSize = 1;
-    context.generationRound = 7;
-    context.tokenIds = {{10, 20, 30, 40}};
-    context.finishedStates = {1};
-    context.callbackEmittedTokenCounts = {2};
-
-    std::vector<rt::TokenCallbackInfo> seen;
-    context.onTokenGenerated = [&](rt::TokenCallbackInfo const& info) { seen.push_back(info); };
-
-    rt::emitTokenCallbacks(context);
-
-    ASSERT_EQ(seen.size(), 2U);
-    EXPECT_EQ(seen[0].tokenId, 30);
-    EXPECT_EQ(seen[0].batchIdx, 0);
-    EXPECT_EQ(seen[0].generationStep, 7);
-    EXPECT_FALSE(seen[0].isFinished);
-    EXPECT_EQ(seen[1].tokenId, 40);
-    EXPECT_EQ(seen[1].batchIdx, 0);
-    EXPECT_EQ(seen[1].generationStep, 7);
-    EXPECT_TRUE(seen[1].isFinished);
-    EXPECT_EQ(context.callbackEmittedTokenCounts[0], 4);
-}
-
-TEST(TokenCallbackTest, DoesNotReplayPreviouslyEmittedTokens)
-{
-    rt::DecodingInferenceContext context;
-    context.activeBatchSize = 1;
-    context.generationRound = 3;
-    context.tokenIds = {{11, 12}};
-    context.finishedStates = {0};
-    context.callbackEmittedTokenCounts = {0};
-
-    std::vector<rt::TokenCallbackInfo> seen;
-    context.onTokenGenerated = [&](rt::TokenCallbackInfo const& info) { seen.push_back(info); };
-
-    rt::emitTokenCallbacks(context);
-    rt::emitTokenCallbacks(context);
-
-    ASSERT_EQ(seen.size(), 2U);
-    EXPECT_EQ(seen[0].tokenId, 11);
-    EXPECT_EQ(seen[1].tokenId, 12);
-    EXPECT_EQ(context.callbackEmittedTokenCounts[0], 2);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

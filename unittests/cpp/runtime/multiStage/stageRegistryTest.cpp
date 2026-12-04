@@ -386,3 +386,28 @@ TEST(StageRegistryTest, StageWithNoConfigObjectStillFailsARequiredKey)
     EXPECT_THAT(what, HasSubstr("encoder"));
     EXPECT_THAT(what, HasSubstr("sample_rate"));
 }
+
+// Given a runner that lists the config keys it reads, one of them optional,
+// When a graph whose stage sets only listed keys is validated, and then the same graph with one more key,
+// Then the first is accepted and the second is rejected with an error naming the stage and the unlisted key.
+TEST(StageRegistryTest, AConfigKeyTheRunnerDoesNotReadIsRejected)
+{
+    StageRegistry runners;
+    std::string const encoder = kEncoder;
+    std::string const decoder = kDecoder;
+    runners.add(entry(encoderDecl(encoder)));
+
+    RunnerDecl decl = decoderDecl(decoder);
+    decl.configKeys = {"eos_id", "max_tokens"};
+    runners.add(entry(std::move(decl)));
+
+    json topology = twoStageGraph(encoder, decoder);
+    topology["stages"][1]["config"]["max_tokens"] = 8;
+    EXPECT_EQ(rejectionOf(topology, runners), "");
+
+    topology["stages"][1]["config"]["beam_width"] = 4;
+    std::string const what = rejectionOf(topology, runners);
+    ASSERT_FALSE(what.empty());
+    EXPECT_THAT(what, HasSubstr("decoder"));
+    EXPECT_THAT(what, HasSubstr("'beam_width'"));
+}

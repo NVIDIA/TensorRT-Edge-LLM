@@ -22,9 +22,11 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .checkpoint.model_types import canonical_model_type
+
 logger = logging.getLogger(__name__)
 
-__all__ = ["write_chat_template"]
+__all__ = ["provider_compat_dir", "write_chat_template"]
 
 _RUNTIME_ARTIFACTS = ("chat_template.jinja", "chat_template.model",
                       "chat_template.processor")
@@ -43,6 +45,14 @@ _MANUAL_BY_MODEL_TYPE = {
     "qwen3_tts_talker": "qwen3_tts",
     "qwen3_tts_code_predictor": "qwen3_tts",
     "qwen3_tts_code2wav": "qwen3_tts",
+}
+
+# These checkpoints ship their tokenizer as remote code and keep the
+# conventional tokenizer files, Jinja template included, in a provider-owned
+# compatibility subdirectory.
+_PROVIDER_COMPAT_DIR_BY_MODEL_TYPE = {
+    "qwen4_exp": "tokenizer-compat",
+    "qwen4_exp_text": "tokenizer-compat",
 }
 
 # These provider processors require message content to be normalized before
@@ -144,6 +154,25 @@ def _file_provider_template(model_dir: Path) -> Path | None:
     return default if default.is_file() else None
 
 
+def provider_compat_dir(model_dir: str | Path) -> Path | None:
+    """Return the checkpoint's provider-owned compatibility tokenizer directory."""
+    name = _PROVIDER_COMPAT_DIR_BY_MODEL_TYPE.get(_get_model_type(model_dir))
+    if name is None:
+        return None
+    path = Path(model_dir) / name
+    return path if path.is_dir() else None
+
+
+def _compat_provider_template(model_dir: Path) -> Path | None:
+    compat_dir = provider_compat_dir(model_dir)
+    if compat_dir is None or not (compat_dir /
+                                  "chat_template.jinja").is_file():
+        return None
+    path = compat_dir / "chat_template.jinja"
+    _read_provider_template(path)
+    return path
+
+
 def _raw_processor(model_dir: Path) -> str | None:
     processor_classes = set()
     processors = set()
@@ -183,7 +212,8 @@ def _raw_processor(model_dir: Path) -> str | None:
 
 def _get_model_type(model_dir: str | Path) -> str:
     return str(
-        _read_json(Path(model_dir) / "config.json").get("model_type", ""))
+        canonical_model_type(
+            _read_json(Path(model_dir) / "config.json").get("model_type", "")))
 
 
 def _write_raw_processor(output: Path, raw_processor: str | None) -> None:
@@ -247,6 +277,8 @@ def write_chat_template(model_dir: str, output_dir: str) -> str:
     provider_file = _file_provider_template(source)
     embedded_template = (None if provider_file is not None else
                          _embedded_provider_template(source))
+    if provider_file is None and embedded_template is None:
+        provider_file = _compat_provider_template(source)
     raw_processor = (_raw_processor(source) if provider_file is not None
                      or embedded_template is not None else None)
 

@@ -113,11 +113,17 @@ public:
     metrics::LLMGenerationMetrics const& getGenerationMetrics() const;
     std::optional<ContextCacheMetrics> getContextCacheMetrics() const;
     metrics::MultimodalMetrics getMultimodalMetrics() const;
-    rt::Tensor const& getEmbeddingTable() const;
+    int32_t getBaseModelHiddenSize() const;
+    int32_t getBaseModelMaxInputLength() const;
     rt::Tensor const* getBaseModelHiddenStates(int32_t layerIdx) const;
     int32_t getBaseModelPrefillLength() const;
     std::vector<std::vector<int32_t>> const& getBaseModelInputTokenIds() const;
     bool hasDraftModel() const;
+    //! True when @p request would run on a decoder that reads one set of sampling parameters per batch.
+    bool requiresUniformSampling(LLMGenerationRequest const& request) const;
+    //! True when the base engine writes the accept-layer hidden states a capture reads: `accept_hidden_states`,
+    //! or on a non-speculative base `hidden_states`.
+    bool baseEngineWritesAcceptHidden() const;
 
     //! @brief Whether the deployment can take boundary admissions (see LLMRankRuntime).
     bool supportsSeatedAdmission() const;

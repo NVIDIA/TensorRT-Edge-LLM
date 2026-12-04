@@ -76,15 +76,16 @@ def _convert_and_export(checkpoint_env: str, variant: str, export_param: str,
     if not checkpoint_dir or not os.path.isdir(checkpoint_dir):
         pytest.fail(f"{checkpoint_env} must name the cached public Gemma4 "
                     "Orbax checkpoint")
-    test_cache_dir = os.environ.get("TEST_CACHE_DIR")
-    if not test_cache_dir:
-        pytest.fail("TEST_CACHE_DIR is required for Gemma4 Orbax conversion")
+    job_workspace_root = env_config.job_workspace_root
+    if not job_workspace_root:
+        pytest.fail(
+            "JOB_WORKSPACE_ROOT is required for Gemma4 Orbax conversion")
 
     config = TestConfig.from_param_string(export_param, ModelType.LLM,
                                           TaskType.EXPORT, env_config)
     tokenizer_checkpoint_dir = Path(config.get_torch_model_dir())
     with tempfile.TemporaryDirectory(prefix="gemma4_orbax_conversion_",
-                                     dir=test_cache_dir) as scratch:
+                                     dir=job_workspace_root) as scratch:
         tokenizer_dir = Path(scratch) / "tokenizer"
         tokenizer_dir.mkdir()
         for name in gemma4_schema.TOKENIZER_FILES:
@@ -171,7 +172,6 @@ def _build_run_and_compare(
     remote_config: Optional[RemoteConfig],
     test_logger,
     env_config: EnvironmentConfig,
-    monkeypatch: pytest.MonkeyPatch,
     check_quality: bool = True,
 ) -> None:
     converted_onnx_dir = os.environ.get(onnx_env)
@@ -192,10 +192,10 @@ def _build_run_and_compare(
         onnx_dir=converted_onnx_dir,
         engine_dir=os.path.join(env_config.engine_dir, engine_directory),
         test_log_dir=os.path.join(env_config.test_log_dir, engine_directory),
+        cache=env_config.cache.model_copy(update={"mode": "off"}),
     )
     os.makedirs(converted_env.engine_dir, exist_ok=True)
     os.makedirs(converted_env.test_log_dir, exist_ok=True)
-    monkeypatch.setenv("EDGE_LLM_ENGINE_CACHE_MODE", "off")
 
     build_config = TestConfig.from_param_string(build_param, ModelType.LLM,
                                                 TaskType.BUILD, converted_env)
@@ -259,22 +259,21 @@ def _build_and_run_hf_reference(
 
 def test_gemma4_orbax_matches_hf(executable_files: Dict[str, str],
                                  remote_config: Optional[RemoteConfig],
-                                 test_logger, env_config: EnvironmentConfig,
-                                 monkeypatch: pytest.MonkeyPatch) -> None:
+                                 test_logger,
+                                 env_config: EnvironmentConfig) -> None:
     """Build and run converted Gemma4 E2B, then require HF output parity."""
     # Given the E2B HF run and converted ONNX, when the converted engine runs,
     # then both checkpoints generate the same text.
     _build_run_and_compare("GEMMA4_ORBAX_ONNX_DIR", "gemma4-orbax",
                            _GEMMA4_E2B_BUILD_PARAM,
                            _GEMMA4_E2B_INFERENCE_PARAM, executable_files,
-                           remote_config, test_logger, env_config, monkeypatch)
+                           remote_config, test_logger, env_config)
 
 
 def test_gemma4_26b_orbax_matches_hf(executable_files: Dict[str, str],
                                      remote_config: Optional[RemoteConfig],
                                      test_logger,
-                                     env_config: EnvironmentConfig,
-                                     monkeypatch: pytest.MonkeyPatch) -> None:
+                                     env_config: EnvironmentConfig) -> None:
     """Build and run converted Gemma4 26B, then require HF output parity."""
     # Given the 26B HF run and converted ONNX, when the converted engine runs,
     # then both checkpoints generate the same text.
@@ -289,5 +288,4 @@ def test_gemma4_26b_orbax_matches_hf(executable_files: Dict[str, str],
                            remote_config,
                            test_logger,
                            env_config,
-                           monkeypatch,
                            check_quality=False)

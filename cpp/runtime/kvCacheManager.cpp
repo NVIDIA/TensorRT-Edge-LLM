@@ -95,11 +95,13 @@ KVCacheManager::KVCacheManager(Config const& config, cudaStream_t stream)
     }
     if (boundedCapability.has_value())
     {
-        int64_t const minimumSwaPages = computeMinimumSwaPoolPages(mConfig.maxBatchSize, *boundedCapability);
+        int64_t const minimumSwaPages = computeMinimumSwaPoolPages(
+            mConfig.maxBatchSize, *boundedCapability, mConfig.maxAppendTokens, mConfig.publicationLag);
         check::check(minimumSwaPages <= std::numeric_limits<int32_t>::max() && mConfig.numSwaPages >= minimumSwaPages,
             "KVCacheManager: numSwaPages must cover every active slot's private SWA pages.");
-        int64_t const privatePages
-            = computeSwaPrivatePagesPerSlot(*boundedCapability, kTOKENS_PER_PAGE, kSWA_REPLACEMENT_PAGES);
+        int64_t const privatePages = computeSwaPrivatePagesPerSlot(*boundedCapability, kTOKENS_PER_PAGE,
+            (static_cast<int64_t>(mConfig.maxAppendTokens) + kTOKENS_PER_PAGE - 1) / kTOKENS_PER_PAGE,
+            mConfig.publicationLag);
         check::check(privatePages <= std::numeric_limits<int32_t>::max() / kTOKENS_PER_PAGE,
             "KVCacheManager: per-slot SWA capacity exceeds int32 range.");
         boundedCapPadded = static_cast<int32_t>(privatePages * kTOKENS_PER_PAGE);
@@ -211,6 +213,14 @@ rt::Tensor& KVCacheManager::getCombinedKVCache(int32_t attnLayerIdx) noexcept
 rt::Tensor const& KVCacheManager::getCombinedKVCache(int32_t attnLayerIdx) const noexcept
 {
     return mLayerCaches[attnLayerIdx];
+}
+
+void KVCacheManager::clear(cudaStream_t stream)
+{
+    for (rt::Tensor& cache : mLayerCaches)
+    {
+        CUDA_CHECK(cudaMemsetAsync(cache.rawPointer(), 0, cache.getMemoryCapacity(), stream));
+    }
 }
 
 std::pair<rt::Tensor, rt::Tensor> KVCacheManager::getSeparateKVCache(int32_t attnLayerIdx) const noexcept

@@ -36,6 +36,7 @@ The calibration forward drives all Linear modules with realistic
 activations produced from the unquantized base model's hidden states.
 """
 
+import contextlib
 import dataclasses
 import gc
 import json
@@ -50,9 +51,14 @@ import torch
 from safetensors.torch import safe_open
 from torch import nn
 from tqdm import tqdm
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from transformers import (AutoConfig, AutoModelForCausalLM,
+                          AutoModelForImageTextToText, AutoTokenizer)
 
 from tensorrt_edgellm._safetensors_io import save_file
+from tensorrt_edgellm.checkpoint.model_types import canonical_config
+from tensorrt_edgellm.dflash import (DFLASH_HC_TAP_NEXT_MIX, _find_is_causal,
+                                     load_raw_config_json,
+                                     resolve_dflash_hc_tap_mode)
 
 from ..datasets import TextDataset, dataset_name, resolve_dataset
 from ..quantization_configs import (append_quant_cfg_entries,
@@ -534,12 +540,14 @@ class DFlashCalibDraftModel(nn.Module):
         elif self.is_dflash2:
             taps = int(dflash_cfg["conv_kernel_size"])
             group_size = int(dflash_cfg["conv_group_size"])
+            causal_flag = _find_is_causal(
+                dflash_cfg, {"is_causal": getattr(config, "is_causal", None)})
             self.layers = nn.ModuleList([
                 DFlash2CalibDecoderLayer(
                     hs, config.intermediate_size, config.num_attention_heads,
                     config.num_key_value_heads, head_dim, config.rms_norm_eps,
                     self.block_size, taps, group_size, attention_scale,
-                    bool(getattr(config, "is_causal", False)))
+                    bool(causal_flag) if causal_flag is not None else False)
                 for _ in range(config.num_hidden_layers)
             ])
             self.candidate_selector = DFlash2CalibCandidateSelector(
@@ -556,11 +564,13 @@ class DFlashCalibDraftModel(nn.Module):
         self.norm = norm_cls(hs, eps=config.rms_norm_eps)
         self.lm_head = nn.Linear(hs, config.vocab_size, bias=False)
 
-        rope_theta = (((getattr(config, "rope_parameters", None)
-                        or {}).get("full_attention") or {}).get("rope_theta")
-                      if self.is_gemma4 else None)
-        rope_theta = rope_theta or getattr(config, "rope_theta",
-                                           None) or 10000.0
+        rope_params = getattr(config, "rope_parameters", None) or {}
+        rope_scaling = getattr(config, "rope_scaling", None) or {}
+        rope_theta = ((rope_params.get("full_attention")
+                       or {}).get("rope_theta") if self.is_gemma4 else None)
+        rope_theta = (rope_theta or getattr(config, "rope_theta", None)
+                      or rope_params.get("rope_theta")
+                      or rope_scaling.get("rope_theta") or 10000.0)
         self.rotary_emb = RotaryEmbedding(
             rotary_dim,
             base=rope_theta,
@@ -652,6 +662,9 @@ class DFlashCalibDraftModel(nn.Module):
             if key not in spec_cfg and key in cfg_dict:
                 spec_cfg[key] = cfg_dict[key]
         config.dflash_config = spec_cfg
+        causal_value = _find_is_causal(spec_cfg, cfg_dict)
+        if causal_value is not None:
+            config.is_causal = bool(causal_value)
 
         model = cls(config)
 
@@ -667,13 +680,21 @@ class DFlashCalibDraftModel(nn.Module):
         # Load lm_head from base if not in draft checkpoint. The fallback
         # decision must use the base model config, not the draft config.
         if "lm_head.weight" not in draft_sd and base_model_dir:
-            base_config = AutoConfig.from_pretrained(base_model_dir,
-                                                     trust_remote_code=True)
-            if hasattr(base_config, "text_config"):
-                base_config = base_config.text_config
-            _fill_lm_head_from_base(
-                draft_sd, base_model_dir, device,
-                bool(getattr(base_config, "tie_word_embeddings", True)))
+            raw_base = canonical_config(load_raw_config_json(base_model_dir))
+            if raw_base:
+                base_text = raw_base.get("text_config") or raw_base
+                tie_word_embeddings = bool(
+                    base_text.get("tie_word_embeddings",
+                                  raw_base.get("tie_word_embeddings", True)))
+            else:
+                base_config = AutoConfig.from_pretrained(
+                    base_model_dir, trust_remote_code=True)
+                if hasattr(base_config, "text_config"):
+                    base_config = base_config.text_config
+                tie_word_embeddings = bool(
+                    getattr(base_config, "tie_word_embeddings", True))
+            _fill_lm_head_from_base(draft_sd, base_model_dir, device,
+                                    tie_word_embeddings)
 
         missing, _ = model.load_state_dict(draft_sd, strict=False)
         real_missing = [k for k in missing if not k.startswith("rotary_emb")]
@@ -790,38 +811,69 @@ def quantize_and_export_dflash_draft(
         target_layer_ids = draft.target_layer_ids
         block_size = draft.block_size
         mask_token_id = draft.mask_token_id
+        hc_tap_mode = resolve_dflash_hc_tap_mode(
+            load_raw_config_json(base_model_dir),
+            load_raw_config_json(draft_model_dir))
+        use_next_mix = (hc_tap_mode == DFLASH_HC_TAP_NEXT_MIX and int(
+            getattr(base.config.get_text_config(), "hc_count", 1) or 1) > 1)
+        target_feature = _target_layer_feature(base)
 
         def _calib(dm):
-            for data in tqdm(loader, desc="Calibrating DFlash draft"):
-                data = data.to(device)
-                with torch.no_grad():
-                    out = base(input_ids=data, output_hidden_states=True)
-                hs = out["hidden_states"]
+            with _next_mix_target_capture(
+                    base, target_layer_ids if use_next_mix else
+                ()) as captured_next_mix:
+                for data in tqdm(loader, desc="Calibrating DFlash draft"):
+                    data = data.to(device)
+                    captured_next_mix.clear()
+                    with torch.no_grad():
+                        out = base(input_ids=data,
+                                   use_cache=False,
+                                   output_hidden_states=not use_next_mix)
 
-                # Build target_hidden_concat matching Edge-LLM DFlash base
-                # HF: hs[0] = embedding, hs[i+1] = layer i output
-                selected = []
-                for lid in target_layer_ids:
-                    idx = lid + 1  # HF offset
-                    if idx < len(hs):
-                        selected.append(hs[idx])
+                    if use_next_mix:
+                        missing = [
+                            lid for lid in target_layer_ids
+                            if lid not in captured_next_mix
+                        ]
+                        if missing:
+                            raise RuntimeError(
+                                "next_mix DFlash calibration did not capture "
+                                f"target layers: {missing}")
+                        target_hidden_concat = torch.cat(
+                            [
+                                captured_next_mix[lid].to(torch_dtype)
+                                for lid in target_layer_ids
+                            ],
+                            dim=-1,
+                        )
                     else:
-                        selected.append(hs[-1])
-                target_hidden_concat = torch.cat(selected, dim=-1)
+                        hs = out["hidden_states"]
+                        # Build target_hidden_concat matching Edge-LLM DFlash base
+                        # HF: hs[0] = embedding, hs[i+1] = layer i output
+                        selected = []
+                        for lid in target_layer_ids:
+                            idx = lid + 1  # HF offset
+                            if idx < len(hs):
+                                selected.append(target_feature(hs[idx]))
+                            else:
+                                selected.append(
+                                    target_feature(hs[-1],
+                                                   allow_single_stream=True))
+                        target_hidden_concat = torch.cat(selected, dim=-1)
 
-                # Build proposal input: [last_token, mask, mask, ...]
-                B, S = data.shape
-                last_tokens = data[:, -1:]
-                mask_ids = torch.full((B, block_size - 1),
-                                      mask_token_id,
-                                      dtype=torch.long,
-                                      device=device)
-                proposal_ids = torch.cat([last_tokens, mask_ids], dim=1)
+                    # Build proposal input: [last_token, mask, mask, ...]
+                    B, S = data.shape
+                    last_tokens = data[:, -1:]
+                    mask_ids = torch.full((B, block_size - 1),
+                                          mask_token_id,
+                                          dtype=torch.long,
+                                          device=device)
+                    proposal_ids = torch.cat([last_tokens, mask_ids], dim=1)
 
-                proposal_embeds = embed_layer(proposal_ids).to(torch_dtype)
+                    proposal_embeds = embed_layer(proposal_ids).to(torch_dtype)
 
-                # Use a single delta position for calibration
-                dm(proposal_embeds, target_hidden_concat)
+                    # Use a single delta position for calibration
+                    dm(proposal_embeds, target_hidden_concat)
 
         lm_head_cfg = split_lm_head_calibration(quant_cfg,
                                                 lm_head_quantization)
@@ -887,18 +939,141 @@ def quantize_and_export_dflash_draft(
 
 def _load_base_for_calib(model_dir, dtype, device):
     """Load unquantized base model and tokenizer for calibration."""
+    from ..quantize import (_aliased_config_kwargs, _is_dense_qwen4_exp_model,
+                            _tokenizer_kwargs)
+
+    raw_cfg = load_raw_config_json(model_dir)
+    quant_cfg = raw_cfg.get("quantization_config") or {}
+    # HF-native fine-grained FP8 checkpoints (e.g. Qwen4-35B-A3B-FP8) load and
+    # run forward in Transformers for calibration; ModelOpt NVFP4/mixed
+    # checkpoints do not.
+    is_hf_native_fp8 = (isinstance(quant_cfg, dict)
+                        and quant_cfg.get("quant_method") == "fp8"
+                        and not quant_cfg.get("quantized_layers"))
+    if (os.path.isfile(os.path.join(model_dir, "hf_quant_config.json"))
+            or (quant_cfg and not is_hf_native_fp8)):
+        raise ValueError(
+            "DFlash draft calibration requires an unquantized BF16/FP16 or "
+            f"HF-native FP8 base checkpoint, but {model_dir!r} is quantized "
+            "in a format Transformers cannot run for calibration.")
+
+    if _is_dense_qwen4_exp_model(model_dir):
+        from ..qwen4_exp_dense_patch import \
+            apply as _apply_qwen4_exp_dense_patch
+        _apply_qwen4_exp_dense_patch()
+
     torch_dtype = torch.float16 if dtype == "fp16" else torch.bfloat16
-    tok = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
-    model = AutoModelForCausalLM.from_pretrained(
-        model_dir,
-        torch_dtype=torch_dtype,
-        trust_remote_code=True,
-        low_cpu_mem_usage=True).to(device)
+    tok = AutoTokenizer.from_pretrained(model_dir,
+                                        trust_remote_code=True,
+                                        **_tokenizer_kwargs(model_dir))
+    aliased_kwargs = _aliased_config_kwargs(model_dir)
+    last_err = None
+    for factory in (AutoModelForImageTextToText, AutoModelForCausalLM):
+        if factory is None:
+            continue
+        try:
+            model = factory.from_pretrained(
+                model_dir,
+                torch_dtype=torch_dtype,
+                trust_remote_code=True,
+                low_cpu_mem_usage=True,
+                **aliased_kwargs,
+            ).to(device)
+            break
+        except (ValueError, KeyError) as exc:
+            last_err = exc
+    else:
+        raise RuntimeError(
+            f"Could not load calibration base model from {model_dir}"
+        ) from last_err
     gc.collect()  # release safetensor mmap handles after GPU transfer
     model.eval()
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return model, tok
+
+
+def _resolve_base_decoder_container(base):
+    """Return the submodule owning ``layers`` and optional ``hyper_connection_mixer``."""
+    inner = getattr(base, "model", base)
+    if hasattr(inner, "language_model"):
+        inner = inner.language_model
+    if not hasattr(inner, "layers"):
+        raise AttributeError(
+            f"Cannot locate decoder layers on {type(inner).__name__}")
+    return inner
+
+
+@contextlib.contextmanager
+def _next_mix_target_capture(base, target_layer_ids):
+    """Capture layer ``lid + 1``'s ``attn_hyper_connection`` mixed output for each ``lid``."""
+    captured = {}
+    if not target_layer_ids:
+        yield captured
+        return
+
+    container = _resolve_base_decoder_container(base)
+    layers_list = container.layers
+    handles = []
+    try:
+        for lid in target_layer_ids:
+            if lid < 0 or lid >= len(layers_list):
+                raise ValueError(
+                    f"Target layer ID {lid} outside {len(layers_list)}-layer base"
+                )
+            if lid + 1 < len(layers_list):
+                target_module = getattr(layers_list[lid + 1],
+                                        "attn_hyper_connection", None)
+                if target_module is None:
+                    raise AttributeError(
+                        f"Layer {lid + 1} has no attn_hyper_connection for next_mix capture"
+                    )
+            else:
+                target_module = getattr(container, "hyper_connection_mixer",
+                                        None)
+                if target_module is None:
+                    raise AttributeError(
+                        "Base model has no hyper_connection_mixer for final-layer next_mix capture"
+                    )
+
+            def _make_hook(layer_id):
+
+                def _hook(_module, _inputs, output):
+                    mixed = output[0] if isinstance(output, tuple) else output
+                    captured[layer_id] = mixed.detach()
+
+                return _hook
+
+            handles.append(target_module.register_forward_hook(
+                _make_hook(lid)))
+        yield captured
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
+def _target_layer_feature(base):
+    """Map one HF decoder-layer output to the feature the draft consumes.
+
+    For ``stream_mean`` hyper-connected targets (Qwen3.8-Flash-Next), each
+    layer records its multi-stream residual and is averaged over the streams.
+    """
+    text_config = base.config.get_text_config()
+    hc_count = int(getattr(text_config, "hc_count", 1) or 1)
+    hidden_size = int(text_config.hidden_size)
+
+    def feature(hidden_states, allow_single_stream=False):
+        width = hidden_states.shape[-1]
+        if hc_count == 1 or (allow_single_stream and width == hidden_size):
+            return hidden_states
+        if width != hc_count * hidden_size:
+            raise ValueError(
+                f"Hyper-connected target layer output has width {width}; "
+                f"expected hc_count * hidden_size = {hc_count * hidden_size}")
+        return hidden_states.unflatten(-1, (hc_count, hidden_size)).to(
+            torch.float32).mean(dim=-2).to(hidden_states.dtype)
+
+    return feature
 
 
 def _resolve_base_embed_layer(base):

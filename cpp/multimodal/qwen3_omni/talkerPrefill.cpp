@@ -49,14 +49,9 @@ constexpr int32_t kAssistantTrailingSuffix = 5;
 //! Language conditioning inserts one row into the think block.
 constexpr int32_t kPrefixRowsWithLanguage = kNonStreamingPrefixRows + 1;
 
-//! Text rows fed per chunked re-prefill call (talker_text_in_chunk_n).
-constexpr int32_t kTextInChunkN = 4;
+} // namespace
 
-//! Async H2D of @p count INT32 values staged through row @p slot of the pinned [maxBatch, n]
-//! @p staging. Cohort members prepare back to back with no sync between them, so each stages
-//! through its own row; a row is reused only after the sync that ends the cohort's prefill.
-//! @p device must already be shaped to hold them.
-void uploadThroughPinned(
+void TalkerRunner::uploadThroughPinned(
     int32_t const* values, int64_t count, rt::Tensor& staging, int32_t slot, rt::Tensor& device, cudaStream_t stream)
 {
     auto const& shape = staging.getShape();
@@ -68,8 +63,6 @@ void uploadThroughPinned(
     std::memcpy(row, values, bytes);
     CUDA_CHECK(cudaMemcpyAsync(device.rawPointer(), row, bytes, cudaMemcpyHostToDevice, stream));
 }
-
-} // namespace
 
 // ---------------------------------------------------------------------------
 // Segments layout
@@ -261,6 +254,12 @@ bool TalkerRunner::buildSegmentsPrefill(rt::Tensor const* prefillEmbeds, rt::Ten
             scratchPtr, rt::Coords{kPreambleFullLen, hiddenSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
 
         int64_t const assistantInputLen = kAssistantPrefixLen + 1;
+        // A backbone reply ends in EOS and given text is not empty, so these rows normally exist; text that
+        // merges into the header (an input of "\n") leaves three, and reading four would run past the turn.
+        ELLM_CHECK(assistantSeg.endPos - assistantSeg.startPos >= assistantInputLen,
+            "stage '" + mStageId + "': the assistant segment has "
+                + std::to_string(assistantSeg.endPos - assistantSeg.startPos) + " rows; the segments layout reads "
+                + std::to_string(assistantInputLen));
         rt::Tensor assistantSlice(const_cast<__half*>(assistantProjPtr), rt::Coords{assistantInputLen, hiddenSize},
             rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
 
@@ -823,6 +822,8 @@ bool TalkerRunner::buildChunkedPrefill(
     mChunkStream.cumulativeSeqLen = outSeqLen;
     mChunkStream.cursorToken = 0;
     mChunkStream.firstFrameOfCallIdx = 0;
+    mChunkStream.calls = 0;
+    mChunkStream.firstChunkRows = chunkTextRows;
 
     LOG_INFO("buildChunkedPrefill: outSeqLen=%ld (sys=%d[+%d], usr=%d, asst=%d), moreChunks=%d", outSeqLen, systemRows,
         sysPromptLen, userPartRows, assistantRows, mChunkStream.active ? 1 : 0);
@@ -838,6 +839,8 @@ void TalkerRunner::resetChunkStream()
     mChunkStream.cumulativeSeqLen = 0;
     mChunkStream.cursorToken = 0;
     mChunkStream.firstFrameOfCallIdx = 0;
+    mChunkStream.calls = 0;
+    mChunkStream.firstChunkRows = 0;
 }
 
 TalkerRunner::Reprefill TalkerRunner::maybeReprefillChunk(cudaStream_t stream)
@@ -848,6 +851,11 @@ TalkerRunner::Reprefill TalkerRunner::maybeReprefillChunk(cudaStream_t stream)
     }
     auto& row = mRows.front();
     if ((row.frames - mChunkStream.firstFrameOfCallIdx) < mChunkStream.framesPerCall)
+    {
+        return Reprefill::kNotDue;
+    }
+    // A streamed reply re-prefills only once the chunk it reads has arrived or the text has settled.
+    if (readsIncrementally(row) && !mTextFeeds.front().reprefillReady(mChunkStream.calls + 1))
     {
         return Reprefill::kNotDue;
     }
@@ -954,7 +962,7 @@ TalkerRunner::Reprefill TalkerRunner::reprefillChunk(cudaStream_t stream)
     float const topP = (row.topP > 0) ? row.topP : kTalkerTopP;
     SamplingParams const talkerSampling(1, mTalkerConfig.talkerVocabSize, temperature, topK, topP);
     // Equal to decode step firstFrameOfCallIdx + 1's offset, so this sample reuses that step's random
-    // number; llm_inference does the same, and this path matches it.
+    // number.
     auto const randomOffset = static_cast<uint64_t>(mChunkStream.firstFrameOfCallIdx) + 1;
     ELLM_CHECK(mTalkerLogits.reshape({1, mTalkerConfig.talkerVocabSize}), "Tensor reshape failed");
     ELLM_CHECK(mTalkerSelectedIndices.reshape({1, 1}), "Tensor reshape failed");
@@ -969,6 +977,7 @@ TalkerRunner::Reprefill TalkerRunner::reprefillChunk(cudaStream_t stream)
     trackSeenToken(row, /*slot=*/0, row.codecToken, mTalkerSelectedIndices.dataPointer<int32_t>(), stream);
 
     mChunkStream.firstFrameOfCallIdx = row.frames;
+    ++mChunkStream.calls;
     if (exhaustedAfter)
     {
         mChunkStream.active = false;
@@ -1125,13 +1134,6 @@ bool TalkerRunner::buildTtsPrefill(int32_t speakerId, int64_t& outSeqLen, cudaSt
     }
     int64_t const refLen = iclMode ? static_cast<int64_t>(mRefTextIds.size()) - 5 : 0;
     auto const instructLen = static_cast<int64_t>(mInstructIds.size());
-    // A style name resolves through talker_assistant_prompt_id_mapping, which only the chunked
-    // layout carries; free-form instruction text reaches this layout as 'instruct' instead.
-    if (instructLen == 0 && !mRequestInstruct.empty())
-    {
-        LOG_WARNING("assistant_instruct '%s' dropped: the tts prefill layout takes 'instruct' text or 'instruct_ids'",
-            mRequestInstruct.c_str());
-    }
 
     // One embed and one projection pass over [instruct][text][reference transcript].
     std::vector<int32_t> combinedIds;

@@ -17,8 +17,6 @@
 
 #include "runtime/config/llmEngineConfig.h"
 
-#include <NvInferRuntime.h>
-
 #include "common/bindingNames.h"
 #include "common/checkMacros.h"
 #include "common/cudaUtils.h"
@@ -27,7 +25,6 @@
 #include "common/ropeUtils.h"
 #include "common/skipSoftmaxScaleTable.h"
 #include "common/specDecodeConfigUtils.h"
-#include "common/trtUtils.h"
 #include "common/version.h"
 #include "runtime/exec/engineExecutor.h"
 
@@ -48,6 +45,41 @@ namespace trt_edgellm
 {
 namespace rt
 {
+
+ExecutorModelView::ExecutorModelView(EngineExecutor const& executor) noexcept
+    : mExecutor{executor}
+{
+}
+
+int32_t ExecutorModelView::getNumIOTensors() const
+{
+    return mExecutor.getNumIOTensors();
+}
+
+char const* ExecutorModelView::getIOTensorName(int32_t index) const
+{
+    return mExecutor.getIOTensorName(index);
+}
+
+bool ExecutorModelView::hasIOTensor(char const* name) const
+{
+    return mExecutor.hasIOTensor(name);
+}
+
+bool ExecutorModelView::isInput(char const* name) const
+{
+    return mExecutor.isInputTensor(name);
+}
+
+DataType ExecutorModelView::getBindingDataType(char const* name) const
+{
+    return mExecutor.getBindingDataType(name);
+}
+
+std::optional<Coords> ExecutorModelView::declaredShape(char const* name) const
+{
+    return mExecutor.declaredShape(name);
+}
 
 using Json = nlohmann::json;
 
@@ -305,7 +337,11 @@ void parseDFlashFields(
         cfg.specSupportsProbabilistic = dflashConfig.value("supports_probabilistic_sampling", false);
         ELLM_CHECK(cfg.specDraftBlockSize >= 2 && cfg.specDraftBlockSize <= 16,
             "parseEngineConfig: DFlash V2 block_size must be in [2, 16]");
-        ELLM_CHECK(!cfg.specDraftCausalHead, "parseEngineConfig: DFlash V2 requires is_causal=false");
+        if (isLiLiCorr)
+        {
+            ELLM_CHECK(!cfg.specDraftCausalHead,
+                "parseEngineConfig: DFlash V2 projector_type 'lilicorr' requires is_causal=false");
+        }
         ELLM_CHECK(cfg.specConvKernelSize == 2, "parseEngineConfig: DFlash V2 conv_kernel_size must be 2");
         ELLM_CHECK(cfg.specConvGroupSize == 16, "parseEngineConfig: DFlash V2 conv_group_size must be 16");
         if (isLiLiCorr)
@@ -334,10 +370,6 @@ void parseDFlashFields(
         !cfg.specTargetLayerIds.empty(), "parseEngineConfig: DFlash requires non-empty dflash_config.target_layer_ids");
     if (cfg.dflashVersion == DFlashVersion::kV2)
     {
-        constexpr size_t kDFlashV2ProductionLayers{5};
-        ELLM_CHECK(cfg.dflashProjector == DFlashProjector::kLiLiCorr
-                || cfg.specTargetLayerIds.size() == kDFlashV2ProductionLayers,
-            "parseEngineConfig: DFlash V2 production contract requires exactly five target layer IDs");
         std::vector<int32_t> sortedTargetLayerIds = cfg.specTargetLayerIds;
         std::sort(sortedTargetLayerIds.begin(), sortedTargetLayerIds.end());
         ELLM_CHECK(
@@ -345,8 +377,8 @@ void parseDFlashFields(
             "parseEngineConfig: DFlash V2 target layer IDs must be unique");
         if (!targetLayerValidationUpperBound.has_value())
         {
-            ELLM_CHECK(cfg.numDecoderLayers == static_cast<int32_t>(kDFlashV2ProductionLayers),
-                "parseDraftEngineConfig: DFlash V2 production draft requires exactly five decoder layers");
+            ELLM_CHECK(cfg.numDecoderLayers >= 1,
+                "parseDraftEngineConfig: DFlash V2 draft requires at least one decoder layer");
         }
     }
     if (targetLayerValidationUpperBound.has_value())
@@ -938,7 +970,7 @@ void parseDualRopeFields(Json const& configJson, LLMEngineConfig& cfg)
     parseRopeBlock("full_rope_config", "full_rotary_dim", cfg.fullRopeConfig, cfg.fullRotaryDim, fullHeadDim);
 }
 
-bool engineHasTensorWithPrefix(EngineExecutor const& executor, std::string const& prefix)
+bool engineHasTensorWithPrefix(ModelView const& executor, std::string const& prefix)
 {
     int32_t const numIOTensors = executor.getNumIOTensors();
     for (int32_t i = 0; i < numIOTensors; ++i)
@@ -1079,20 +1111,20 @@ void finalizeRaggedCapacities(LLMEngineConfig& cfg, int32_t roleQueryLength, cha
     cfg.maxPhysicalTokens = cfg.maxNumSequences * cfg.maxQueryLength;
 }
 
-//! Populate `cfg.layerTypes` and `cfg.kvLayerConfigs` from the canonical
+//! Populate `layerIsAttention` and `cfg.kvLayerConfigs` from the canonical
 //! `layer_types` + `kv_layer_configs` fields when present, or fall back to
 //! scalar-broadcast ordering for legacy engines.
 //!
 //! Canonical path: `kv_layer_configs` present in config.json.
 //!   - Both `layer_types` and `kv_layer_configs` must be present and same length.
-//!   - Each "attention" entry appends kAttention to layerTypes and the
+//!   - Each "attention" entry appends true to layerIsAttention and the
 //!     corresponding `{num_kv_heads, head_dim}` object to kvLayerConfigs.
-//!   - Each "mamba" entry appends kMamba to layerTypes (kvLayerConfigs unchanged).
+//!   - Each "mamba" entry appends false to layerIsAttention (kvLayerConfigs unchanged).
 //!
 //! Fallback path: `kv_layer_configs` absent.
 //!   - If `numLinearAttnLayers > 0` (hybrid): attention layers first, then mamba.
-//!   - Otherwise (pure attention): all layers are kAttention with uniform dims.
-void populateLayerTypes(Json const& configJson, LLMEngineConfig& cfg)
+//!   - Otherwise (pure attention): all layers are attention with uniform dims.
+void populateLayerTypes(Json const& configJson, LLMEngineConfig& cfg, std::vector<bool>& layerIsAttention)
 {
     if (configJson.contains("kv_layer_configs"))
     {
@@ -1109,7 +1141,7 @@ void populateLayerTypes(Json const& configJson, LLMEngineConfig& cfg)
             std::string const typeStr = layerTypesJson[i].get<std::string>();
             if (typeStr == "attention")
             {
-                cfg.layerTypes.push_back(HybridCacheManager::LayerType::kAttention);
+                layerIsAttention.push_back(true);
                 auto const& lc = kvLayerConfigsJson[i];
                 ELLM_CHECK(!lc.is_null() && lc.contains("num_kv_heads") && lc.contains("head_dim"),
                     "parseEngineConfig: kv_layer_configs[" + std::to_string(i)
@@ -1135,7 +1167,7 @@ void populateLayerTypes(Json const& configJson, LLMEngineConfig& cfg)
                 // silently discarded, masking a malformed config.
                 ELLM_CHECK(kvLayerConfigsJson[i].is_null(),
                     "parseEngineConfig: kv_layer_configs[" + std::to_string(i) + "] must be null for a mamba layer");
-                cfg.layerTypes.push_back(HybridCacheManager::LayerType::kMamba);
+                layerIsAttention.push_back(false);
             }
             else
             {
@@ -1166,7 +1198,7 @@ void populateLayerTypes(Json const& configJson, LLMEngineConfig& cfg)
                     for (auto const& layerTypeJson : layerTypesJson)
                     {
                         std::string const layerType = layerTypeJson.get<std::string>();
-                        cfg.layerTypes.push_back(HybridCacheManager::LayerType::kAttention);
+                        layerIsAttention.push_back(true);
                         int32_t const layerHeadDim = (layerType == "full_attention") ? globalHeadDim : cfg.headDim;
                         cfg.kvLayerConfigs.push_back({cfg.numKVHeads, layerHeadDim});
                     }
@@ -1181,26 +1213,26 @@ void populateLayerTypes(Json const& configJson, LLMEngineConfig& cfg)
         {
             for (int32_t i = 0; i < cfg.numAttentionLayers; ++i)
             {
-                cfg.layerTypes.push_back(HybridCacheManager::LayerType::kAttention);
+                layerIsAttention.push_back(true);
                 cfg.kvLayerConfigs.push_back({cfg.numKVHeads, cfg.headDim});
             }
             for (int32_t i = 0; i < cfg.numLinearAttnLayers; ++i)
             {
-                cfg.layerTypes.push_back(HybridCacheManager::LayerType::kMamba);
+                layerIsAttention.push_back(false);
             }
         }
         else
         {
             for (int32_t i = 0; i < cfg.numDecoderLayers; ++i)
             {
-                cfg.layerTypes.push_back(HybridCacheManager::LayerType::kAttention);
+                layerIsAttention.push_back(true);
                 cfg.kvLayerConfigs.push_back({cfg.numKVHeads, cfg.headDim});
             }
         }
     }
 }
 
-void validateKVLayerCapacities(Json const& configJson, LLMEngineConfig const& cfg)
+void validateKVLayerCapacities(Json const&, LLMEngineConfig const& cfg)
 {
     std::optional<int32_t> reducedCapacity;
     for (size_t i = 0; i < cfg.kvLayerConfigs.size(); ++i)
@@ -1223,9 +1255,11 @@ void validateKVLayerCapacities(Json const& configJson, LLMEngineConfig const& cf
     {
         return;
     }
-    ELLM_CHECK(cfg.specDecodeType == SpecDecodeMode::kNONE && !configRevealsSpecDecode(configJson),
-        "parseEngineConfig: reduced SWA KV pools do not support speculative decoding");
-    int64_t const minimumSwaPages = computeMinimumSwaPoolPages(cfg.maxSupportedBatchSize, *reducedCapacity);
+    ELLM_CHECK(cfg.specDecodeType == SpecDecodeMode::kNONE || cfg.isSpecDecodeBase || cfg.sharesTargetKV,
+        "parseEngineConfig: independent speculative drafts require full-capacity KV pools");
+    int32_t const verifySpan = cfg.isSpecDecodeBase || cfg.sharesTargetKV ? cfg.maxSpecVerifyTokens : 1;
+    int64_t const minimumSwaPages = computeMinimumSwaPoolPages(cfg.maxSupportedBatchSize, *reducedCapacity, verifySpan,
+        cfg.isSpecDecodeBase || cfg.sharesTargetKV ? verifySpan : 0);
     ELLM_CHECK(minimumSwaPages <= std::numeric_limits<int32_t>::max() && cfg.numSwaPages >= minimumSwaPages,
         "parseEngineConfig: num_swa_pages must cover every active slot's private SWA pages");
 }
@@ -1234,21 +1268,21 @@ void validateKVLayerCapacities(Json const& configJson, LLMEngineConfig const& cf
 //! after `kv_sharing_donors`, whose entries it folds in.
 //!
 //! Every shape here is one slot's row; the pool that holds it prepends its own slot count.
-void buildLayerSpecs(LLMEngineConfig& cfg)
+void buildLayerSpecs(LLMEngineConfig& cfg, std::vector<bool> const& layerIsAttention)
 {
     // A compact `layer_types` carries one entry per cache-bearing layer rather than one per decoder
     // layer (Nemotron-H drops its mlp/moe layers from the array), so the loop's positional index is
     // not the absolute layer index and the derived table would be mis-indexed. Absolute indices
     // cannot be recovered from the compact array alone, so leave `cfg.layers` empty; the first table
     // consumer rejects an empty table rather than acting on wrong indices.
-    if (cfg.layerTypes.size() != static_cast<size_t>(cfg.numDecoderLayers))
+    if (layerIsAttention.size() != static_cast<size_t>(cfg.numDecoderLayers))
     {
         // An n-gram injection names absolute decoder-layer indices, which the compact array cannot
         // resolve, so its states have no table row to attach to and would be silently dropped. The
         // engine still binds them, so reject the combination rather than leaving the table empty.
         ELLM_CHECK(cfg.ngramLayers.empty(),
             "parseEngineConfig: ngram_layers cannot be placed on a compact layer_types stack (" +
-                std::to_string(cfg.layerTypes.size()) + " cache-bearing entries for " +
+                std::to_string(layerIsAttention.size()) + " cache-bearing entries for " +
                 std::to_string(cfg.numDecoderLayers) + " decoder layers); the absolute injection site "
                 "cannot be resolved into the derived layer table");
         cfg.layers.clear();
@@ -1262,20 +1296,19 @@ void buildLayerSpecs(LLMEngineConfig& cfg)
 
     // `kvLayerConfigs` and `kvSharingDonors` are indexed below by attention rank rather than by
     // layer, so the arrays must agree on the attention count for that walk to stay in bounds.
-    auto const numAttnLayers
-        = std::count(cfg.layerTypes.begin(), cfg.layerTypes.end(), HybridCacheManager::LayerType::kAttention);
+    auto const numAttnLayers = std::count(layerIsAttention.begin(), layerIsAttention.end(), true);
     ELLM_CHECK(numAttnLayers == static_cast<int64_t>(cfg.kvLayerConfigs.size()),
         "parseEngineConfig: kv_layer_configs supplies " + std::to_string(cfg.kvLayerConfigs.size())
             + " entries but layer_types declares " + std::to_string(numAttnLayers) + " attention layers");
 
     cfg.layers.clear();
-    cfg.layers.reserve(cfg.layerTypes.size());
+    cfg.layers.reserve(layerIsAttention.size());
     int32_t localAttnIdx = 0;
-    for (size_t absLayerIdx = 0; absLayerIdx < cfg.layerTypes.size(); ++absLayerIdx)
+    for (size_t absLayerIdx = 0; absLayerIdx < layerIsAttention.size(); ++absLayerIdx)
     {
         LayerSpec spec;
         spec.absLayerIdx = static_cast<int32_t>(absLayerIdx);
-        if (cfg.layerTypes.at(absLayerIdx) == HybridCacheManager::LayerType::kAttention)
+        if (layerIsAttention.at(absLayerIdx))
         {
             spec.kv = cfg.kvLayerConfigs.at(localAttnIdx);
             if (!cfg.kvSharingDonors.empty())
@@ -1335,7 +1368,7 @@ StateKind parseStateKind(std::string const& token)
 }
 
 //! Guard a legacy scalar group against conflicting per-layer geometry. The group holds one shape and
-//! dtype that `recurrentStateSpecs` broadcasts to every recurrent layer, so once a kind has been seen
+//! dtype that `fixedStateSpecs` broadcasts to every recurrent layer, so once a kind has been seen
 //! any later layer declaring it must match or the earlier layers would be allocated the wrong buffer.
 void requireConsistentStateGeometry(std::optional<StateSpec>& seen, StateSpec const& state)
 {
@@ -1362,16 +1395,16 @@ void requireConsistentStateGeometry(std::optional<StateSpec>& seen, StateSpec co
 //! parsed separately; only the per-layer geometry that lives in the table is derived here.
 void deriveLegacyLayerMembers(LLMEngineConfig& cfg)
 {
-    cfg.layerTypes.clear();
-    cfg.layerTypes.reserve(cfg.layers.size());
     cfg.kvLayerConfigs.clear();
     cfg.kvSharingDonors.clear();
     cfg.ngramLayers.clear();
+    cfg.convOnlyStateSpecs.clear();
 
     std::vector<int32_t> donors;
     bool anyDonor = false;
+    int32_t recurrentLayerCount = 0;
 
-    // Each legacy scalar group below holds ONE geometry that `recurrentStateSpecs` broadcasts to
+    // Each legacy scalar group below holds ONE geometry that `fixedStateSpecs` broadcasts to
     // every recurrent layer, so capturing only the last writer silently mis-sizes earlier layers
     // whose declared state differs. Until the runtime consumes per-layer geometry, require every
     // layer feeding a group to agree on shape and dtype. kGdn and kMamba2 share one group because
@@ -1383,21 +1416,29 @@ void deriveLegacyLayerMembers(LLMEngineConfig& cfg)
     for (LayerSpec const& spec : cfg.layers)
     {
         // A standalone MLP/MoE layer attends to nothing and carries no recurrent state. It drops out
-        // of the compact routing table entirely so the hybrid cache manager, which indexes
-        // `layerTypes` as the stateful stack, never reserves a KV or mamba slot for it.
+        // of the compact routing the hybrid cache manager indexes, which never reserves a KV or
+        // recurrent slot for it.
+        if (!spec.isAttention() && spec.states.empty())
+        {
+            continue;
+        }
         if (spec.isAttention())
         {
-            cfg.layerTypes.push_back(HybridCacheManager::LayerType::kAttention);
             cfg.kvLayerConfigs.push_back(*spec.kv);
             donors.push_back(spec.kvSharingDonor);
             anyDonor = anyDonor || spec.kvSharingDonor >= 0;
+        }
+        else if (spec.findState(StateKind::kConv) != nullptr && spec.findState(StateKind::kGdn) == nullptr
+            && spec.findState(StateKind::kMamba2) == nullptr)
+        {
+            cfg.convOnlyStateSpecs.push_back(*spec.findState(StateKind::kConv));
         }
         else if (spec.isRecurrent())
         {
             // An n-gram injection riding a bare MLP/MoE layer carries only kNgramConv, which is not a
             // mixer state; it still rides the row pool but claims no recurrent slot, so route on the
             // mixer state rather than on "not attention".
-            cfg.layerTypes.push_back(HybridCacheManager::LayerType::kMamba);
+            ++recurrentLayerCount;
         }
         for (StateSpec const& state : spec.states)
         {
@@ -1437,7 +1478,14 @@ void deriveLegacyLayerMembers(LLMEngineConfig& cfg)
     }
 
     cfg.numAttentionLayers = static_cast<int32_t>(cfg.kvLayerConfigs.size());
-    cfg.numLinearAttnLayers = static_cast<int32_t>(cfg.layerTypes.size()) - cfg.numAttentionLayers;
+    cfg.numLinearAttnLayers = recurrentLayerCount;
+    cfg.numConvOnlyLayers = static_cast<int32_t>(cfg.convOnlyStateSpecs.size());
+    ELLM_CHECK(cfg.numConvOnlyLayers == 0 || cfg.numLinearAttnLayers == 0,
+        "Mixed standalone convolution and Mamba/GDN models are unsupported");
+    ELLM_CHECK(cfg.numConvOnlyLayers == 0 || cfg.ngramLayers.empty(),
+        "Standalone convolution with auxiliary n-gram state is unsupported");
+    ELLM_CHECK(cfg.numConvOnlyLayers == 0 || (cfg.specDecodeType == SpecDecodeMode::kNONE && !cfg.isSpecDecodeBase),
+        "Speculative decoding is unsupported for convolution-only layers");
     // Keep the donor array empty when no layer shares KV, matching the legacy "absent field" state
     // the `.empty()` consumers test for.
     if (anyDonor)
@@ -1536,7 +1584,7 @@ void parseLayerSpecs(Json const& configJson, LLMEngineConfig& cfg)
         }
 
         // A recurrent mixer layer binds its mixer state and its dilated conv state as a pair: the
-        // runtime allocates and commits them together, so one without the other is malformed. A layer
+        // runtime allocates and commits them together, so a mixer without convolution is malformed. A layer
         // carries at most one mixer kind (gdn XOR mamba2); the stack is single-lineage. (`kNgramConv`
         // is an injection riding the row pool, not a mixer, so it is exempt from the pairing rule.)
         StateSpec const* gdn = spec.findState(StateKind::kGdn);
@@ -1546,9 +1594,11 @@ void parseLayerSpecs(Json const& configJson, LLMEngineConfig& cfg)
             "parseEngineConfig: layers[" + std::to_string(pos)
                 + "] declares both gdn and mamba2 mixer states; a layer carries at most one mixer kind");
         bool const hasMixer = (gdn != nullptr || mamba2 != nullptr);
-        ELLM_CHECK(hasMixer == (conv != nullptr),
+        ELLM_CHECK(!hasMixer || conv != nullptr,
             "parseEngineConfig: layers[" + std::to_string(pos)
-                + "] must pair a mixer state (gdn/mamba2) with a conv state; declare neither or both");
+                + "] must pair a mixer state (gdn/mamba2) with a conv state");
+        ELLM_CHECK(hasMixer || conv == nullptr || (!spec.kv && spec.states.size() == 1),
+            "Standalone conv layers require exactly one conv state and no KV state");
 
         cfg.layers.push_back(std::move(spec));
     }
@@ -1793,9 +1843,12 @@ LLMEngineConfig parseEngineConfig(
     // A table engine already parsed its `layers` table up front (before `parsePleConfig`), projecting
     // the per-layer routing out of it. A pre-table engine derives that routing here from the canonical
     // `layer_types`/`kv_layer_configs` fields or the scalar-broadcast fallback.
+    // Legacy scalar-broadcast derivation stages its per-layer attention predicate here before
+    // projecting it into the `layers` table; the table path owns `cfg.layers` directly.
+    std::vector<bool> layerIsAttention;
     if (!hasLayerTable)
     {
-        populateLayerTypes(configJson, cfg);
+        populateLayerTypes(configJson, cfg, layerIsAttention);
     }
     validateKVLayerCapacities(configJson, cfg);
     parseDualRopeFields(configJson, cfg);
@@ -1822,7 +1875,7 @@ LLMEngineConfig parseEngineConfig(
             }
         }
 
-        buildLayerSpecs(cfg);
+        buildLayerSpecs(cfg, layerIsAttention);
     }
 
     // --- EOS token IDs (optional array) ---
@@ -1904,15 +1957,17 @@ LLMEngineConfig parseDraftEngineConfig(std::filesystem::path const& configPath)
     cfg.isSpecDecodeBase = false;
 
     auto const& bc = configJson["builder_config"];
-    // Symmetric to the base side (see parseEngineConfig): each engine's
-    // builder_config carries only its own sequence budget. The base emits
-    // `max_spec_verify_tokens` (its verification budget); the draft emits
-    // `max_spec_draft_tokens` (its proposal/generation budget). So the draft
-    // parser only requires `max_spec_draft_tokens`; `cfg.maxSpecVerifyTokens`
-    // stays at 0 on the draft — consumers read the consolidated values
-    // from `DeploymentConfig::specDecode`.
+    // Independent drafts carry their proposal budget only; consumers read the
+    // consolidated verification budget from DeploymentConfig::specDecode.
+    // A shared-KV assistant also carries the target's verification budget so
+    // its bounded-pool reservation and engine profiles match the target.
     cfg.maxSpecDraftTokens = getRequired<int32_t>(bc, "max_spec_draft_tokens");
     requirePositive(cfg.maxSpecDraftTokens, "max_spec_draft_tokens");
+    if (cfg.sharesTargetKV && bc.contains("num_swa_pages"))
+    {
+        cfg.maxSpecVerifyTokens = getRequired<int32_t>(bc, "max_spec_verify_tokens");
+        requirePositive(cfg.maxSpecVerifyTokens, "max_spec_verify_tokens");
+    }
     finalizeRaggedCapacities(cfg, cfg.maxSpecDraftTokens, "parseDraftEngineConfig");
 
     // Hidden dim the draft engine's `hidden_states_input` binding expects. The
@@ -1949,6 +2004,9 @@ LLMEngineConfig parseDraftEngineConfig(std::filesystem::path const& configPath)
     // The per-layer `layers` table, when present, is the single source of truth for KV and
     // recurrent-state geometry (a hybrid draft derives its attention/linear layer counts from it);
     // drafts that predate the table fall back to the scalar-broadcast derivation.
+    // Legacy scalar-broadcast derivation stages its per-layer attention predicate here before
+    // projecting it into the `layers` table; the table path owns `cfg.layers` directly.
+    std::vector<bool> layerIsAttention;
     if (hasLayerTable)
     {
         parseLayerSpecs(configJson, cfg);
@@ -1956,13 +2014,13 @@ LLMEngineConfig parseDraftEngineConfig(std::filesystem::path const& configPath)
     else
     {
         // Populate per-layer type routing from canonical fields or scalar fallback.
-        populateLayerTypes(configJson, cfg);
+        populateLayerTypes(configJson, cfg, layerIsAttention);
     }
     validateKVLayerCapacities(configJson, cfg);
     parseDualRopeFields(configJson, cfg);
     if (!hasLayerTable)
     {
-        buildLayerSpecs(cfg);
+        buildLayerSpecs(cfg, layerIsAttention);
     }
 
     return cfg;
@@ -2090,8 +2148,8 @@ std::string formatEngineConfig(LLMEngineConfig const& cfg)
 
 bool LayerSpec::isRecurrent() const noexcept
 {
-    return std::any_of(
-        states.begin(), states.end(), [](StateSpec const& state) { return state.kind != StateKind::kNgramConv; });
+    return std::any_of(states.begin(), states.end(),
+        [](StateSpec const& state) { return state.kind == StateKind::kGdn || state.kind == StateKind::kMamba2; });
 }
 
 StateSpec const* LayerSpec::findState(StateKind kind) const
@@ -2410,7 +2468,7 @@ InferenceDims LLMEngineConfig::acceptDims(int64_t batch, int64_t acceptLen) cons
     };
 }
 
-void validatePagedKVBindings(LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel)
+void validatePagedKVBindings(LLMEngineConfig const& config, ModelView const& executor, char const* engineLabel)
 {
     if (config.numAttentionLayers == 0)
     {
@@ -2421,8 +2479,9 @@ void validatePagedKVBindings(LLMEngineConfig const& config, EngineExecutor const
         std::string("KV layer metadata mismatch (") + engineLabel + "): expected "
             + std::to_string(config.numAttentionLayers) + " entries, got "
             + std::to_string(config.kvLayerConfigs.size()) + ".");
-    int32_t const numProfiles = executor.getEngine().getNbOptimizationProfiles();
-    ELLM_CHECK(numProfiles > 0, std::string("Engine has no optimization profiles (") + engineLabel + ").");
+    int32_t const numProfiles = executor.numProfiles();
+    ELLM_CHECK(!executor.hasProfiles() || numProfiles > 0,
+        std::string("Engine has no optimization profiles (") + engineLabel + ").");
 
     for (int32_t layerIdx = 0; layerIdx < config.numAttentionLayers; ++layerIdx)
     {
@@ -2439,17 +2498,15 @@ void validatePagedKVBindings(LLMEngineConfig const& config, EngineExecutor const
         std::array<int32_t, 3> const pageProfile = config.getKVPoolPageProfileForLayer(layer);
         for (int32_t profileIdx = 0; profileIdx < numProfiles; ++profileIdx)
         {
-            for (nvinfer1::OptProfileSelector const selector : {nvinfer1::OptProfileSelector::kMIN,
-                     nvinfer1::OptProfileSelector::kOPT, nvinfer1::OptProfileSelector::kMAX})
+            for (ProfileCorner const selector : {ProfileCorner::kMIN, ProfileCorner::kOPT, ProfileCorner::kMAX})
             {
-                size_t const selectorIndex = selector == nvinfer1::OptProfileSelector::kMIN ? 0U
-                    : selector == nvinfer1::OptProfileSelector::kOPT                        ? 1U
-                                                                                            : 2U;
+                size_t const selectorIndex = selector == ProfileCorner::kMIN ? 0U
+                    : selector == ProfileCorner::kOPT                        ? 1U
+                                                                             : 2U;
                 int32_t const expectedPages = pageProfile[selectorIndex];
-                nvinfer1::Dims const shape = executor.getProfileShape(bindingName.c_str(), profileIdx, selector);
-                ELLM_CHECK(shape.nbDims == 5 && shape.d[0] == 2 && shape.d[1] == expectedPages
-                        && shape.d[2] == kTOKENS_PER_PAGE && shape.d[3] == layer.numKVHeads
-                        && shape.d[4] == layer.headDim,
+                Coords const shape = executor.profileShape(bindingName.c_str(), profileIdx, selector);
+                ELLM_CHECK(shape.getNumDims() == 5 && shape[0] == 2 && shape[1] == expectedPages
+                        && shape[2] == kTOKENS_PER_PAGE && shape[3] == layer.numKVHeads && shape[4] == layer.headDim,
                     std::string("Paged KV profile mismatch (") + engineLabel + ") for binding '" + bindingName
                         + "': expected [2," + std::to_string(expectedPages) + "," + std::to_string(kTOKENS_PER_PAGE)
                         + "," + std::to_string(layer.numKVHeads) + "," + std::to_string(layer.headDim) + "].");
@@ -2461,7 +2518,7 @@ void validatePagedKVBindings(LLMEngineConfig const& config, EngineExecutor const
 namespace
 {
 
-void validateContextSequenceCountCarrierBinding(EngineExecutor const& executor, char const* engineLabel)
+void validateContextSequenceCountCarrierBinding(ModelView const& executor, char const* engineLabel)
 {
     char const* const bindingName = binding_names::kContextSequenceCountCarrier;
     ELLM_CHECK(executor.hasIOTensor(bindingName),
@@ -2474,7 +2531,7 @@ void validateContextSequenceCountCarrierBinding(EngineExecutor const& executor, 
 
 //! Validate the current mutable page-table engine ABI.
 void validatePageTableBinding(
-    LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel, char const* bindingName)
+    LLMEngineConfig const& config, ModelView const& executor, char const* engineLabel, char const* bindingName)
 {
     if (config.numAttentionLayers == 0)
     {
@@ -2484,24 +2541,23 @@ void validatePageTableBinding(
     ELLM_CHECK(executor.hasIOTensor(bindingName),
         std::string("Missing page-table binding (") + engineLabel + "): expected '" + bindingName
             + "' from the current engine toolchain.");
-    ELLM_CHECK(executor.getEngine().getTensorIOMode(bindingName) == nvinfer1::TensorIOMode::kINPUT,
-        std::string("Page-table binding (") + engineLabel + ") must be an input.");
+    ELLM_CHECK(
+        executor.isInput(bindingName), std::string("Page-table binding (") + engineLabel + ") must be an input.");
     ELLM_CHECK(executor.getBindingDataType(bindingName) == trt_edgellm::DataType::kINT32,
         std::string("Page-table binding (") + engineLabel + ") must have INT32 dtype.");
 
-    int32_t const numProfiles = executor.getEngine().getNbOptimizationProfiles();
-    ELLM_CHECK(numProfiles > 0, std::string("Engine has no optimization profiles (") + engineLabel + ").");
+    int32_t const numProfiles = executor.numProfiles();
+    ELLM_CHECK(!executor.hasProfiles() || numProfiles > 0,
+        std::string("Engine has no optimization profiles (") + engineLabel + ").");
     int32_t const maxPagesPerSequence = computeMaxPagesPerSeq(config.maxKVCacheCapacity);
     for (int32_t profileIdx = 0; profileIdx < numProfiles; ++profileIdx)
     {
-        for (nvinfer1::OptProfileSelector const selector : {nvinfer1::OptProfileSelector::kMIN,
-                 nvinfer1::OptProfileSelector::kOPT, nvinfer1::OptProfileSelector::kMAX})
+        for (ProfileCorner const selector : {ProfileCorner::kMIN, ProfileCorner::kOPT, ProfileCorner::kMAX})
         {
-            int32_t const expectedBatch
-                = selector == nvinfer1::OptProfileSelector::kMIN ? 1 : config.maxSupportedBatchSize;
-            nvinfer1::Dims const shape = executor.getProfileShape(bindingName, profileIdx, selector);
-            ELLM_CHECK(shape.nbDims == 3 && shape.d[0] == expectedBatch && shape.d[1] == 2
-                    && shape.d[2] == maxPagesPerSequence,
+            int32_t const expectedBatch = selector == ProfileCorner::kMIN ? 1 : config.maxSupportedBatchSize;
+            Coords const shape = executor.profileShape(bindingName, profileIdx, selector);
+            ELLM_CHECK(shape.getNumDims() == 3 && shape[0] == expectedBatch && shape[1] == 2
+                    && shape[2] == maxPagesPerSequence,
                 std::string("Page-table profile mismatch (") + engineLabel + ") for binding '" + bindingName
                     + "': expected [" + std::to_string(expectedBatch) + ",2," + std::to_string(maxPagesPerSequence)
                     + "]. Re-export and rebuild the engine.");
@@ -2509,7 +2565,7 @@ void validatePageTableBinding(
     }
 }
 
-void validateSwaModeBinding(LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel)
+void validateSwaModeBinding(LLMEngineConfig const& config, ModelView const& executor, char const* engineLabel)
 {
     if (!config.supportsBoundedSwaKVCache())
     {
@@ -2519,20 +2575,18 @@ void validateSwaModeBinding(LLMEngineConfig const& config, EngineExecutor const&
     char const* const bindingName = binding_names::kSwaKVCacheMode;
     ELLM_CHECK(executor.hasIOTensor(bindingName),
         std::string("Missing SWA mode binding (") + engineLabel + "): expected '" + bindingName + "'.");
-    ELLM_CHECK(executor.getEngine().getTensorIOMode(bindingName) == nvinfer1::TensorIOMode::kINPUT,
-        std::string("SWA mode binding (") + engineLabel + ") must be an input.");
+    ELLM_CHECK(executor.isInput(bindingName), std::string("SWA mode binding (") + engineLabel + ") must be an input.");
     ELLM_CHECK(executor.getBindingDataType(bindingName) == trt_edgellm::DataType::kINT32,
         std::string("SWA mode binding (") + engineLabel + ") must have INT32 dtype.");
 
-    int32_t const numProfiles = executor.getEngine().getNbOptimizationProfiles();
+    int32_t const numProfiles = executor.numProfiles();
     for (int32_t profileIdx = 0; profileIdx < numProfiles; ++profileIdx)
     {
-        for (nvinfer1::OptProfileSelector const selector : {nvinfer1::OptProfileSelector::kMIN,
-                 nvinfer1::OptProfileSelector::kOPT, nvinfer1::OptProfileSelector::kMAX})
+        for (ProfileCorner const selector : {ProfileCorner::kMIN, ProfileCorner::kOPT, ProfileCorner::kMAX})
         {
-            int32_t const expectedLength = selector == nvinfer1::OptProfileSelector::kMIN ? 0 : 1;
-            nvinfer1::Dims const shape = executor.getProfileShape(bindingName, profileIdx, selector);
-            ELLM_CHECK(shape.nbDims == 1 && shape.d[0] == expectedLength,
+            int32_t const expectedLength = selector == ProfileCorner::kMIN ? 0 : 1;
+            Coords const shape = executor.profileShape(bindingName, profileIdx, selector);
+            ELLM_CHECK(shape.getNumDims() == 1 && shape[0] == expectedLength,
                 std::string("SWA mode profile mismatch (") + engineLabel + ") for binding '" + bindingName
                     + "': expected [" + std::to_string(expectedLength) + "].");
         }
@@ -2541,8 +2595,7 @@ void validateSwaModeBinding(LLMEngineConfig const& config, EngineExecutor const&
 
 //! An EAGLE candidate-head draft replaces `logits` with the two [rows, Kc] support outputs of its candidate head, so an
 //! engine built from another export fails at load instead of at its first forward.
-void validateEagleCandidateBindings(
-    LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel)
+void validateEagleCandidateBindings(LLMEngineConfig const& config, ModelView const& executor, char const* engineLabel)
 {
     std::string const engine = std::string("EAGLE candidate-head draft engine (") + engineLabel + ")";
     std::string const remedy = ". Re-export and rebuild the draft engine.";
@@ -2552,9 +2605,9 @@ void validateEagleCandidateBindings(
              std::pair{binding_names::kSpecProposalSupportLogProbs, trt_edgellm::DataType::kFLOAT}})
     {
         ELLM_CHECK(executor.hasIOTensor(name), engine + " is missing required binding '" + name + "'" + remedy);
-        nvinfer1::Dims const shape = executor.getTensorShape(name);
-        ELLM_CHECK(
-            executor.getBindingDataType(name) == dtype && shape.nbDims == 2 && shape.d[1] == config.draftCandidateCount,
+        std::optional<Coords> const shape = executor.declaredShape(name);
+        ELLM_CHECK(executor.getBindingDataType(name) == dtype && shape.has_value() && shape->getNumDims() == 2
+                && (*shape)[1] == config.draftCandidateCount,
             engine + " binding '" + name + "' must be " + getDataTypeString(dtype) + " [rows, "
                 + std::to_string(config.draftCandidateCount) + "] to match eagle3_config.candidate_head.num_candidates"
                 + remedy);
@@ -2563,7 +2616,7 @@ void validateEagleCandidateBindings(
 
 } // namespace
 
-void validateAgainstEngine(LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel)
+void validateAgainstModel(LLMEngineConfig const& config, ModelView const& executor, char const* engineLabel)
 {
     ELLM_CHECK(!executor.hasIOTensor(kObsoleteGenericTokenOwnerBinding),
         std::string("Engine (") + engineLabel + ") contains the removed MR1 prototype binding '"
@@ -2635,22 +2688,23 @@ void validateAgainstEngine(LLMEngineConfig const& config, EngineExecutor const& 
             requireDtype(binding_names::kSpecProposalSupportIds, trt_edgellm::DataType::kINT32, "INT32");
             requireDtype(binding_names::kSpecLiLiCorrTransitionScores, trt_edgellm::DataType::kFLOAT, "FP32");
             requireDtype(binding_names::kLiLiCorrEmbeddingTable, trt_edgellm::DataType::kHALF, "FP16");
-            nvinfer1::Dims const table = executor.getTensorShape(binding_names::kLiLiCorrEmbeddingTable);
+            Coords const table = executor.declaredShape(binding_names::kLiLiCorrEmbeddingTable).value_or(Coords{});
             requireBinding(binding_names::kLiLiCorrEmbeddingTable,
-                table.nbDims == 2 && table.d[0] == config.vocabSize && table.d[1] == config.hiddenSize,
+                table.getNumDims() == 2 && table[0] == config.vocabSize && table[1] == config.hiddenSize,
                 "must be [" + std::to_string(config.vocabSize) + ", " + std::to_string(config.hiddenSize) + "]");
             // Output buffers are sized from the config; TensorRT writes the engine's own static extents into them.
             int64_t const proposalLen = config.specDraftBlockSize - 1;
             int64_t const topK = config.specLiLiCorrTopK;
             std::string const geometry = "] for block_size " + std::to_string(config.specDraftBlockSize)
                 + " and lilicorr_candidate_topk " + std::to_string(topK);
-            nvinfer1::Dims const support = executor.getTensorShape(binding_names::kSpecProposalSupportIds);
+            Coords const support = executor.declaredShape(binding_names::kSpecProposalSupportIds).value_or(Coords{});
             requireBinding(binding_names::kSpecProposalSupportIds,
-                support.nbDims == 3 && (support.d[1] == -1 || support.d[1] == proposalLen) && support.d[2] == topK,
+                support.getNumDims() == 3 && (support[1] == -1 || support[1] == proposalLen) && support[2] == topK,
                 "must be [-1, " + std::to_string(proposalLen) + " or -1, " + std::to_string(topK) + geometry);
-            nvinfer1::Dims const scores = executor.getTensorShape(binding_names::kSpecLiLiCorrTransitionScores);
+            Coords const scores
+                = executor.declaredShape(binding_names::kSpecLiLiCorrTransitionScores).value_or(Coords{});
             requireBinding(binding_names::kSpecLiLiCorrTransitionScores,
-                scores.nbDims == 4 && scores.d[1] == proposalLen && scores.d[2] == topK && scores.d[3] == topK,
+                scores.getNumDims() == 4 && scores[1] == proposalLen && scores[2] == topK && scores[3] == topK,
                 "must be [-1, " + std::to_string(proposalLen) + ", " + std::to_string(topK) + ", "
                     + std::to_string(topK) + geometry);
             for (auto const* name : {binding_names::kLogits, binding_names::kSpecProposalUnaryValues,
@@ -2792,19 +2846,22 @@ void validateAgainstEngine(LLMEngineConfig const& config, EngineExecutor const& 
                     + std::to_string(assistantLayerIdx) + ".");
 
             auto const& kvConfig = config.kvLayerConfigs[assistantLayerIdx];
-            int32_t const numProfiles = executor.getEngine().getNbOptimizationProfiles();
+            int32_t const numProfiles = executor.numProfiles();
             for (int32_t profileIdx = 0; profileIdx < numProfiles; ++profileIdx)
             {
-                for (auto const selector : {nvinfer1::OptProfileSelector::kMIN, nvinfer1::OptProfileSelector::kOPT,
-                         nvinfer1::OptProfileSelector::kMAX})
+                for (auto const selector : {ProfileCorner::kMIN, ProfileCorner::kOPT, ProfileCorner::kMAX})
                 {
-                    auto const shape = executor.getProfileShape(kvPastName.c_str(), profileIdx, selector);
-                    ELLM_CHECK(shape.nbDims == 5,
+                    Coords const shape = executor.profileShape(kvPastName.c_str(), profileIdx, selector);
+                    ELLM_CHECK(shape.getNumDims() == 5,
                         std::string("Gemma4 MTP shared KV binding '") + kvPastName + "' must be rank-5.");
                     // Paged pool binding [2, numPages, kTOKENS_PER_PAGE, numKVHeads, headDim];
                     // numPages (dim 1) is engine-specific.
-                    ELLM_CHECK(shape.d[0] == 2 && shape.d[1] == config.kvPoolPages && shape.d[2] == kTOKENS_PER_PAGE
-                            && shape.d[3] == kvConfig.numKVHeads && shape.d[4] == kvConfig.headDim,
+                    auto const pages = config.getKVPoolPageProfileForLayer(kvConfig);
+                    size_t const shapeIndex = selector == ProfileCorner::kMIN ? 0
+                        : selector == ProfileCorner::kOPT                     ? 1
+                                                                              : 2;
+                    ELLM_CHECK(shape[0] == 2 && shape[1] == pages[shapeIndex] && shape[2] == kTOKENS_PER_PAGE
+                            && shape[3] == kvConfig.numKVHeads && shape[4] == kvConfig.headDim,
                         std::string("Gemma4 MTP shared KV profile shape mismatch for binding '") + kvPastName
                             + "': expected static dims [2," + std::to_string(config.kvPoolPages) + ","
                             + std::to_string(kTOKENS_PER_PAGE) + "," + std::to_string(kvConfig.numKVHeads) + ","
@@ -2887,6 +2944,17 @@ void validateAgainstEngine(LLMEngineConfig const& config, EngineExecutor const& 
             std::string("KV cache dtype mismatch (") + engineLabel + "): config says "
                 + getDataTypeString(config.kvCacheDtype) + ", engine reports " + getDataTypeString(engineDtype)
                 + " for binding '" + kvBindingName + "'. Re-export the engine with matching kv_cache_dtype.");
+    }
+
+    for (int32_t i = 0; i < config.numConvOnlyLayers; ++i)
+    {
+        for (bool isPast : {true, false})
+        {
+            auto const name = binding_names::formatConvStateName(i, isPast);
+            ELLM_CHECK(executor.hasIOTensor(name.c_str()), "Missing convolution state binding: " + name);
+            ELLM_CHECK(executor.getBindingDataType(name.c_str()) == config.convOnlyStateSpecs.at(i).dataType,
+                "Convolution state dtype mismatch: " + name);
+        }
     }
 
     // Recurrent / conv state bindings (hybrid models only).
@@ -2977,6 +3045,11 @@ InferenceDims LLMEngineConfig::resetDims() const
         /*.queryOffsetLen=*/2,
         /*.contextSequenceCount=*/0,
     };
+}
+
+void validateAgainstEngine(LLMEngineConfig const& config, EngineExecutor const& executor, char const* engineLabel)
+{
+    validateAgainstModel(config, ExecutorModelView{executor}, engineLabel);
 }
 
 } // namespace rt

@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+schema_version: 1
+model_id: LiquidAI/LFM3-VL-2B
+inputs: [text, image, video]
+outputs: [text]
+cases:
+  - name: fp16-onnx
+    mode: onnx
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-VL-2B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 10
+    engine:
+      max_kv_cache_capacity: 4096
+      max_input_len: 2048
+      max_batch_size: 1
+      min_image_tokens: 4
+      max_image_tokens: 1024
+      max_image_tokens_per_image: 512
+    inference:
+      - name: images
+        scenario: generate
+        input_file: tests/test_cases/vlm_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+          performance:
+            required: [prefill_tokens_per_second, generation_tokens_per_second, peak_gpu_memory_mb]
+            max_regression: 0.30
+      - name: video
+        scenario: generate
+        input_file: tests/test_cases/vlm_video_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+
+  - name: fp16-direct
+    mode: direct_builder
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-VL-2B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 10
+    engine:
+      max_kv_cache_capacity: 4096
+      max_input_len: 2048
+      max_batch_size: 1
+      min_image_tokens: 4
+      max_image_tokens: 1024
+      max_image_tokens_per_image: 512
+    inference:
+      - name: images
+        scenario: generate
+        input_file: tests/test_cases/vlm_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+          performance:
+            required: [prefill_tokens_per_second, generation_tokens_per_second, peak_gpu_memory_mb]
+            max_regression: 0.30
+      - name: video
+        scenario: generate
+        input_file: tests/test_cases/vlm_video_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+
+  - name: fp16-direct-weightless
+    mode: direct_builder
+    weight_storage: weightless
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-VL-2B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 10
+    engine:
+      max_kv_cache_capacity: 4096
+      max_input_len: 2048
+      max_batch_size: 1
+      min_image_tokens: 4
+      max_image_tokens: 1024
+      max_image_tokens_per_image: 512
+    inference:
+      - name: images
+        scenario: generate
+        input_file: tests/test_cases/vlm_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+          performance:
+            required: [prefill_tokens_per_second, generation_tokens_per_second, peak_gpu_memory_mb]
+            max_regression: 0.30
+      - name: video
+        scenario: generate
+        input_file: tests/test_cases/vlm_video_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+
+  - name: fp16-server
+    mode: server
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-VL-2B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 10
+    engine:
+      max_kv_cache_capacity: 4096
+      max_input_len: 2048
+      max_batch_size: 1
+      min_image_tokens: 4
+      max_image_tokens: 1024
+      max_image_tokens_per_image: 512
+    inference:
+      - name: images
+        scenario: openai
+        input_file: tests/test_cases/vlm_basic.json
+      - name: chat
+        scenario: openai
+        input_file: tests/test_cases/llm_basic.json

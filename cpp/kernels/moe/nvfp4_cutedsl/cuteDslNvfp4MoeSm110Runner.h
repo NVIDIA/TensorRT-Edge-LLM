@@ -35,6 +35,13 @@
 namespace trt_edgellm
 {
 
+enum class Nvfp4MoeReduction
+{
+    kAtomicFp16,
+    kOrderedFp16,
+    kOrderedFp32,
+};
+
 //! Per-launch parameters for the SM100/SM101/SM103/SM110 decomposed NVFP4 MoE path.
 //! Device pointers are non-owning and follow the Nvfp4MoePlugin tensor ABI.
 struct CuteDslNvfp4MoeSm110Params
@@ -49,7 +56,7 @@ struct CuteDslNvfp4MoeSm110Params
     int32_t const* topkIds{};   //!< INT32 [T, topK].
     float const* topkWeights{}; //!< FP32 [T, topK].
 
-    void const* fc1QWeights{};    //!< INT8 [E, N1, H/2], N1=2*I for swiglu else I.
+    void const* fc1QWeights{};    //!< INT8 [E, N1, H/2], N1=2*I for gated activations else I.
     void const* fc1BlocksScale{}; //!< INT8 [E, ceil(N1/128), ceil((H/16)/4), 32, 4, 4].
     float const* fc1Alpha{};      //!< FP32 [E].
 
@@ -62,7 +69,7 @@ struct CuteDslNvfp4MoeSm110Params
 
     void* output{}; //!< FP16 [T, H].
 
-    //! Nvfp4MoePlugin activation encoding: 2=swiglu, 4=relu2.
+    //! Nvfp4MoePlugin activation encoding: 2=swiglu, 4=relu2, 5=geglu.
     int32_t activationType{};
 
     //! Request programmatic dependent launch for FC1 and FC2. The runner also
@@ -76,7 +83,7 @@ struct CuteDslNvfp4MoeSm110Params
 //! Pipeline:
 //!   topK ids/weights provided by the plugin -> GPU layout build -> FC1 output clear ->
 //!   routed-row linear-SF FP4 activation pack -> FC1 gather grouped GEMM + activation + FP4 requant ->
-//!   FC2 finalize/scatter.
+//!   FC2 atomic scatter or routed partials followed by fixed-order slot reduction.
 class CuteDslNvfp4MoeSm110Runner
 {
 public:
@@ -112,13 +119,16 @@ public:
     static bool canImplement(int32_t hiddenSize, int32_t moeInterSize, int32_t numExperts, int32_t topK,
         int32_t smVersion, int32_t activationType, int32_t ioDtype, int32_t backend);
 
-    //! Load the selected FC1 activation module and the shared FC2 module. The
+    //! Load the selected FC1 activation module and the policy-specific FC2 module. The
     //! plugin calls this before routing so failure cannot mutate device buffers.
+    template <Nvfp4MoeReduction Reduction>
     static bool ensureKernelModules(CuteDslNvfp4MoeSm110Params const& params, cudaStream_t stream);
 
     static size_t getWorkspaceSize(int32_t maxNumTokens, int32_t maxRoutedRows, int32_t numExperts, int32_t topK,
         int32_t hiddenSize, int32_t moeInterSize);
 
+    //! Both ordered policies sum FP16 routed contributions in ascending top-k slot order.
+    template <Nvfp4MoeReduction Reduction>
     int32_t run(CuteDslNvfp4MoeSm110Params const& params, void* workspace, cudaStream_t stream);
 
 private:
@@ -126,6 +136,7 @@ private:
     static detail::LazyKernelModule<nvfp4_moe_sm110_fc1_swiglu_n128_Kernel_Module_t> sFC1SwiGLUN128;
     static detail::LazyKernelModule<nvfp4_moe_sm110_fc1_geglu_n128_Kernel_Module_t> sFC1GeGLUN128;
     static detail::LazyKernelModule<nvfp4_moe_sm110_fc2_n128_fp16_Kernel_Module_t> sFC2N128Fp16;
+    static detail::LazyKernelModule<nvfp4_moe_sm110_fc2_n128_partials_fp16_Kernel_Module_t> sFC2N128PartialsFp16;
 };
 
 } // namespace trt_edgellm

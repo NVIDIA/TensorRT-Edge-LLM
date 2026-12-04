@@ -19,6 +19,7 @@
 #include "common/checkMacros.h"
 #include "common/logger.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <stdexcept>
 
@@ -29,13 +30,10 @@ namespace rt
 
 void TensorRegistry::addTensor(TensorSpec spec)
 {
-    // Catch spec authoring mistakes at registration time, not at the first bindAll:
-    // resolveShape writes into nvinfer1::Dims::d[MAX_DIMS] (fixed-size 8). Today all
-    // specs are 5D or fewer, but checking here means a future TensorSpec with too many
-    // dims fails loud at construction instead of silently corrupting the stack.
-    ELLM_CHECK(spec.shape.size() <= static_cast<size_t>(nvinfer1::Dims::MAX_DIMS),
+    // Catch spec authoring mistakes at registration time, not at the first step that resolves the shape.
+    ELLM_CHECK(spec.shape.size() <= static_cast<size_t>(kMAX_DIMS),
         "TensorRegistry::addTensor: spec '" + spec.name + "' has " + std::to_string(spec.shape.size())
-            + " dims, exceeds nvinfer1::Dims::MAX_DIMS=" + std::to_string(nvinfer1::Dims::MAX_DIMS));
+            + " dims, exceeds kMAX_DIMS=" + std::to_string(kMAX_DIMS));
     mSpecs.push_back(std::move(spec));
     mDirty = true;
 }
@@ -120,52 +118,15 @@ bool TensorRegistry::contains(std::string_view name) const
     return false;
 }
 
-nvinfer1::Dims TensorRegistry::resolveShape(
-    std::vector<ShapeDim> const& shape, InferenceDims const& inferenceDims) const
+Coords TensorRegistry::resolveShape(std::vector<ShapeDim> const& shape, InferenceDims const& inferenceDims) const
 {
-    nvinfer1::Dims dims;
-    dims.nbDims = static_cast<int32_t>(shape.size());
-    for (int32_t i = 0; i < dims.nbDims; ++i)
+    // Runs for every registry input on every prepare(), so the dims stay on the stack.
+    std::array<int64_t, kMAX_DIMS> dims{};
+    for (size_t i = 0; i < shape.size(); ++i)
     {
-        dims.d[i] = shape[i].isSymbolic() ? inferenceDims.*(shape[i].symbol) : shape[i].value;
+        dims[i] = shape[i].isSymbolic() ? inferenceDims.*(shape[i].symbol) : shape[i].value;
     }
-    return dims;
-}
-
-bool TensorRegistry::bindAll(
-    nvinfer1::IExecutionContext* ctx, TensorMap const& tensorMap, InferenceDims const& inferenceDims) const
-{
-    bool success = true;
-    for (auto const& spec : allExpandedSpecs())
-    {
-        Tensor* tensor = tensorMap.get(spec.name);
-        if (!tensor)
-        {
-            LOG_ERROR("tensor '%s' not in tensorMap", spec.name.c_str());
-            success = false;
-            continue;
-        }
-        if (!ctx->setTensorAddress(spec.name.c_str(), tensor->rawPointer()))
-        {
-            LOG_ERROR("setTensorAddress failed for '%s'", spec.name.c_str());
-            success = false;
-            continue;
-        }
-        if (spec.io == TensorIO::kInput)
-        {
-            // Resolve the input shape from symbolic dimensions. This is necessary
-            // because some tensors (e.g. KV cache) are allocated at maxBatchSize
-            // but need their input shape set to activeBatchSize for TRT execution.
-            // Tensors with all-fixed shapes are returned as-is.
-            auto dims = resolveShape(spec.shape, inferenceDims);
-            if (!ctx->setInputShape(spec.name.c_str(), dims))
-            {
-                LOG_ERROR("setInputShape failed for '%s'", spec.name.c_str());
-                success = false;
-            }
-        }
-    }
-    return success;
+    return Coords(dims.begin(), dims.begin() + shape.size());
 }
 
 } // namespace rt

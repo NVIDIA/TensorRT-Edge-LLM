@@ -46,9 +46,9 @@ qwenViTRunner family can drive the engine:
 
 ``input`` carries the packed patches in 2×2 spatial-merge-block order per
 frame (block-raster over the frame, ``h1``-major inside each block), with
-each patch flattened channel-first by the shared Qwen runtime.  The Cosmos3
-processor flattens each patch channel-last, so checkpoint loading permutes
-the patch-embedding weight columns to preserve embedding parity.
+each patch flattened channel-last, matching the Cosmos3 runtime, Hugging Face
+processor, and checkpoint-direct builder. Checkpoint loading preserves the
+patch-embedding weight columns in this HWC order.
 
 ``fast_pos_embed_idx`` / ``fast_pos_embed_weight`` are the host-precomputed
 4-tap bilinear gather (indices into the flattened 16×16 position table and
@@ -99,20 +99,6 @@ def _make_visual_linear(model_config: "ModelConfig | None", in_features: int,
                        out_features,
                        bias=True,
                        module_name=module_name)
-
-
-def _adapt_patch_embedding_weight_for_chw_input(
-        weight: torch.Tensor, patch_size: int,
-        num_channels: int) -> torch.Tensor:
-    """Adapt Cosmos3 patch-embedding columns to the runtime patch layout."""
-    expected_width = num_channels * patch_size**2
-    if weight.ndim != 2 or weight.shape[1] != expected_width:
-        raise ValueError(
-            "Cosmos3 patch-embedding weight must have shape "
-            f"[out_features, {expected_width}], got {tuple(weight.shape)}")
-    return weight.reshape(weight.shape[0],
-                          patch_size, patch_size, num_channels).permute(
-                              0, 3, 1, 2).reshape_as(weight).contiguous()
 
 
 # ---------------------------------------------------------------------------
@@ -736,23 +722,23 @@ def load_cosmos3_reasoner_visual_weights(
     """
     from ...checkpoint.loader import load_submodule_weights
 
+    patch_key = "model.visual.embeddings.patch_embedding.weight"
+    if patch_key in weights:
+        expected_shape = model.visual.embeddings.patch_embedding.weight.shape
+        if weights[patch_key].shape != expected_shape:
+            raise ValueError(
+                f"{patch_key} must have shape {tuple(expected_shape)}, "
+                f"got {tuple(weights[patch_key].shape)}")
+
     prefixes = ("model.visual.", "model.projector.")
     strip = "model."
 
     def _remap(k: str) -> "str | None":
         return k[len(strip):] if k.startswith(prefixes) else None
 
-    def _transform(remapped_key: str, tensor: torch.Tensor) -> torch.Tensor:
-        if remapped_key == "visual.embeddings.patch_embedding.weight":
-            num_channels = model.in_features // model.patch_size**2
-            return _adapt_patch_embedding_weight_for_chw_input(
-                tensor, model.patch_size, num_channels)
-        return tensor
-
     load_submodule_weights(model,
                            weights,
                            _remap,
-                           transform=_transform,
                            label="Cosmos3ReasonerVisualModel")
 
     remapped = {k[len(strip):] for k in weights if k.startswith(prefixes)}

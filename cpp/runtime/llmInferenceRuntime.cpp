@@ -47,7 +47,7 @@ LLMInferenceRuntime::LLMInferenceRuntime(DeploymentOptions options, cudaStream_t
 {
     auto artifacts = std::make_unique<ModelArtifacts>(ModelArtifacts::loadFromEngineDir(options.engineDir,
         options.draftingConfig, options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled,
-        stream, options.runtimeCachePath, options.offloadEmbedding));
+        stream, options.runtimeCachePath, options.offloadEmbedding, {}, options.requiresSeatedAdmission));
     initializeCoordinator(std::move(options), singleDeviceResources(stream), std::move(artifacts));
 }
 
@@ -231,9 +231,14 @@ metrics::MultimodalMetrics LLMInferenceRuntime::getMultimodalMetrics() const
     return rootRuntime().getMultimodalMetrics();
 }
 
-rt::Tensor const& LLMInferenceRuntime::getEmbeddingTable() const
+int32_t LLMInferenceRuntime::getBaseModelHiddenSize() const
 {
-    return rootRuntime().getEmbeddingTable();
+    return rootRuntime().getBaseModelHiddenSize();
+}
+
+int32_t LLMInferenceRuntime::getBaseModelMaxInputLength() const
+{
+    return rootRuntime().getBaseModelMaxInputLength();
 }
 
 rt::Tensor const* LLMInferenceRuntime::getBaseModelHiddenStates(int32_t layerIdx) const
@@ -254,6 +259,16 @@ std::vector<std::vector<int32_t>> const& LLMInferenceRuntime::getBaseModelInputT
 bool LLMInferenceRuntime::hasDraftModel() const
 {
     return rootRuntime().hasDraftModel();
+}
+
+bool LLMInferenceRuntime::requiresUniformSampling(LLMGenerationRequest const& request) const
+{
+    return rootRuntime().requiresUniformSampling(request);
+}
+
+bool LLMInferenceRuntime::baseEngineWritesAcceptHidden() const
+{
+    return rootRuntime().baseEngineWritesAcceptHidden();
 }
 
 bool LLMInferenceRuntime::supportsSeatedAdmission() const

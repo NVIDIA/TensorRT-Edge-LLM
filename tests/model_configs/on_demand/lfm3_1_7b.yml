@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+schema_version: 1
+model_id: LiquidAI/LFM3-1.7B
+inputs: [text]
+outputs: [text]
+cases:
+  - name: fp16-onnx
+    mode: onnx
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-1.7B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 8
+    engine:
+      max_kv_cache_capacity: 2048
+      max_input_len: 1024
+      max_batch_size: 1
+    inference:
+      - name: basic
+        scenario: generate
+        input_file: tests/test_cases/llm_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+          performance:
+            required: [prefill_tokens_per_second, generation_tokens_per_second, peak_gpu_memory_mb]
+            max_regression: 0.30
+
+  - name: fp16-direct
+    mode: direct_builder
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-1.7B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 8
+    engine:
+      max_kv_cache_capacity: 2048
+      max_input_len: 1024
+      max_batch_size: 1
+    inference:
+      - name: basic
+        scenario: generate
+        input_file: tests/test_cases/llm_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+          performance:
+            required: [prefill_tokens_per_second, generation_tokens_per_second, peak_gpu_memory_mb]
+            max_regression: 0.30
+
+  - name: fp16-direct-weightless
+    mode: direct_builder
+    weight_storage: weightless
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-1.7B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 8
+    engine:
+      max_kv_cache_capacity: 2048
+      max_input_len: 1024
+      max_batch_size: 1
+    inference:
+      - name: basic
+        scenario: generate
+        input_file: tests/test_cases/llm_basic.json
+        checks:
+          accuracy:
+            required: [rouge1, rouge_l]
+            max_regression: 0.30
+          performance:
+            required: [prefill_tokens_per_second, generation_tokens_per_second, peak_gpu_memory_mb]
+            max_regression: 0.30
+
+  - name: five-layer-onnx
+    mode: direct_builder
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-1.7B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 8
+    engine:
+      max_kv_cache_capacity: 512
+      max_input_len: 512
+      max_batch_size: 4
+    inference:
+      - name: ragged-window-parity
+        scenario: few_layer
+        input_file: tests/test_cases/ragged_sliding_window.json
+        num_layers: 5
+        cosine_threshold: 0.99
+        minimum_compute_capability: 100
+
+  - name: five-layer-direct
+    mode: direct_builder
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-1.7B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 8
+    engine:
+      max_kv_cache_capacity: 512
+      max_input_len: 512
+      max_batch_size: 4
+    inference:
+      - name: ragged-window-parity
+        scenario: few_layer
+        input_file: tests/test_cases/ragged_sliding_window.json
+        num_layers: 5
+        cosine_threshold: 0.99
+        minimum_compute_capability: 100
+        arguments: [--direct-builder]
+
+  - name: fp16-server
+    mode: server
+    platform: l0_e2e_b100
+    quantized_model_id_or_dir: LiquidAI/LFM3-1.7B
+    requirements:
+      min_sm: 100
+      min_gpu_memory_gb: 8
+    engine:
+      max_kv_cache_capacity: 2048
+      max_input_len: 1024
+      max_batch_size: 1
+    inference:
+      - name: chat
+        scenario: openai
+        input_file: tests/test_cases/llm_basic.json

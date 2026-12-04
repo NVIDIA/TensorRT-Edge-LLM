@@ -1,0 +1,97 @@
+{
+ "Alpamayo-R1-10B": {
+  "image_size": "416x416",
+  "images": 16,
+  "tokens_per_image": 169
+ },
+ "Nemotron-3-Nano-Omni-30B-A3B-Reasoning": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 768
+ },
+ "Qwen2.5-VL-7B-Instruct": {
+  "image_size": "896x1792",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3-VL-2B-Instruct": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3-VL-4B-Instruct": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3-VL-8B-Instruct": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.5-0.8B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.5-27B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.5-2B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.5-35B-A3B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.5-4B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.5-9B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.6-27B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "Qwen3.6-35B-A3B": {
+  "image_size": "1024x2048",
+  "images": 1,
+  "tokens_per_image": 2048
+ },
+ "gemma-4-12B-it": {
+  "image_size": "672x960",
+  "images": 1,
+  "tokens_per_image": 280
+ },
+ "gemma-4-26B-A4B-it": {
+  "image_size": "672x960",
+  "images": 1,
+  "tokens_per_image": 280
+ },
+ "gemma-4-31B-it": {
+  "image_size": "672x960",
+  "images": 1,
+  "tokens_per_image": 280
+ },
+ "gemma-4-E2B-it": {
+  "image_size": "672x960",
+  "images": 1,
+  "tokens_per_image": 280
+ },
+ "gemma-4-E4B-it": {
+  "image_size": "672x960",
+  "images": 1,
+  "tokens_per_image": 280
+ }
+}

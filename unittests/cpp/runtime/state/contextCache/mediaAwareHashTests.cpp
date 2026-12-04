@@ -158,8 +158,11 @@ LLMEngineConfig makeEngineConfig()
     ELLM_CHECK(minimumActivePages <= kMAX_KV_POOL_PAGES, "Test KV pool page count must fit int32.");
     config.kvPoolPages = static_cast<int32_t>(minimumActivePages);
     config.kvCacheDtype = trt_edgellm::DataType::kHALF;
-    config.layerTypes = {HybridCacheManager::LayerType::kAttention};
     config.kvLayerConfigs = {KVLayerConfig{config.numKVHeads, config.headDim}};
+    LayerSpec attnSpec;
+    attnSpec.absLayerIdx = 0;
+    attnSpec.kv = config.kvLayerConfigs[0];
+    config.layers = {std::move(attnSpec)};
     return config;
 }
 
@@ -173,14 +176,15 @@ HybridCacheManager::Config makeCacheConfig(LLMEngineConfig const& engine)
         /*.kvCacheType=*/engine.kvCacheDtype,
         /*.numPages=*/engine.kvPoolPages,
     };
-    MambaCacheManager::Config mambaConfig{
+    RecurrentCommitPolicy::Config recurrentConfig{
         /*.numRecurrentLayers=*/0,
         /*.maxBatchSize=*/engine.maxSupportedBatchSize,
     };
     return HybridCacheManager::Config{
-        /*.layerTypes=*/engine.layerTypes,
+        /*.layerIsAttention=*/std::vector<bool>(engine.numAttentionLayers, true),
+        /*.layerIsRecurrent=*/{},
         /*.kvConfig=*/std::move(kvConfig),
-        /*.mambaConfig=*/std::move(mambaConfig),
+        /*.recurrentConfig=*/std::move(recurrentConfig),
         /*.maxBatchSize=*/engine.maxSupportedBatchSize,
     };
 }

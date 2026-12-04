@@ -14,6 +14,7 @@
 # limitations under the License.
 """Map model-owned L0 YAML cases onto the existing pytest workflows."""
 
+import dataclasses
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,11 +26,12 @@ import yaml
 from .model_config_schema import ModelDocument, model_type_from_modalities
 from .model_config_schema.common import (SHARED_ROOT_PATTERN,
                                          checkpoint_reference_shape)
-from .shared_roots import resolve_shared_root
+from .model_config_schema.policy import (ONNX_EXPORT_PLATFORM, PIPELINE_NODES,
+                                         checkpoint_precisions)
+from .shared_roots import resolve_shared_path
 
 _REPO_ROOT = Path(__file__).parents[2]
 MODEL_CONFIG_ROOT = _REPO_ROOT / "tests" / "model_configs" / "l0"
-CUSTOM_BLOCK_MARKER = "<!-- EDGE_LLM_L0_TESTS -->"
 
 _INFERENCE_ONLY_ENGINE_KEYS = {
     "context_cache_max_snapshots",
@@ -38,14 +40,6 @@ _INFERENCE_ONLY_ENGINE_KEYS = {
     "eagle_draft_top_k",
     "in_flight_batching",
     "spec_verify_tokens",
-}
-_ONNX_EXPORT_PLATFORM = {
-    "l0_e2e_a30_trtrtx": "l0_onnx_export_1",
-    "l0_e2e_b100": "l0_onnx_export_2",
-    "l0_e2e_drive_thor": "l0_onnx_export_1",
-    "l0_e2e_orin": "l0_onnx_export_1",
-    "l0_e2e_spark": "l0_onnx_export_2",
-    "l0_e2e_super_thor": "l0_onnx_export_1",
 }
 _DEFAULT_TEST_CASE = {
     "llm": "llm_basic",
@@ -76,28 +70,6 @@ _IFB_SERVER_NODE = (
     "tests/defs/test_server_pipeline.py::TestHLAPI::test_ifb_http_server")
 _MEDIA_IPC_SERVER_NODE = (
     "tests/defs/test_media_ipc_server.py::test_media_ipc_server")
-_PIPELINE_NODES = {
-    "llm": (
-        "tests/defs/test_llm_pipeline.py::TestLLMPipeline::test_engine_build",
-        "tests/defs/test_llm_pipeline.py::TestLLMPipeline::test_inference",
-    ),
-    "vlm": (
-        "tests/defs/test_vlm_pipeline.py::TestVLMPipeline::test_engine_build",
-        "tests/defs/test_vlm_pipeline.py::TestVLMPipeline::test_inference",
-    ),
-    "asr": (
-        "tests/defs/test_audio_pipeline.py::TestASRPipeline::test_engine_build",
-        "tests/defs/test_audio_pipeline.py::TestASRPipeline::test_inference",
-    ),
-    "tts": (
-        "tests/defs/test_audio_pipeline.py::TestTTSPipeline::test_engine_build",
-        "tests/defs/test_audio_pipeline.py::TestTTSPipeline::test_inference",
-    ),
-    "vla": (
-        "tests/defs/test_vla_pipeline.py::TestVLAPipeline::test_engine_build",
-        "tests/defs/test_vla_pipeline.py::TestVLAPipeline::test_inference",
-    ),
-}
 _EXPORT_NODES = {
     "eagle3":
     "tests/defs/test_checkpoint_export.py::test_checkpoint_eagle_export",
@@ -109,6 +81,8 @@ _EXPORT_NODES = {
     "tests/defs/test_checkpoint_export.py::test_checkpoint_jetspec_export",
     "dspark":
     "tests/defs/test_checkpoint_export.py::test_checkpoint_dspark_export",
+    "domino":
+    "tests/defs/test_checkpoint_export.py::test_checkpoint_domino_export",
 }
 _DEFAULT_EXPORT_NODE = (
     "tests/defs/test_checkpoint_export.py::test_checkpoint_export")
@@ -163,66 +137,13 @@ def _resolve_checkpoint_reference(reference: str, location: str) -> str:
     if match is None:
         return reference
     name = match.group(1)
-    root = resolve_shared_root(name)
-    if root is None:
+    resolved = resolve_shared_path(name, reference[match.end():])
+    if resolved is None:
         return reference
-    resolved = root.rstrip("/") + reference[match.end():]
     try:
         return checkpoint_reference_shape(resolved)
     except ValueError as error:
         raise ValueError(f"{location}: {error}") from error
-
-
-_COMPONENT_PRECISION_SUFFIXES = (
-    ("-VITMHAFP8", "visual_mha_precision", "fp8"),
-    ("-VITFP8", "visual_precision", "fp8"),
-    ("-AUDFP8", "audio_precision", "fp8"),
-    ("-FP8-KV", "fp8_kv_cache", True),
-    ("-FP8-EMBEDDING", "fp8_embedding", True),
-    ("-TOKEMBNVFP4", "token_embedding_precision", "nvfp4"),
-    ("-TOKEMBFP8", "token_embedding_precision", "fp8"),
-    ("-PLEFP8", "ple_embedding_precision", "fp8"),
-    ("-LMINT4-AWQ", "lm_head_precision", "int4_awq"),
-    ("-LMNVFP4", "lm_head_precision", "nvfp4"),
-    ("-LMMXFP8", "lm_head_precision", "mxfp8"),
-    ("-LMFP8", "lm_head_precision", "fp8"),
-)
-_LLM_PRECISION_SUFFIXES = (
-    ("-GPTQ-INT8", "int8_gptq"),
-    ("-INT8-GPTQ", "int8_gptq"),
-    ("-GPTQ-INT4", "int4_gptq"),
-    ("-INT4-GPTQ", "int4_gptq"),
-    ("-INT4-AWQ", "int4_awq"),
-    ("-INT8-SQ", "int8_sq"),
-    ("-NVFP4", "nvfp4"),
-    ("-MXFP8", "mxfp8"),
-    ("-FP8", "fp8"),
-    ("-FP16", "fp16"),
-)
-
-
-def _checkpoint_precisions(reference: str) -> dict[str, Any]:
-    """Infer component precisions from the checkpoint directory/repository."""
-    checkpoint_name = Path(reference.rstrip("/")).name.upper().replace(
-        "_", "-")
-    remaining = checkpoint_name
-    result: dict[str, Any] = {"lm_head_precision": "fp16"}
-
-    while True:
-        for suffix, field, value in _COMPONENT_PRECISION_SUFFIXES:
-            if remaining.endswith(suffix):
-                result[field] = value
-                remaining = remaining[:-len(suffix)]
-                break
-        else:
-            break
-
-    result["llm_precision"] = "fp16"
-    for suffix, precision in _LLM_PRECISION_SUFFIXES:
-        if remaining.endswith(suffix):
-            result["llm_precision"] = precision
-            break
-    return result
 
 
 def _parameters(model_name: str,
@@ -239,10 +160,12 @@ def _parameters(model_name: str,
     every engine option.
     """
     checkpoint = case["quantized_model_id_or_dir"]
+    resolved_checkpoint = _resolve_checkpoint_reference(
+        checkpoint, "case.quantized_model_id_or_dir")
     result: dict[str, Any] = {
         "model_name": model_name,
-        "checkpoint_dir": checkpoint,
-        **_checkpoint_precisions(checkpoint),
+        "checkpoint_dir": resolved_checkpoint,
+        **checkpoint_precisions(checkpoint),
     }
 
     method = case.get("spec_decode_config")
@@ -257,8 +180,7 @@ def _parameters(model_name: str,
             result["draft_checkpoint_dir"] = _resolve_checkpoint_reference(
                 draft.strip(), "case.draft_id_or_dir")
             result["draft_model_id"] = case["draft_model_name"].strip()
-            draft_precisions = _checkpoint_precisions(
-                result["draft_checkpoint_dir"])
+            draft_precisions = checkpoint_precisions(draft.strip())
             result["draft_llm_precision"] = draft_precisions["llm_precision"]
             result["draft_lm_head_precision"] = draft_precisions[
                 "lm_head_precision"]
@@ -294,6 +216,9 @@ def _parameters(model_name: str,
             result["test_case"] = "llm_basic"
         if inference and inference.get("checks"):
             result["metric_checks"] = inference["checks"]
+        if inference and "enable_action_cuda_graph" in inference:
+            result["enable_action_cuda_graph"] = inference[
+                "enable_action_cuda_graph"]
         if inference and "warmup" in inference:
             result["warmup"] = inference["warmup"]
         if inference and inference.get("multistage_parity"):
@@ -329,12 +254,7 @@ def _parse_model_document(document: Any, source: str) -> list[ModelTest]:
     except pydantic.ValidationError as error:
         raise ValueError(f"{source}: {error}") from error
     data = validated.model_dump(exclude_unset=True)
-    model_id = _resolve_checkpoint_reference(data.get("model_id"),
-                                             f"{source}.model_id")
-    if Path(model_id).is_absolute():
-        raise ValueError(
-            f"{source}.model_id must be a Hugging Face repository "
-            "ID for the provider base model")
+    model_id = data["model_id"]
     default_name = model_id.rsplit("/", maxsplit=1)[-1]
     default_inputs = data["inputs"]
     default_outputs = data["outputs"]
@@ -345,29 +265,11 @@ def _parse_model_document(document: Any, source: str) -> list[ModelTest]:
         name = case["name"]
         mode = case["mode"]
         platform = case["platform"]
-        checkpoint = _resolve_checkpoint_reference(
-            case.get("quantized_model_id_or_dir"),
-            f"{location}.quantized_model_id_or_dir")
-        case = {**case, "quantized_model_id_or_dir": checkpoint}
-        draft = case.get("draft_id_or_dir")
-        checkpoint_references = (checkpoint, )
-        if isinstance(draft, str) and draft != "self":
-            checkpoint_references += (draft, )
         requirements = case["requirements"]
-        uses_nvfp4 = any("nvfp4" in _checkpoint_precisions(reference).values()
-                         for reference in checkpoint_references)
-        if uses_nvfp4 and requirements["min_sm"] < 100 and mode == "onnx":
-            raise ValueError(
-                f"{location}.requirements.min_sm must be at least 100 for NVFP4"
-            )
         model_name = case.get("model_name", default_name)
         inputs = tuple(case.get("inputs", default_inputs))
         outputs = tuple(case.get("outputs", default_outputs))
         model_type = model_type_from_modalities(inputs, outputs)
-        if model_type not in _PIPELINE_NODES and mode == "onnx":
-            raise ValueError(
-                f"{location} has no ONNX pipeline for {model_type}")
-
         normalized_inference = [{
             **item, "checks": item.get("checks", {})
         } for item in case["inference"]]
@@ -383,11 +285,7 @@ def _parse_model_document(document: Any, source: str) -> list[ModelTest]:
                         f"{pipeline} export")
                 export_platform = platform
             else:
-                export_platform = _ONNX_EXPORT_PLATFORM.get(platform)
-            if export_platform is None:
-                raise ValueError(
-                    f"{location}.platform {platform!r} has no ONNX export "
-                    "lane")
+                export_platform = ONNX_EXPORT_PLATFORM[platform]
             export_parameters = _parameters(model_name, case, export=True)
             if pipeline is not None:
                 export_node, build_node, inference_nodes = \
@@ -403,7 +301,7 @@ def _parse_model_document(document: Any, source: str) -> list[ModelTest]:
                     export_node = (_TP_EXPORT_NODE
                                    if case.get("engine", {}).get("tp_size", 1)
                                    > 1 else _DEFAULT_EXPORT_NODE)
-                build_node, inference_node = _PIPELINE_NODES[model_type]
+                build_node, inference_node = PIPELINE_NODES[model_type]
             parsed.append(
                 _test(export_node, export_platform, f"{case_id}/export",
                       model_type, export_parameters))
@@ -439,15 +337,12 @@ def _parse_model_document(document: Any, source: str) -> list[ModelTest]:
                     node = _FEW_LAYER_NODE
                 else:
                     parameters = _parameters(model_name, case, item)
-                    node = _DIRECT_NODE
+                    node = (_DIRECT_WEIGHTLESS_NODE
+                            if case.get("weight_storage") == "weightless" else
+                            _DIRECT_NODE)
                 parsed.append(
                     _test(node, platform, f"{case_id}/{item['name']}",
                           model_type, parameters, item, requirements))
-                if node == _DIRECT_NODE:
-                    parsed.append(
-                        _test(_DIRECT_WEIGHTLESS_NODE, platform,
-                              f"{case_id}/{item['name']}", model_type,
-                              parameters, item, requirements))
             continue
 
         scenarios = {item["scenario"] for item in normalized_inference}
@@ -475,30 +370,30 @@ def _parse_model_document(document: Any, source: str) -> list[ModelTest]:
     return parsed
 
 
-def _custom_document(description: str) -> Any:
-    summary = re.search(r"(?ms)^## Summary\s*$\n(.*?)(?=^##\s|\Z)",
-                        description)
-    if not summary or CUSTOM_BLOCK_MARKER not in summary.group(1):
-        raise ValueError(
-            f"{CUSTOM_BLOCK_MARKER} must appear in the merge request Summary")
-    tail = summary.group(1).split(CUSTOM_BLOCK_MARKER, maxsplit=1)[1]
-    blocks = re.findall(r"(?ms)```ya?ml\s*\n(.*?)^```\s*$", tail)
-    if len(blocks) != 1:
-        raise ValueError("custom L0 marker must be followed by one YAML block")
-    return yaml.safe_load(blocks[0])
-
-
 def load_model_tests(
-        priority: str,
-        custom_description: Optional[str] = None) -> list[ModelTest]:
-    """Return checked-in or MR-provided model cases for one existing L0 job."""
+    priority: str,
+    additional_document: Optional[Mapping[str, Any]] = None,
+    public_only: bool = False,
+) -> list[ModelTest]:
+    """Return one L0 job's cases, optionally excluding private model files.
+
+    Public-only discovery does not read or validate private declarations.
+    Additional model cases are included independently of checked-in files.
+    """
     tests: list[ModelTest] = []
-    if custom_description is not None:
+    if additional_document is not None:
         tests.extend(
-            _parse_model_document(_custom_document(custom_description),
-                                  "MR Summary custom L0 block"))
-    if MODEL_CONFIG_ROOT.is_dir():
-        for path in sorted(MODEL_CONFIG_ROOT.rglob("*.yml")):
+            dataclasses.replace(
+                test,
+                model_parameters={
+                    **test.model_parameters, "baseline_required": False
+                }) for test in _parse_model_document(
+                    additional_document, "additional model configuration"))
+    roots = [MODEL_CONFIG_ROOT / "public"]
+    if not public_only:
+        roots.append(MODEL_CONFIG_ROOT / "private")
+    for root in roots:
+        for path in sorted(root.rglob("*.yml")):
             with path.open(encoding="utf-8") as stream:
                 tests.extend(
                     _parse_model_document(yaml.safe_load(stream),

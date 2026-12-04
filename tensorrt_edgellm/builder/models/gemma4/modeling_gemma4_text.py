@@ -27,6 +27,7 @@ from ...ops import pack_qkv, prepare_gated_nvfp4_a16_weights
 from ...ops.ragged import RaggedDecoderInputs, add_ragged_decoder_inputs
 from . import modeling_gemma4_layers as layers
 from . import weights as weight_conversion
+from .configuration import bounded_kv_capacities
 
 LOGGER = logging.getLogger("builder.gemma4")
 
@@ -66,7 +67,16 @@ class Gemma4TextAttention(Module):
                                           and self.attention_type
                                           == "full_attention")
         first_shared = ctx.cfg.num_hidden_layers - ctx.cfg.num_kv_shared_layers
-        self.is_kv_shared = (first_shared > 0 and layer_index >= first_shared)
+        self.is_kv_shared = (ctx.cfg.shares_target_kv
+                             or (first_shared > 0
+                                 and layer_index >= first_shared))
+        self.use_swa_pool = bool(
+            bounded_kv_capacities(ctx.cfg, ctx.args)[layer_index])
+        self.donor_index = layer_index
+        if self.is_kv_shared and not ctx.cfg.shares_target_kv:
+            self.donor_index = next(
+                index for index in range(first_shared - 1, -1, -1)
+                if ctx.cfg.attention_type(index) == self.attention_type)
         self.q_proj = layers.Linear(ctx, self.key("q_proj"))
         self.o_proj = layers.Linear(ctx, self.key("o_proj"))
         self.q_norm = Gemma4RMSNorm(ctx, self.key("q_norm"),
@@ -88,7 +98,8 @@ class Gemma4TextAttention(Module):
                 rope,
                 ragged,
                 attention_mask=None,
-                attention_pos_id=None):
+                attention_pos_id=None,
+                shared_key_value=None):
         cfg = self.cfg
         query = self.q_proj(hidden_states)
         if not self.is_kv_shared:
@@ -108,10 +119,19 @@ class Gemma4TextAttention(Module):
                                    np.ones(self.head_dim, dtype=np.float16),
                                    cfg.rms_norm_eps, 3)
                 value = value.reshape((0, self.num_kv_heads * self.head_dim))
+        if self.is_kv_shared and self.use_swa_pool:
+            if shared_key_value is None:
+                raise ValueError(
+                    "Gemma4 SWA consumer requires current donor K/V")
+            key, value = shared_key_value
         sliding_window = (cfg.sliding_window_size if self.attention_type
                           == "sliding_attention" else -1)
-        qkv = (query if self.is_kv_shared else pack_qkv(
-            query, key, value, self.v_proj or self.k_proj))
+        if self.is_kv_shared:
+            qkv = (F.concatenate(
+                (query, key, value), 1) if self.use_swa_pool else query)
+        else:
+            qkv = pack_qkv(query, key, value, self.v_proj or self.k_proj)
+        donor_prefix = f"model.layers.{self.donor_index}.self_attn"
         attention, present = F.attention(
             qkv,
             past_key_value,
@@ -131,13 +151,18 @@ class Gemma4TextAttention(Module):
                 bool(cfg.skip_softmax_decode_scale_table)
                 and self.attention_type == "full_attention"),
             enable_kv_shared=self.is_kv_shared,
-            qkv_scales=self.weights.qkv_scales(self.prefix),
+            qkv_scales=self.weights.donor_qkv_scales(
+                donor_prefix, k_equals_v=self.use_alternative_attention),
             attention_mask=attention_mask,
             attention_pos_id=attention_pos_id,
+            bounded_kv_inputs=(ragged.swa_kv_page_table,
+                               ragged.swa_kv_cache_mode)
+            if self.use_swa_pool else None,
         )
         attention = attention.reshape(
             (0, cfg.num_attention_heads * self.head_dim))
-        return self.o_proj(attention), present
+        current_key_value = None if self.is_kv_shared else (key, value)
+        return self.o_proj(attention), present, current_key_value
 
 
 class Gemma4TextExperts(GatedExperts):
@@ -370,11 +395,12 @@ class Gemma4TextDecoderLayer(Module):
                 ragged,
                 attention_mask,
                 attention_pos_id,
-                ple_input=None):
+                ple_input=None,
+                shared_key_value=None):
         residual = hidden_states
-        attention, present = self.self_attn(
+        attention, present, current_key_value = self.self_attn(
             self.input_layernorm(hidden_states), past, rope, ragged,
-            attention_mask, attention_pos_id)
+            attention_mask, attention_pos_id, shared_key_value)
         attention = self.post_attention_layernorm(attention)
         hidden_states = residual + attention
         residual = hidden_states
@@ -394,7 +420,7 @@ class Gemma4TextDecoderLayer(Module):
             hidden_states = hidden_states + gated
         hidden_states = hidden_states * F.constant(
             self.layer_scalar.reshape(1, 1), "layer_scalar")
-        return hidden_states, present
+        return hidden_states, present, current_key_value
 
 
 class Gemma4ForCausalLM(NetworkModule):
@@ -441,6 +467,11 @@ class Gemma4ForCausalLM(NetworkModule):
             ],
         }
         io.update(add_ragged_decoder_inputs(self.add_input).as_dict())
+        if any(bounded_kv_capacities(cfg, self.ctx.args)):
+            io["swa_kv_page_table"] = self.add_input("swa_kv_page_table",
+                                                     trt.int32, (-1, 2, -1))
+            io["swa_kv_cache_mode"] = self.add_input("swa_kv_cache_mode",
+                                                     trt.int32, (-1, ))
         if cfg.uses_dual_rope:
             sliding_dim = cfg.rope_rotary_dim(cfg.sliding_rope_config,
                                               cfg.head_dim)
@@ -512,6 +543,12 @@ class Gemma4ForCausalLM(NetworkModule):
             ]
         pre_layer_hidden = []
         post_layer_hidden = []
+        donor_key_values = {}
+        donor_indices = {
+            layer.self_attn.donor_index
+            for layer in self.layers
+            if layer.self_attn.is_kv_shared and layer.self_attn.use_swa_pool
+        }
         for index, layer in enumerate(self.layers):
             pre_layer_hidden.append(hidden_states)
             if self.cfg.uses_dual_rope:
@@ -520,10 +557,14 @@ class Gemma4ForCausalLM(NetworkModule):
             else:
                 rope = io["rope"]
             ple = self._layer_ple(io["inputs_embeds"], token_ple, index)
-            hidden_states, layer_present = layer(hidden_states,
-                                                 io["past"][index], rope,
-                                                 ragged, io["attention_mask"],
-                                                 io["attention_pos_id"], ple)
+            shared_key_value = donor_key_values.get(
+                layer.self_attn.donor_index)
+            hidden_states, layer_present, current_key_value = layer(
+                hidden_states, io["past"][index], rope, ragged,
+                io["attention_mask"], io["attention_pos_id"], ple,
+                shared_key_value)
+            if index in donor_indices:
+                donor_key_values[index] = current_key_value
             present.append(layer_present)
             post_layer_hidden.append(hidden_states)
         pre_norm_hidden = hidden_states

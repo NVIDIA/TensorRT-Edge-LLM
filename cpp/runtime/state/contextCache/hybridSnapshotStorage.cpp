@@ -65,28 +65,6 @@ void validateGpuTensorLayout(Tensor const& tensor, Coords const& expectedShape, 
         description + " backing allocation is smaller than its declared layout");
 }
 
-size_t recurrentStateBytes(MambaCacheManager::Config const& config)
-{
-    size_t elements = checkedMultiply(static_cast<size_t>(config.recurrentStateNumHeads),
-        static_cast<size_t>(config.recurrentStateHeadDim), "recurrent heads");
-    elements = checkedMultiply(elements, static_cast<size_t>(config.recurrentStateSize), "recurrent state");
-    return checkedMultiply(elements, utils::getTypeSize(config.recurrentStateType), "recurrent dtype");
-}
-
-size_t auxConvStateBytes(HybridCacheManager::AuxConvStateConfig const& config)
-{
-    size_t const elements
-        = checkedMultiply(static_cast<size_t>(config.convDim), static_cast<size_t>(config.convWidth), "aux conv state");
-    return checkedMultiply(elements, utils::getTypeSize(config.dataType), "aux conv state dtype");
-}
-
-size_t convStateBytes(MambaCacheManager::Config const& config)
-{
-    size_t const elements = checkedMultiply(
-        static_cast<size_t>(config.convDim), static_cast<size_t>(config.convKernel), "convolution state");
-    return checkedMultiply(elements, utils::getTypeSize(config.convStateType), "convolution dtype");
-}
-
 std::byte* byteOffset(void* pointer, size_t offset)
 {
     return static_cast<std::byte*>(pointer) + offset;
@@ -105,26 +83,23 @@ HybridSnapshotStorage::HybridSnapshotStorage(HybridCacheManager& cacheManager, i
 {
     ELLM_CHECK(recurrentSlotCount >= 0 && partialKvSlotCount >= 0, "Hybrid snapshot slot counts must be non-negative");
     ELLM_CHECK(boundaryHiddenDim >= 0, "Hybrid snapshot boundary hidden dim must be non-negative");
-    MambaCacheManager& mamba = cacheManager.getMambaCacheManager();
     KVCacheManager& kv = cacheManager.getKVCacheManager();
-    MambaCacheManager::Config const& mambaConfig = mamba.getConfig();
+    HybridCacheManager::Config const& config = cacheManager.getConfig();
     KVCacheManager::Config const& kvConfig = kv.getConfig();
-    ELLM_CHECK(mamba.numLayers() > 0, "Hybrid snapshot storage requires at least one recurrent layer");
+    auto const stateSpecs = HybridCacheManager::fixedStateSpecs(config);
+    ELLM_CHECK(!stateSpecs.empty(), "Hybrid snapshot storage requires fixed-size state");
     ELLM_CHECK(kv.numLayers() > 0 || partialKvSlotCount == 0,
-        "Pure-recurrent snapshot storage cannot allocate partial KV slots");
-
-    size_t const recurrentBytes = recurrentStateBytes(mambaConfig);
-    size_t const convBytes = convStateBytes(mambaConfig);
-    for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
+        "Snapshot storage without attention cannot allocate partial KV slots");
+    for (StateSpec const& spec : stateSpecs)
     {
-        std::string const layerSuffix = std::to_string(layer);
-        validateGpuTensorLayout(mamba.getRecurrentState(layer),
-            {mambaConfig.maxBatchSize, mambaConfig.recurrentStateNumHeads, mambaConfig.recurrentStateHeadDim,
-                mambaConfig.recurrentStateSize},
-            mambaConfig.recurrentStateType, recurrentBytes, "Live recurrent state layer " + layerSuffix);
-        validateGpuTensorLayout(mamba.getConvState(layer),
-            {mambaConfig.maxBatchSize, mambaConfig.convDim, mambaConfig.convKernel}, mambaConfig.convStateType,
-            convBytes, "Live convolution state layer " + layerSuffix);
+        std::vector<int64_t> dims{config.maxBatchSize};
+        for (int32_t dim = 0; dim < spec.shape.getNumDims(); ++dim)
+        {
+            dims.push_back(spec.shape[dim]);
+        }
+        validateGpuTensorLayout(cacheManager.liveState(spec), Coords{dims}, spec.dataType,
+            FixedSizeStateManager::bytesPerSlot({spec}),
+            "Live " + std::string(stateKindName(spec.kind)) + " state layer " + std::to_string(spec.absLayerIdx));
     }
 
     for (int32_t layer = 0; layer < kv.numLayers(); ++layer)
@@ -152,43 +127,12 @@ HybridSnapshotStorage::HybridSnapshotStorage(HybridCacheManager& cacheManager, i
             description + " V pool pointer does not follow the contiguous K pool");
     }
 
-    if (recurrentSlotCount > 0)
-    {
-        mRecurrentSnapshots.reserve(static_cast<size_t>(mamba.numLayers()));
-        mConvSnapshots.reserve(static_cast<size_t>(mamba.numLayers()));
-        for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
-        {
-            mRecurrentSnapshots.emplace_back(
-                Tensor({recurrentSlotCount, mambaConfig.recurrentStateNumHeads, mambaConfig.recurrentStateHeadDim,
-                           mambaConfig.recurrentStateSize},
-                    DeviceType::kGPU, mambaConfig.recurrentStateType,
-                    "HybridSnapshotStorage::recurrent_" + std::to_string(layer)));
-            mConvSnapshots.emplace_back(Tensor({recurrentSlotCount, mambaConfig.convDim, mambaConfig.convKernel},
-                DeviceType::kGPU, mambaConfig.convStateType, "HybridSnapshotStorage::conv_" + std::to_string(layer)));
-            validateGpuTensorLayout(mRecurrentSnapshots.back(),
-                {recurrentSlotCount, mambaConfig.recurrentStateNumHeads, mambaConfig.recurrentStateHeadDim,
-                    mambaConfig.recurrentStateSize},
-                mambaConfig.recurrentStateType, recurrentBytes, "Recurrent snapshot layer " + std::to_string(layer));
-            validateGpuTensorLayout(mConvSnapshots.back(),
-                {recurrentSlotCount, mambaConfig.convDim, mambaConfig.convKernel}, mambaConfig.convStateType, convBytes,
-                "Convolution snapshot layer " + std::to_string(layer));
-        }
-        mAuxConvSnapshots.reserve(static_cast<size_t>(cacheManager.numAuxConvStates()));
-        for (int32_t auxIdx = 0; auxIdx < cacheManager.numAuxConvStates(); ++auxIdx)
-        {
-            HybridCacheManager::AuxConvStateConfig const& auxConfig = cacheManager.auxConvStateConfig(auxIdx);
-            size_t const auxBytes = auxConvStateBytes(auxConfig);
-            std::string const auxSuffix = std::to_string(auxIdx);
-            validateGpuTensorLayout(cacheManager.getAuxConvState(auxIdx),
-                {cacheManager.getConfig().maxBatchSize, auxConfig.convDim, auxConfig.convWidth}, auxConfig.dataType,
-                auxBytes, "Live auxiliary conv state " + auxSuffix);
-            mAuxConvSnapshots.emplace_back(Tensor({recurrentSlotCount, auxConfig.convDim, auxConfig.convWidth},
-                DeviceType::kGPU, auxConfig.dataType, "HybridSnapshotStorage::auxConv_" + auxSuffix));
-            validateGpuTensorLayout(mAuxConvSnapshots.back(),
-                {recurrentSlotCount, auxConfig.convDim, auxConfig.convWidth}, auxConfig.dataType, auxBytes,
-                "Auxiliary conv snapshot " + auxSuffix);
-        }
-    }
+    // One pool, every per-slot state in the canonical order the live store and binding emission
+    // share, so `slot * bytesPerSlot` addressing stays identical across the checkpoint boundary. The
+    // spec list is retained even at zero slots so the live-only zero path can still walk it; only
+    // the capture/restore paths, gated on a positive snapshot slot, read the allocated slabs.
+    mSnapshotStates = FixedSizeStateManager(HybridCacheManager::fixedStateSpecs(cacheManager.getConfig()),
+        recurrentSlotCount, "HybridSnapshotStorage::snapshot", nullptr);
 
     if (partialKvSlotCount > 0)
     {
@@ -251,16 +195,7 @@ HybridSnapshotStorage::HybridSnapshotStorage(HybridCacheManager& cacheManager, i
 
 size_t HybridSnapshotStorage::recurrentBytesPerSlot(HybridCacheManager::Config const& config)
 {
-    MambaCacheManager::Config const& mambaConfig = config.mambaConfig;
-    ELLM_CHECK(mambaConfig.numRecurrentLayers >= 0, "Hybrid snapshot recurrent layer count must be non-negative");
-    size_t const layerBytes
-        = checkedAdd(recurrentStateBytes(mambaConfig), convStateBytes(mambaConfig), "recurrent layer");
-    size_t bytes = checkedMultiply(layerBytes, static_cast<size_t>(mambaConfig.numRecurrentLayers), "recurrent layers");
-    for (HybridCacheManager::AuxConvStateConfig const& auxConfig : config.auxConvStateConfigs)
-    {
-        bytes = checkedAdd(bytes, auxConvStateBytes(auxConfig), "auxiliary conv states");
-    }
-    return bytes;
+    return FixedSizeStateManager::bytesPerSlot(HybridCacheManager::fixedStateSpecs(config));
 }
 
 size_t HybridSnapshotStorage::partialKvBytesPerSlot(KVCacheManager::Config const& config)
@@ -290,84 +225,44 @@ size_t HybridSnapshotStorage::boundaryHiddenBytesPerSlot(int32_t boundaryHiddenD
 void HybridSnapshotStorage::zeroRecurrent(int32_t batchSlot, cudaStream_t stream)
 {
     validateBatchSlot(batchSlot);
-    MambaCacheManager& mamba = mCacheManager.getMambaCacheManager();
-    MambaCacheManager::Config const& config = mamba.getConfig();
-    size_t const recurrentBytes = recurrentStateBytes(config);
-    size_t const convBytes = convStateBytes(config);
-    for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
+    // Zero the live batch slot in place. The snapshot pool is only a spec oracle here: it names the
+    // states and their per-slot byte sizes, while the writes land on the live slabs the resolver
+    // routes to, so a zero costs nothing when no checkpoint slots were allocated.
+    for (int32_t i = 0; i < mSnapshotStates.numStates(); ++i)
     {
+        StateSpec const& spec = mSnapshotStates.spec(i);
+        size_t const bytes = mSnapshotStates.stateBytesPerSlot(i);
         CUDA_CHECK(cudaMemsetAsync(
-            byteOffset(mamba.getRecurrentState(layer).rawPointer(), static_cast<size_t>(batchSlot) * recurrentBytes), 0,
-            recurrentBytes, stream));
-        CUDA_CHECK(cudaMemsetAsync(
-            byteOffset(mamba.getConvState(layer).rawPointer(), static_cast<size_t>(batchSlot) * convBytes), 0,
-            convBytes, stream));
-    }
-    for (int32_t auxIdx = 0; auxIdx < mCacheManager.numAuxConvStates(); ++auxIdx)
-    {
-        size_t const auxBytes = auxConvStateBytes(mCacheManager.auxConvStateConfig(auxIdx));
-        CUDA_CHECK(cudaMemsetAsync(
-            byteOffset(mCacheManager.getAuxConvState(auxIdx).rawPointer(), static_cast<size_t>(batchSlot) * auxBytes),
-            0, auxBytes, stream));
+            byteOffset(mCacheManager.liveState(spec).rawPointer(), static_cast<size_t>(batchSlot) * bytes), 0, bytes,
+            stream));
     }
 }
 
 void HybridSnapshotStorage::captureRecurrent(int32_t snapshotSlot, int32_t batchSlot, cudaStream_t stream)
 {
     validateRecurrentSlots(snapshotSlot, batchSlot);
-    MambaCacheManager& mamba = mCacheManager.getMambaCacheManager();
-    MambaCacheManager::Config const& config = mamba.getConfig();
-    size_t const recurrentBytes = recurrentStateBytes(config);
-    size_t const convBytes = convStateBytes(config);
-    for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
+    for (int32_t i = 0; i < mSnapshotStates.numStates(); ++i)
     {
-        CUDA_CHECK(cudaMemcpyAsync(byteOffset(mRecurrentSnapshots[static_cast<size_t>(layer)].rawPointer(),
-                                       static_cast<size_t>(snapshotSlot) * recurrentBytes),
-            byteOffset(mamba.getRecurrentState(layer).rawPointer(), static_cast<size_t>(batchSlot) * recurrentBytes),
-            recurrentBytes, cudaMemcpyDeviceToDevice, stream));
-        CUDA_CHECK(cudaMemcpyAsync(byteOffset(mConvSnapshots[static_cast<size_t>(layer)].rawPointer(),
-                                       static_cast<size_t>(snapshotSlot) * convBytes),
-            byteOffset(mamba.getConvState(layer).rawPointer(), static_cast<size_t>(batchSlot) * convBytes), convBytes,
+        StateSpec const& spec = mSnapshotStates.spec(i);
+        size_t const bytes = mSnapshotStates.stateBytesPerSlot(i);
+        CUDA_CHECK(cudaMemcpyAsync(
+            byteOffset(mSnapshotStates.state(i).rawPointer(), static_cast<size_t>(snapshotSlot) * bytes),
+            byteOffset(mCacheManager.liveState(spec).rawPointer(), static_cast<size_t>(batchSlot) * bytes), bytes,
             cudaMemcpyDeviceToDevice, stream));
-    }
-    for (int32_t auxIdx = 0; auxIdx < mCacheManager.numAuxConvStates(); ++auxIdx)
-    {
-        size_t const auxBytes = auxConvStateBytes(mCacheManager.auxConvStateConfig(auxIdx));
-        CUDA_CHECK(cudaMemcpyAsync(byteOffset(mAuxConvSnapshots[static_cast<size_t>(auxIdx)].rawPointer(),
-                                       static_cast<size_t>(snapshotSlot) * auxBytes),
-            byteOffset(mCacheManager.getAuxConvState(auxIdx).rawPointer(), static_cast<size_t>(batchSlot) * auxBytes),
-            auxBytes, cudaMemcpyDeviceToDevice, stream));
     }
 }
 
 void HybridSnapshotStorage::restoreRecurrent(int32_t snapshotSlot, int32_t batchSlot, cudaStream_t stream)
 {
     validateRecurrentSlots(snapshotSlot, batchSlot);
-    MambaCacheManager& mamba = mCacheManager.getMambaCacheManager();
-    MambaCacheManager::Config const& config = mamba.getConfig();
-    size_t const recurrentBytes = recurrentStateBytes(config);
-    size_t const convBytes = convStateBytes(config);
-    for (int32_t layer = 0; layer < mamba.numLayers(); ++layer)
+    for (int32_t i = 0; i < mSnapshotStates.numStates(); ++i)
     {
+        StateSpec const& spec = mSnapshotStates.spec(i);
+        size_t const bytes = mSnapshotStates.stateBytesPerSlot(i);
         CUDA_CHECK(cudaMemcpyAsync(
-            byteOffset(mamba.getRecurrentState(layer).rawPointer(), static_cast<size_t>(batchSlot) * recurrentBytes),
-            byteOffset(mRecurrentSnapshots[static_cast<size_t>(layer)].rawPointer(),
-                static_cast<size_t>(snapshotSlot) * recurrentBytes),
-            recurrentBytes, cudaMemcpyDeviceToDevice, stream));
-        CUDA_CHECK(cudaMemcpyAsync(
-            byteOffset(mamba.getConvState(layer).rawPointer(), static_cast<size_t>(batchSlot) * convBytes),
-            byteOffset(
-                mConvSnapshots[static_cast<size_t>(layer)].rawPointer(), static_cast<size_t>(snapshotSlot) * convBytes),
-            convBytes, cudaMemcpyDeviceToDevice, stream));
-    }
-    for (int32_t auxIdx = 0; auxIdx < mCacheManager.numAuxConvStates(); ++auxIdx)
-    {
-        size_t const auxBytes = auxConvStateBytes(mCacheManager.auxConvStateConfig(auxIdx));
-        CUDA_CHECK(cudaMemcpyAsync(
-            byteOffset(mCacheManager.getAuxConvState(auxIdx).rawPointer(), static_cast<size_t>(batchSlot) * auxBytes),
-            byteOffset(mAuxConvSnapshots[static_cast<size_t>(auxIdx)].rawPointer(),
-                static_cast<size_t>(snapshotSlot) * auxBytes),
-            auxBytes, cudaMemcpyDeviceToDevice, stream));
+            byteOffset(mCacheManager.liveState(spec).rawPointer(), static_cast<size_t>(batchSlot) * bytes),
+            byteOffset(mSnapshotStates.state(i).rawPointer(), static_cast<size_t>(snapshotSlot) * bytes), bytes,
+            cudaMemcpyDeviceToDevice, stream));
     }
 }
 
@@ -519,7 +414,7 @@ void HybridSnapshotStorage::validateRecurrentSlots(int32_t snapshotSlot, int32_t
 
 void HybridSnapshotStorage::validateBatchSlot(int32_t batchSlot) const
 {
-    ELLM_CHECK(batchSlot >= 0 && batchSlot < mCacheManager.getMambaCacheManager().getConfig().maxBatchSize,
+    ELLM_CHECK(batchSlot >= 0 && batchSlot < mCacheManager.getConfig().maxBatchSize,
         "Hybrid recurrent live batch slot is out of range");
 }
 
