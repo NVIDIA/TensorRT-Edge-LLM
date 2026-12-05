@@ -94,6 +94,18 @@ void publishSpec(ContextCacheManager& manager, std::vector<BlockHash> const& has
     lease.release();
 }
 
+LayerSpec makeRecurrentLayerSpec(int32_t absIdx, LLMEngineConfig const& config)
+{
+    LayerSpec spec;
+    spec.absLayerIdx = absIdx;
+    spec.states.push_back(StateSpec{StateKind::kMamba2, absIdx,
+        Coords{config.recurrentStateNumHeads, config.recurrentStateHeadDim, config.recurrentStateSize},
+        config.recurrentStateDtype});
+    spec.states.push_back(
+        StateSpec{StateKind::kConv, absIdx, Coords{config.convDim, config.convKernel}, config.convStateDtype});
+    return spec;
+}
+
 LLMEngineConfig makeAttentionConfig(int32_t attentionLayers = 4)
 {
     LLMEngineConfig config;
@@ -110,8 +122,14 @@ LLMEngineConfig makeAttentionConfig(int32_t attentionLayers = 4)
     ELLM_CHECK(minimumActivePages <= kMAX_KV_POOL_PAGES, "Test KV pool page count must fit int32.");
     config.kvPoolPages = static_cast<int32_t>(minimumActivePages);
     config.kvCacheDtype = trt_edgellm::DataType::kHALF;
-    config.layerTypes.assign(attentionLayers, HybridCacheManager::LayerType::kAttention);
     config.kvLayerConfigs.assign(attentionLayers, KVLayerConfig{config.numKVHeads, config.headDim});
+    for (int32_t i = 0; i < attentionLayers; ++i)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = i;
+        spec.kv = config.kvLayerConfigs[i];
+        config.layers.push_back(std::move(spec));
+    }
     return config;
 }
 
@@ -120,7 +138,6 @@ LLMEngineConfig makeHybridConfig(int32_t attentionLayers = 2, int32_t recurrentL
     LLMEngineConfig config = makeAttentionConfig(attentionLayers);
     config.numDecoderLayers = attentionLayers + recurrentLayers;
     config.numLinearAttnLayers = recurrentLayers;
-    config.layerTypes.insert(config.layerTypes.end(), recurrentLayers, HybridCacheManager::LayerType::kMamba);
     config.recurrentStateNumHeads = 16;
     config.recurrentStateHeadDim = 32;
     config.recurrentStateSize = 64;
@@ -128,6 +145,10 @@ LLMEngineConfig makeHybridConfig(int32_t attentionLayers = 2, int32_t recurrentL
     config.convKernel = 4;
     config.recurrentStateDtype = trt_edgellm::DataType::kHALF;
     config.convStateDtype = trt_edgellm::DataType::kHALF;
+    for (int32_t i = 0; i < recurrentLayers; ++i)
+    {
+        config.layers.push_back(makeRecurrentLayerSpec(attentionLayers + i, config));
+    }
     return config;
 }
 

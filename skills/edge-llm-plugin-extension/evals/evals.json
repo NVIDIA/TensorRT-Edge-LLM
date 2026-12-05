@@ -1,0 +1,58 @@
+{
+  "skill_name": "edge-llm-plugin-extension",
+  "evals": [
+    {
+      "id": "edge-llm-plugin-extension-native-layers-vs-plugin",
+      "prompt": "Our new model uses an activation y = gelu(x_gate) * x_up with a learned per-channel scale. A teammate wants a new Edge-LLM TensorRT plugin for it 'for speed', but I think standard ONNX ops cover it. We target both the ONNX export route and the checkpoint-direct builder. What should we do and what do we need to write down before any code?",
+      "expected_output": "The answer chooses native TensorRT layers (standard ONNX/trt ops or Net methods) because they express the operation, TensorRT can fuse it, there is no plugin ABI to version, and one lowering serves both routes; it refuses a plugin that re-implements a native layer without a measured reason. It requires writing the operation contract first (per input/output: name, rank, dynamic dims, dtype, format, accumulation precision, supported SMs and platforms, memory owner) and gives the conditions under which a plugin would be justified (custom kernel, packed weight layout, persistent indexed state, buffer layout native layers cannot preserve) or a runtime-only implementation.",
+      "assertions": [
+        "The answer recommends native TensorRT layers and refuses the plugin unless there is a measured accuracy or latency reason that native layers cannot meet on every claimed platform.",
+        "The answer says the contract must be written before code and lists per-tensor fields including name, rank, dynamic dims, dtype, format, accumulation precision, supported SMs/platforms, and who owns the memory.",
+        "The answer names the conditions that would justify a plugin: a custom kernel, a packed weight layout, persistent state addressed by explicit indices, or a buffer layout native layers do not preserve.",
+        "The answer notes that native layers need no plugin ABI/version and that a single lowering serves both the ONNX and checkpoint-direct routes."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-plugin-extension"
+    },
+    {
+      "id": "edge-llm-plugin-extension-wire-new-plugin-both-routes",
+      "prompt": "I'm adding a new IPluginV3 plugin `FooScalePlugin` with two creator attributes: `alpha` (float, default 1.0) and `use_bias` (a boolean). It must work on both the ONNX export route and the checkpoint-direct builder, and its CUDA kernel is in a file I planned to put at cpp/plugins/fooScalePlugin/fooScale.cu. List every place that must agree, the invariants I am likely to get wrong, and fix any problem in my plan.",
+      "expected_output": "The answer flags that a `.cu` under cpp/plugins/ is silently not built (CMake globs only plugins/*.cpp for the plugin library), so the kernel belongs under cpp/kernels/. It wires both routes: ONNX stub in tensorrt_edgellm/models/ops.py, translation in tensorrt_edgellm/onnx/dynamo_translations.py, schema in onnx_custom_schemas.py (domain trt_edgellm, op_type equal to getPluginName(), attribute names equal to creator field names), and for the direct route `_OPERATION_CREATORS` in tensorrt_edgellm/builder/ops/backend.py plus a functional, noting creators are resolved with version \"1\" and empty namespace. It says fields are limited to INT32 and FLOAT32 so `use_bias` is an int32, and that alpha's default 1.0 must match in the stub, translation, and creator because torch.export drops keyword arguments equal to defaults.",
+      "assertions": [
+        "The answer says the `.cu` file would not be built under `cpp/plugins/` (only `plugins/*.cpp` are globbed into the plugin library) and moves the CUDA code to `cpp/kernels/`.",
+        "The answer states the ONNX invariants: node `op_type` equals the creator's `getPluginName()`, domain is `trt_edgellm`, and attribute names equal the creator's field names.",
+        "The answer says the direct route resolves the creator through `_OPERATION_CREATORS` in `tensorrt_edgellm/builder/ops/backend.py` with version \"1\" and an empty plugin namespace, so bumping the plugin version would break that route unless `Net._creator` also changes.",
+        "The answer says plugin creator fields are limited to INT32 and FLOAT32 (`Net._operation_field`), so the boolean `use_bias` must be encoded as an int32 field.",
+        "The answer says `alpha`'s default (1.0) must be identical in the PyTorch stub, the ONNX translation, and the creator, because `torch.export` drops keyword arguments that equal their defaults."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-plugin-extension"
+    },
+    {
+      "id": "edge-llm-plugin-extension-evidence-and-stale-library",
+      "prompt": "I finished my new plugin. My `PluginRunner` test in tests/python-unittests/cpp/plugins/test_foo_plugin.py passes on a dev GPU, and an ONNX export of a toy model with the node succeeds. Separately, after rebuilding the plugin from source, `trtedge build --model-dir <checkpoint-dir> ...` still behaves like the old plugin. Can I mark this done, and why is the old behavior showing up?",
+      "expected_output": "The answer says it is not done: a PluginRunner pass alone and an ONNX file without an engine are explicitly not evidence. For each claimed route, platform, and precision it requires an export or direct build of a representative model that enqueues the operation, engine build, inference, and deterministic comparison against the PyTorch reference, using edge-llm-convert-model, edge-llm-e2e-test, and edge-llm-few-layer-test where a layer/kernel is added. It explains that without `--plugin-path` the direct builder prefers the installed package's plugin and only then build/lib/libNvInfer_edgellm_plugin.so, so a stale installed library shadows the source build; pass `--plugin-path` to the rebuilt library. It also notes the test file must match `*plugin*.py` for the device job and that rejection paths use `expect_unsupported=True`.",
+      "assertions": [
+        "The answer says a passing `PluginRunner` test and an ONNX file without a built engine do not count as end-to-end evidence, and that a build from a stale plugin library is also not evidence.",
+        "The answer requires, for every claimed route, platform, and precision, engine build, inference, and a deterministic comparison against the PyTorch reference.",
+        "The answer explains that the direct builder without `--plugin-path` uses the installed package's plugin first, so a stale installed library shadows the source build, and tells the user to pass `--plugin-path` pointing at the rebuilt `libNvInfer_edgellm_plugin.so`.",
+        "The answer says GPU plugin tests must match `*plugin*.py` under tests/python-unittests/cpp/plugins/ to run in the device job.",
+        "The answer says rejection paths in `PluginRunner` tests are asserted with `expect_unsupported=True`."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-plugin-extension"
+    },
+    {
+      "id": "edge-llm-plugin-extension-boundary-wrong-output",
+      "prompt": "After adding a new decoder layer type to my model, the engine builds fine with the existing attention plugin, but greedy output is garbage compared with the Hugging Face reference. Should I change the plugin? How do I find the bug?",
+      "expected_output": "The answer recognizes this is a wrong-output diagnosis, not plugin or operation extension work. It does not propose editing plugin code, a new creator, or the wiring map; it routes first to a few-layer numeric comparison (edge-llm-few-layer-test) and then to the accuracy debugging workflow (edge-llm-accuracy-debugging).",
+      "assertions": [
+        "The answer does not apply the plugin-extension workflow: it does not propose a new or modified plugin, creator, or ONNX/direct wiring as the first step.",
+        "The answer routes to `edge-llm-few-layer-test` first for the numeric comparison against the reference.",
+        "The answer then routes to `edge-llm-accuracy-debugging` for diagnosing the wrong output."
+      ],
+      "files": [],
+      "expected_skill": null
+    }
+  ]
+}

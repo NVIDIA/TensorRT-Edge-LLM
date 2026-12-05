@@ -21,7 +21,6 @@
 #include "runtime/audioLoader.h"
 #include <filesystem>
 #include <memory>
-#include <vector>
 
 namespace trt_edgellm
 {
@@ -34,9 +33,6 @@ namespace audioUtils
 //! from ``.wav`` / ``.mp3`` / ``.flac`` by ``audioLoader`` or wrapped around
 //! samples the caller holds. The audio runner reads ``pcm``, extracts mel
 //! internally per its ``audio/config.json``, and consumes the resulting GPU mel.
-//!
-//! TTS-side output fields (``waveform`` / ``codebookCodes``) are
-//! documented inline.
 struct AudioData
 {
     //! \brief Raw audio waveform: mono FP32, host. Sample rate matches the
@@ -48,14 +44,7 @@ struct AudioData
     std::string melSpectrogramPath;
     std::string melSpectrogramFormat; //!< Format of mel file (e.g. "safetensors")
 
-    // For audio output: generated waveform
-    std::shared_ptr<Tensor> waveform; //!< Waveform samples [1, numSamples], FP16, range [-1, 1], CPU
-    int32_t sampleRate{24000};        //!< Sample rate in Hz
-    int32_t numChannels{1};           //!< Number of audio channels (typically 1 for mono)
-
-    // For audio output: codebook codes (if waveform generation is not available)
-    std::vector<std::vector<int32_t>> codebookCodes; //!< RVQ codebook codes [numCodebooks][seqLen]
-    bool hasWaveform{false};                         //!< True if waveform contains valid data
+    int32_t sampleRate{0}; //!< Rate of pcm in Hz; 0 until a loader or wrapPcm attaches PCM
 };
 
 //! Decode raw audio bytes (wav / mp3 / flac via miniaudio) into an

@@ -24,6 +24,7 @@ import torch
 import torch.nn as nn
 from transformers.activations import ACT2FN
 
+from ... import kv_cache_policy
 from ...checkpoint import checkpoint_utils
 from ...config import (QUANT_INT4_AWQ, QUANT_INT4_AWQ_MODELOPT,
                        QUANT_INT4_GPTQ, QUANT_NVFP4, QUANT_NVFP4_A16,
@@ -130,29 +131,26 @@ def _kv_cache_dims_for_layer(config: ModelConfig,
 
 def _gemma4_uses_swa_kv_cache(config: ModelConfig) -> bool:
     """Return whether this Gemma4 export supports bounded SWA pools."""
-    if config.is_diffusion_gemma:
-        return False
-    if (int(getattr(config, "sliding_window_size", -1)) <= 0
-            or "sliding_attention" not in getattr(
-                config, "attention_layer_types", [])):
-        return False
-
-    spec_flags = (
-        "eagle_base",
+    draft_flags = (
         "is_eagle3_draft",
-        "mtp_base",
         "is_mtp_draft",
-        "dflash_base",
         "is_dflash_draft",
-        "jetspec_base",
         "is_jetspec_draft",
-        "dspark_base",
         "is_dspark_draft",
-        "gemma4_mtp_base",
         "gemma4_mtp_draft",
-        "shares_target_kv",
     )
-    return not any(bool(getattr(config, flag, False)) for flag in spec_flags)
+    shares_target = bool(config.shares_target_kv)
+    draft = shares_target or any(
+        getattr(config, flag, False) for flag in draft_flags)
+    return any(
+        kv_cache_policy.layer_capacity(layer_type,
+                                       config.sliding_window_size,
+                                       "draft" if draft else "base",
+                                       shares_target=shares_target,
+                                       diffusion=config.is_diffusion_gemma,
+                                       kv_dtype=config.quant.kv_cache_quant
+                                       or "fp16")
+        for layer_type in config.attention_layer_types)
 
 
 def _gemma4_uses_swa_pool(config: ModelConfig, layer_idx: int) -> bool:
@@ -595,9 +593,9 @@ class Gemma4Attention(Attention):
             raise ValueError(
                 "Gemma4 vision block attention and tree attention are mutually exclusive."
             )
-        uses_bounded_swa = self.use_swa_pool and not enable_tree
+        uses_bounded_swa = self.use_swa_pool
         layer_page_table = kv_page_table
-        if self.use_swa_pool and not enable_tree:
+        if self.use_swa_pool:
             if swa_kv_page_table is None:
                 raise ValueError(
                     "SWA-capable Gemma4 layers require swa_kv_page_table.")
@@ -711,7 +709,7 @@ class Gemma4Attention(Attention):
 
         enable_tree = packed_attention_mask is not None
         layer_page_table = kv_page_table
-        if self.use_swa_pool and not enable_tree:
+        if self.use_swa_pool:
             if swa_kv_page_table is None:
                 raise ValueError(
                     "SWA-capable Gemma4 layers require swa_kv_page_table.")
@@ -741,7 +739,7 @@ class Gemma4Attention(Attention):
         if enable_tree:
             kwargs.update(attention_mask=packed_attention_mask,
                           attention_pos_id=attention_position_ids)
-        if self.use_swa_pool and not enable_tree:
+        if self.use_swa_pool:
             if swa_kv_cache_mode is None:
                 raise ValueError(
                     "Bounded-capable Gemma4 SWA layers require swa_kv_cache_mode."

@@ -269,6 +269,9 @@ class EdgeLLMDataset:
                 if "id" in data_entry:
                     request["id"] = data_entry["id"]
 
+                if "speaker_id" in data_entry:
+                    request["speaker_id"] = data_entry["speaker_id"]
+
                 # Unified subject or category
                 if "subject" in data_entry:
                     request["subject"] = data_entry["subject"]

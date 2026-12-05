@@ -32,6 +32,7 @@
 
 #include "common/cudaUtils.h"
 #include "common/tensor.h"
+#include "cuteDslLaunchCapture.h"
 #include "kernels/moe/nvfp4_cutedsl/cuteDslNvfp4MoeRunner.h"
 #include "testUtils.h"
 
@@ -826,5 +827,51 @@ TEST(CuteDslNvfp4MoeSm12xTest, accuracy)
         }
     }
 }
+
+#if defined(EDGELLM_TEST_WRAP_CUTEDSL_LAUNCH) && CUDART_VERSION >= 12080
+
+// Given the SM12x fused NVFP4 MoE runner on a prefill case and on the same case through its decode backend
+// When each runs with its launches recorded
+// Then every run is one cooperative launch of a grid no larger than the device's SM count: its CTAs wait on each other
+//      at a grid-wide barrier, which holds only when the whole grid is resident, so a grid on another stream must not
+//      be able to hold the SMs the rest need
+TEST(CuteDslNvfp4MoeSm12xTest, eachRunIsOneCooperativeLaunchTheDeviceHoldsWhole)
+{
+    int32_t const sm = getSMVersion();
+    if (!isSupportedSm())
+    {
+        GTEST_SKIP() << "SM12x NVFP4 fused MoE CuTeDSL runner test requires Spark/GB10 (SM120/SM121), got SM=" << sm;
+    }
+    if (!checkRequirements())
+    {
+        GTEST_SKIP() << "SM12x NVFP4 fused MoE CuTeDSL canImplement returned false";
+    }
+
+    MoeCase const prefill = defaultCases().front();
+    MoeCase decode = prefill;
+    decode.name = "decode_h1024_i768_t8_swiglu";
+    decode.backend = CuteDslMoeBackend::kDecode;
+    int64_t const smCount = getDeviceMultiProcessorCount();
+    for (auto const& cfg : {prefill, decode})
+    {
+        SCOPED_TRACE(::testing::Message() << "case=" << cfg.name);
+        CaseData c = buildCase(cfg);
+        cutedsl_launch_capture::ScopedLaunchConfigCapture capture;
+        RunResult const result = runCase(c);
+        auto const launches = capture.finish();
+        ASSERT_EQ(result.status, 0) << "runner returned non-zero status for " << cfg.name;
+        ASSERT_EQ(launches.size(), kRunnerRepeats);
+        for (auto const& launch : launches)
+        {
+            auto const* cooperative
+                = cutedsl_launch_capture::findLaunchAttribute(launch, cudaLaunchAttributeCooperative);
+            ASSERT_NE(cooperative, nullptr);
+            EXPECT_EQ(cooperative->val.cooperative, 1);
+            EXPECT_LE(static_cast<int64_t>(launch.gridDim.x) * launch.gridDim.y * launch.gridDim.z, smCount);
+        }
+    }
+}
+
+#endif // defined(EDGELLM_TEST_WRAP_CUTEDSL_LAUNCH) && CUDART_VERSION >= 12080
 
 #endif // CUTE_DSL_NVFP4_FUSED_MOE_ENABLED

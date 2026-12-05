@@ -17,7 +17,7 @@
 
 #pragma once
 
-#include "runtime/state/contextCache/blockIndex.h"
+#include "runtime/state/contextCache/blockTree.h"
 #include "runtime/state/contextCache/cacheRecord.h"
 #include "runtime/state/contextCache/evictionPlanner.h"
 #include "runtime/state/contextCache/resourcePools.h"
@@ -176,8 +176,10 @@ struct ContextCacheManagerMetrics
 //! The lifecycle is acquire -> model execution -> publish or release. Each acquire method plans and pins the selected
 //! hit as one serialized manager operation before eviction and request-private allocation. Publication atomically
 //! adds cache ownership, canonical base-block mappings, and one complete record. ResourcePools owns capacity/refcounts,
-//! BaseBlockIndex owns canonical base lookup, SpecStateIndex owns coherent spec-state lookup, CacheRecordStore owns
-//! endpoints/LRU, and EvictionPlanner selects record victims without mutation.
+//! BlockTree owns canonical base lookup and is the single recency authority: its monotonic access clock orders both
+//! tree-leaf eviction and record eviction, so a base-page hit alone refreshes its owning record's priority.
+//! SpecStateIndex owns coherent spec-state lookup, CacheRecordStore owns endpoints and derives eviction order from the
+//! tree clock, and EvictionPlanner selects victims without mutation.
 class ContextCacheManager
 {
 public:
@@ -187,6 +189,11 @@ public:
 
     ReusePlan planVanilla(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
         ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kUseCache) const;
+    //! Plan one coherent base/SWA/draft prefix without acquiring any resources.
+    ReusePlan planSpec(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
+        ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kUseCache) const;
+    //! Project settled physical history to a canonical immutable endpoint; missing replay history is not an error.
+    std::optional<SwaWindowState> projectSwaWindow(SwaWindowState const& source, int32_t endpoint) const;
 
     AcquireResult acquireVanilla(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
         ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kUseCache);
@@ -235,7 +242,7 @@ public:
     AcquireResult acquire(ReusePlan plan);
 
     ResourcePools const& pools() const noexcept;
-    BaseBlockIndex const& baseIndex() const noexcept;
+    BlockTree const& baseIndex() const noexcept;
     SpecStateIndex const& specIndex() const noexcept;
     CacheRecordStore const& records() const noexcept;
     ContextCacheManagerMetrics const& metrics() const noexcept;
@@ -249,14 +256,15 @@ private:
     bool growPages(CacheRequestLease& lease, ResourceDemand const& demand);
     PublishResult commitPreparedPublication(PreparedPublication publication);
     void evictRecord(RecordId id);
-    void applyEviction(EvictionPlan const& plan);
+    void applyTreeEviction(TreeEvictionPlan const& plan, std::vector<PageId> const& excludePages,
+        std::optional<RecordId> protectedRecord = std::nullopt);
     void releaseLeaseResource(CacheRequestLease& lease, ResourceId resource);
 
     int32_t mPageSize{};
     std::optional<SwaCacheConfig> mSwaConfig;
     int32_t mSwaPrivatePageLimit{};
     ResourcePools mPools;
-    BaseBlockIndex mBaseIndex;
+    BlockTree mBaseIndex;
     SpecStateIndex mSpecIndex;
     std::optional<SpecReuseContract> mSpecReuseContract;
     CacheRecordStore mRecords;

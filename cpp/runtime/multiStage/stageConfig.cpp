@@ -298,7 +298,8 @@ MultiStageConfig buildConfig(Json const& root)
         stage.id = requireString(stageJson, "id", at);
         std::string const where = "stage '" + stage.id + "'";
         rejectUnknownKeys(stageJson, where,
-            {"id", "runner", "artifact", "kind", "emits", "inputs", "max_batch", "max_seq", "stream_lane", "config"});
+            {"id", "runner", "artifact", "kind", "emits", "inputs", "max_batch", "max_seq", "stream_lane", "max_lead",
+                "config"});
 
         stage.runner = requireString(stageJson, "runner", where);
         stage.artifact = optionalString(stageJson, "artifact", where, {});
@@ -306,6 +307,7 @@ MultiStageConfig buildConfig(Json const& root)
         stage.maxBatch = optionalInt(stageJson, "max_batch", where, 1);
         stage.maxSeq = optionalInt(stageJson, "max_seq", where, 0);
         stage.streamLane = optionalInt(stageJson, "stream_lane", where, 0);
+        stage.maxLead = optionalInt(stageJson, "max_lead", where, 0);
 
         auto const emits = stageJson.find("emits");
         if (emits != stageJson.end())
@@ -526,6 +528,7 @@ void validate(MultiStageConfig const& config, std::string const& configRoot)
                 + std::to_string(stage.streamLane));
         ELLM_CHECK(stage.maxBatch >= 1, where + ": max_batch must be >= 1, got " + std::to_string(stage.maxBatch));
         ELLM_CHECK(stage.maxSeq >= 0, where + ": max_seq must be >= 0, got " + std::to_string(stage.maxSeq));
+        ELLM_CHECK(stage.maxLead >= 0, where + ": max_lead must be >= 0, got " + std::to_string(stage.maxLead));
 
         for (auto const& port : stage.emits)
         {

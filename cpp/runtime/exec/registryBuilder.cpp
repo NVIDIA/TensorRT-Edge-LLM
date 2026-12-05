@@ -19,6 +19,7 @@
 #include "common/bindingNames.h"
 #include "common/checkMacros.h"
 #include "common/pagedKvTypes.h"
+#include "runtime/commitPolicy/recurrentCommitPolicyFactory.h"
 
 #include <string>
 
@@ -178,9 +179,16 @@ TensorRegistry buildRegistryForLLM(LLMEngineConfig const& cfg, std::optional<int
     // LOCAL index (0..numAttn-1 for attention, 0..numMamba-1 for recurrent).
     int32_t localAttnIdx = 0;
     int32_t localMambaIdx = 0;
-    for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(cfg.layerTypes.size()); ++absIdx)
+    int32_t localConvIdx = 0;
+    for (LayerSpec const& spec : cfg.layers)
     {
-        if (cfg.layerTypes[absIdx] == rt::HybridCacheManager::LayerType::kAttention)
+        // A standalone MLP/MoE layer owns neither a KV pool nor a state slot, so it advances no
+        // local sub-index and declares nothing here; only its position in the dense table is real.
+        if (!spec.isAttention() && !spec.isRecurrent() && spec.findState(StateKind::kConv) == nullptr)
+        {
+            continue;
+        }
+        if (spec.isAttention())
         {
             auto const& lc = cfg.kvLayerConfigs[localAttnIdx];
             auto addKVCacheTensor = [&](char const* tmpl, TensorIO io, std::vector<ShapeDim> const& shape) {
@@ -194,6 +202,16 @@ TensorRegistry buildRegistryForLLM(LLMEngineConfig const& cfg, std::optional<int
             addKVCacheTensor(binding_names::kPastKeyValuesTemplate, TensorIO::kInput, shape);
             addKVCacheTensor(binding_names::kPresentKeyValuesTemplate, TensorIO::kOutput, shape);
             ++localAttnIdx;
+        }
+        else if (!spec.isRecurrent() && spec.findState(StateKind::kConv) != nullptr)
+        {
+            auto const& spec = cfg.convOnlyStateSpecs.at(localConvIdx);
+            std::vector<ShapeDim> const shape{fixed(cfg.recurrentPoolRows), fixed(spec.shape[0]), fixed(spec.shape[1])};
+            reg.addTensor(
+                {binding_names::formatConvStateName(localConvIdx, true), TensorIO::kInput, spec.dataType, shape});
+            reg.addTensor(
+                {binding_names::formatConvStateName(localConvIdx, false), TensorIO::kOutput, spec.dataType, shape});
+            ++localConvIdx;
         }
         else // kMamba
         {
@@ -214,53 +232,26 @@ TensorRegistry buildRegistryForLLM(LLMEngineConfig const& cfg, std::optional<int
             addMambaTensor(binding_names::kPresentConvStateTemplate, TensorIO::kOutput, cfg.convStateDtype, convShape);
 
             // Hybrid spec/EAGLE/DFlash/JetSpec/DSpark base: per-layer intermediate state outputs
-            // written during prefill/verification so accepted recurrent/conv state snapshots
-            // can be committed after speculative verification.
-            // recurrentSpecVerifyUsesReplay selects which output set the engine declares
-            // (replay stash vs full-state snapshot).
-            //
-            // Intermediate state is token-major and indexed by the verification token row.
+            // written during prefill/verification so accepted recurrent/conv state snapshots can be
+            // committed after speculative verification. The mixer kind selects the output set (mamba2
+            // replay stash vs gdn full-state snapshot), matching the commit path the policy of that
+            // kind runs; intermediate state is token-major, indexed by the verification token row and
+            // keyed under the local recurrent-layer index the runtime tensor map binds.
             if (cfg.specDecodeType == SpecDecodeMode::kMTP || cfg.specDecodeType == SpecDecodeMode::kEAGLE
                 || isCachedBlockDraftMode(cfg.specDecodeType) || cfg.specDecodeType == SpecDecodeMode::kDSpark)
             {
-                bool const useReplay = cfg.recurrentSpecVerifyUsesReplay;
-                if (useReplay)
-                {
-                    // replay_da_state_%d: [tokens, recurrentNumHeads]
-                    addMambaTensor(binding_names::kReplayDaStateTemplate, TensorIO::kOutput,
-                        trt_edgellm::DataType::kFLOAT,
-                        {sym(&InferenceDims::seqLen), fixed(cfg.recurrentStateNumHeads)});
-                    // replay_u_state_%d: [tokens, recurrentNumHeads, recurrentHeadDim]
-                    addMambaTensor(binding_names::kReplayUStateTemplate, TensorIO::kOutput,
-                        trt_edgellm::DataType::kFLOAT,
-                        {sym(&InferenceDims::seqLen), fixed(cfg.recurrentStateNumHeads),
-                            fixed(cfg.recurrentStateHeadDim)});
-                    // replay_b_state_%d: [tokens, recurrentNumGroups, recurrentStateSize]
-                    addMambaTensor(binding_names::kReplayBStateTemplate, TensorIO::kOutput,
-                        trt_edgellm::DataType::kFLOAT,
-                        {sym(&InferenceDims::seqLen), fixed(cfg.recurrentStateNumGroups),
-                            fixed(cfg.recurrentStateSize)});
-                    // replay_dt_state_%d: [tokens, recurrentNumHeads]
-                    addMambaTensor(binding_names::kReplayDtStateTemplate, TensorIO::kOutput,
-                        trt_edgellm::DataType::kFLOAT,
-                        {sym(&InferenceDims::seqLen), fixed(cfg.recurrentStateNumHeads)});
-                }
-                else
-                {
-                    // intermediate_recurrent_state_%d: [tokens, recurrentNumHeads, recurrentHeadDim, dstate]
-                    std::vector<ShapeDim> const interRecShape{sym(&InferenceDims::seqLen),
-                        fixed(cfg.recurrentStateNumHeads), fixed(cfg.recurrentStateHeadDim),
-                        fixed(cfg.recurrentStateSize)};
-                    addMambaTensor(binding_names::kIntermediateRecurrentStateTemplate, TensorIO::kOutput,
-                        cfg.recurrentStateDtype, interRecShape);
-                }
-                if (cfg.convDim > 0 && cfg.convKernel > 0)
-                {
-                    std::vector<ShapeDim> const interConvShape{
-                        sym(&InferenceDims::seqLen), fixed(cfg.convDim), fixed(cfg.convKernel)};
-                    addMambaTensor(binding_names::kIntermediateConvStateTemplate, TensorIO::kOutput, cfg.convStateDtype,
-                        interConvShape);
-                }
+                StateKind const mixerKind
+                    = (spec.findState(StateKind::kMamba2) != nullptr) ? StateKind::kMamba2 : StateKind::kGdn;
+                RecurrentCommitPolicy::Config policyCfg{};
+                policyCfg.recurrentStateNumHeads = cfg.recurrentStateNumHeads;
+                policyCfg.recurrentStateHeadDim = cfg.recurrentStateHeadDim;
+                policyCfg.recurrentStateSize = cfg.recurrentStateSize;
+                policyCfg.convDim = cfg.convDim;
+                policyCfg.convKernel = cfg.convKernel;
+                policyCfg.recurrentStateType = cfg.recurrentStateDtype;
+                policyCfg.convStateType = cfg.convStateDtype;
+                policyCfg.recurrentStateNumGroups = cfg.recurrentStateNumGroups;
+                declareRecurrentSpecVerifyBindings(mixerKind, policyCfg, localMambaIdx, reg);
             }
             ++localMambaIdx;
         }
@@ -420,20 +411,12 @@ TensorRegistry buildRegistryForSpecDecodeDraft(DeploymentConfig const& bundle)
     // ---------------------------------------------------------------
     // KV cache (draft engine always uses plugin path)
     // ---------------------------------------------------------------
-    //
-    // Draft engines today are uniform (single numKVHeads / headDim across all
-    // attention layers), and their `layerTypes` are broadcast from
-    // `numAttentionLayers` by `parseDraftEngineConfig`. We still walk per-layer
-    // so this stays forward-compatible with future heterogeneous draft configs.
     {
         int32_t localAttnIdx = 0;
-        for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(cfg.layerTypes.size()); ++absIdx)
+        for (LayerSpec const& spec : cfg.layers)
         {
-            if (cfg.layerTypes[absIdx] != rt::HybridCacheManager::LayerType::kAttention)
+            if (!spec.isAttention())
             {
-                // Current draft engines are not expected to contain Mamba layers. If a
-                // future config exercises this branch it's a config error, not a
-                // registry-builder concern.
                 continue;
             }
             auto const& lc = cfg.kvLayerConfigs[localAttnIdx];
@@ -550,9 +533,9 @@ TensorRegistry buildRegistryForDFlashDraft(DeploymentConfig const& bundle)
     // Per-layer KV cache (plugin path: combined KV)
     {
         int32_t localAttnIdx = 0;
-        for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(cfg.layerTypes.size()); ++absIdx)
+        for (LayerSpec const& spec : cfg.layers)
         {
-            if (cfg.layerTypes[absIdx] != rt::HybridCacheManager::LayerType::kAttention)
+            if (!spec.isAttention())
             {
                 continue;
             }
@@ -679,9 +662,9 @@ TensorRegistry buildRegistryForDSparkDraft(DeploymentConfig const& bundle)
     // Per-layer KV cache (plugin path: combined KV)
     {
         int32_t localAttnIdx = 0;
-        for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(cfg.layerTypes.size()); ++absIdx)
+        for (LayerSpec const& spec : cfg.layers)
         {
-            if (cfg.layerTypes[absIdx] != rt::HybridCacheManager::LayerType::kAttention)
+            if (!spec.isAttention())
             {
                 continue;
             }

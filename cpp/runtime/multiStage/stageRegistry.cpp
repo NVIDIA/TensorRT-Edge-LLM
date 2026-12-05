@@ -151,6 +151,18 @@ void validateRunners(MultiStageConfig const& config, StageRegistry const& runner
                 where(stage) + "config is missing required key '" + key + "'; the runner requires "
                     + quoteJoin(decl->requiredConfigKeys));
         }
+
+        if (!decl->configKeys.empty())
+        {
+            for (auto const& item : stage.config.items())
+            {
+                bool const read
+                    = std::find(decl->configKeys.begin(), decl->configKeys.end(), item.key()) != decl->configKeys.end();
+                ELLM_CHECK(read,
+                    where(stage) + "config key '" + item.key() + "' is not one the runner reads; it reads "
+                        + quoteJoin(decl->configKeys));
+            }
+        }
     }
 }
 

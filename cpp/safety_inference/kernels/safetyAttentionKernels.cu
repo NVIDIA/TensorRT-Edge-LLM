@@ -29,7 +29,8 @@ namespace safety
 namespace
 {
 constexpr int32_t kBLOCK_SIZE{128};
-constexpr uint64_t kWORKSPACE_ALIGNMENT{256};
+constexpr uint64_t kWORKSPACE_PADDING{256};
+constexpr uint64_t kSCRATCH_ALIGNMENT{16};
 // RuntimeErrorType bit assignments from NvInferSafeRecorder.h.
 constexpr uint64_t kINDEX_ERROR{(1ULL << 2) | (1ULL << 3)};
 constexpr uint64_t kNONFINITE_ERROR{(1ULL << 0) | (1ULL << 1)};
@@ -44,7 +45,16 @@ static_assert(offsetof(AttentionMetadata, valid) == 0);
 static_assert(offsetof(AttentionMetadata, cumulativeQueryLengths) == sizeof(int32_t));
 static_assert(offsetof(AttentionMetadata, cumulativeKeyLengths) == 3 * sizeof(int32_t));
 static_assert(sizeof(AttentionMetadata) == 5 * sizeof(int32_t));
-static_assert(sizeof(AttentionMetadata) <= kWORKSPACE_ALIGNMENT);
+constexpr uint64_t kMETADATA_BYTES
+    = (sizeof(AttentionMetadata) + kSCRATCH_ALIGNMENT - 1) / kSCRATCH_ALIGNMENT * kSCRATCH_ALIGNMENT;
+static_assert(kMETADATA_BYTES + kSCRATCH_ALIGNMENT - 1 <= kWORKSPACE_PADDING);
+
+void* alignedWorkspace(void* workspace) noexcept
+{
+    auto const address = reinterpret_cast<uintptr_t>(workspace);
+    auto const offset = (kSCRATCH_ALIGNMENT - address % kSCRATCH_ALIGNMENT) % kSCRATCH_ALIGNMENT;
+    return static_cast<char*>(workspace) + offset;
+}
 
 __device__ void reportDeviceError(uint64_t* mask, uint64_t bits)
 {
@@ -135,7 +145,7 @@ cudaError_t launch(void const* kernel, dim3 grid, dim3 block, cudaStream_t strea
 
 uint64_t attentionWorkspaceBytes(AttentionLaunch const& shape) noexcept
 {
-    return kWORKSPACE_ALIGNMENT + static_cast<uint64_t>(shape.tokens) * shape.qHeads * shape.headSize * sizeof(half);
+    return kWORKSPACE_PADDING + static_cast<uint64_t>(shape.tokens) * shape.qHeads * shape.headSize * sizeof(half);
 }
 
 cudaError_t prepareAttentionKernels() noexcept
@@ -165,10 +175,12 @@ cudaError_t launchSafetyLlmAttention(SafetyAttentionModules& modules, fmha::Prep
         return cudaErrorInvalidValue;
     }
     AttentionLaunch shape = launchShape;
-    auto* metadata = static_cast<AttentionMetadata*>(workspace);
+    auto* scratch = static_cast<char*>(alignedWorkspace(workspace));
+    auto* metadata = reinterpret_cast<AttentionMetadata*>(scratch);
     auto* valid = &metadata->valid;
-    // Reserve the first aligned workspace block for metadata, followed by Q[tokens, qHeads, headSize].
-    auto* queries = reinterpret_cast<half*>(static_cast<char*>(workspace) + kWORKSPACE_ALIGNMENT);
+    // TensorRT need not align the workspace base. Metadata and 16-byte-aligned Q
+    // fit inside the existing padding, including the worst-case alignment shift.
+    auto* queries = reinterpret_cast<half*>(scratch + kMETADATA_BYTES);
     if (modules.prepareBindings(bindings, shape, false, queries, present,
             present + static_cast<int64_t>(shape.kvHeads) * shape.capacity * shape.headSize, output)
         != CUDA_SUCCESS)
@@ -227,7 +239,7 @@ cudaError_t launchSafetyVisualAttention(SafetyAttentionModules& modules, fmha::P
         return cudaErrorInvalidValue;
     }
     AttentionLaunch shape = launchShape;
-    auto* valid = static_cast<int32_t*>(workspace);
+    auto* valid = static_cast<int32_t*>(alignedWorkspace(workspace));
     if (modules.prepareBindings(bindings, shape, true, q, k, v, output) != CUDA_SUCCESS)
     {
         return cudaErrorInvalidValue;

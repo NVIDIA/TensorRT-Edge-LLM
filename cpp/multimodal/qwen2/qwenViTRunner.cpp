@@ -92,7 +92,8 @@ bool QwenViTRunner::validateAndFillConfig(std::string const& engineDir)
     if (mModelType != multimodal::ModelType::QWEN2_5_VL && mModelType != multimodal::ModelType::QWEN2_VL
         && mModelType != multimodal::ModelType::QWEN3_VL && mModelType != multimodal::ModelType::QWEN3_5
         && mModelType != multimodal::ModelType::QWEN3_OMNI_VISION_ENCODER
-        && mModelType != multimodal::ModelType::COSMOS3_EDGE && mModelType != multimodal::ModelType::MUSE_GLIMMER)
+        && mModelType != multimodal::ModelType::COSMOS3_EDGE && mModelType != multimodal::ModelType::MUSE_GLIMMER
+        && mModelType != multimodal::ModelType::LFM3_VL)
     {
         LOG_ERROR("Invalid model type: %s", modelTypeStr.c_str());
         return false;
@@ -121,7 +122,7 @@ bool QwenViTRunner::validateAndFillConfig(std::string const& engineDir)
         : (subConfig.contains("rope_parameters") && subConfig["rope_parameters"].is_object())
         ? subConfig["rope_parameters"]
         : subConfig;
-    if (isMuseGlimmer)
+    if (!usesMropePositions())
     {
         mConfig.vocabSize = subConfig.value("vocab_size", int32_t{0});
         mConfig.mropeTheta = subConfig.value("rope_theta", 10000.0F);
@@ -154,20 +155,7 @@ bool QwenViTRunner::validateAndFillConfig(std::string const& engineDir)
             mConfig.mropeSectionW = section[2];
         }
     }
-    if (isMuseGlimmer)
-    {
-        // Muse-Glimmer uses 1D RoPE; image tokens take sequential positions, so
-        // the spatial mrope_section split does not apply. Default to 1.
-        if (mConfig.mropeSectionH <= 0)
-        {
-            mConfig.mropeSectionH = 1;
-        }
-        if (mConfig.mropeSectionW <= 0)
-        {
-            mConfig.mropeSectionW = 1;
-        }
-    }
-    else if (mConfig.mropeSectionH <= 0 || mConfig.mropeSectionW <= 0)
+    if (usesMropePositions() && (mConfig.mropeSectionH <= 0 || mConfig.mropeSectionW <= 0))
     {
         LOG_ERROR("Failed to parse mrope_section in text_config. Got H=%d, W=%d", mConfig.mropeSectionH,
             mConfig.mropeSectionW);
@@ -327,13 +315,16 @@ bool QwenViTRunner::allocateBuffer(cudaStream_t stream)
     mNormalizedImageDevice = rt::Tensor(
         {maxImagePixels}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "QwenViTRunner::mNormalizedImageDevice");
 
-    // Pre-allocate tensors for MRoPE position IDs
-    auto const mropePosType
-        = usesFractionalMRopePositions() ? trt_edgellm::DataType::kFLOAT : trt_edgellm::DataType::kINT64;
-    mMropePositionIdsHost = rt::Tensor({mLLMMaxBatchSize, 3, mLLMMaxSequenceLength}, rt::DeviceType::kCPU, mropePosType,
-        "QwenViTRunner::mMropePositionIdsHost");
-    mMropePositionIdsDevice = rt::Tensor({mLLMMaxBatchSize, 3, mLLMMaxSequenceLength}, rt::DeviceType::kGPU,
-        mropePosType, "QwenViTRunner::mMropePositionIdsDevice");
+    if (usesMropePositions())
+    {
+        // Pre-allocate tensors for MRoPE position IDs
+        auto const mropePosType
+            = usesFractionalMRopePositions() ? trt_edgellm::DataType::kFLOAT : trt_edgellm::DataType::kINT64;
+        mMropePositionIdsHost = rt::Tensor({mLLMMaxBatchSize, 3, mLLMMaxSequenceLength}, rt::DeviceType::kCPU,
+            mropePosType, "QwenViTRunner::mMropePositionIdsHost");
+        mMropePositionIdsDevice = rt::Tensor({mLLMMaxBatchSize, 3, mLLMMaxSequenceLength}, rt::DeviceType::kGPU,
+            mropePosType, "QwenViTRunner::mMropePositionIdsDevice");
+    }
 
     return true;
 }
@@ -812,14 +803,7 @@ bool QwenViTRunner::preprocess(rt::LLMGenerationRequest const& request,
             // Splice the image-token placeholders into the input IDs for all
             // models (needed so image embeddings land at the right positions).
             textPreprocess(request, batchedInputIds, spans, spansPerRequest, tokenizer);
-            if (mModelType == multimodal::ModelType::MUSE_GLIMMER)
-            {
-                // Muse-Glimmer uses 1D per-layer RoPE with standard sequential
-                // positions (image tokens advance like text), so there is no
-                // Qwen 3D M-RoPE cos/sin to produce here; the LLM engine applies
-                // RoPE from its own rope cache.
-            }
-            else
+            if (usesMropePositions())
             {
                 if (!mropeCosSinOut.has_value())
                 {
@@ -970,7 +954,7 @@ bool QwenViTRunner::preprocessDataParallel(rt::LLMGenerationRequest const& reque
 bool QwenViTRunner::preprocessSystemPrompt(std::string const& systemPrompt, tokenizer::Tokenizer const* tokenizer,
     rt::OptionalOutputTensor mropeCosSinOut, cudaStream_t stream)
 {
-    if (systemPrompt.empty())
+    if (systemPrompt.empty() || !usesMropePositions())
     {
         return true;
     }
@@ -1066,6 +1050,11 @@ bool QwenViTRunner::validateExtraConfig(nlohmann::json const& /*jsonConfig*/)
 bool QwenViTRunner::usesRotaryPosEmb() const
 {
     return true;
+}
+
+bool QwenViTRunner::usesMropePositions() const
+{
+    return mModelType != multimodal::ModelType::MUSE_GLIMMER;
 }
 
 bool QwenViTRunner::usesFractionalMRopePositions() const

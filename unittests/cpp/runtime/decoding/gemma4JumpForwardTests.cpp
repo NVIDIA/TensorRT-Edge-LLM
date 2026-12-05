@@ -434,8 +434,9 @@ TEST_F(Gemma4ChainJumpForwardTest, GrowsOnlyTheBaseWorkingSetOfAContextCacheForA
 // When eight tokens are generated per slot
 // Then the first verify round is wide: `hi` is grafted under both `x` and `q`, and the base verifies B·J rows, on a
 //      shape whose graph was captured, with V + 4 valid rows per slot, each at its depth past the committed length;
-//      each slot accepts x h i x, two forced tokens in one jump, and the next round's first assistant forward is
-//      seeded with the hidden state of the accepted `i`, the path's row acceptLen - 1, from each slot's own rows;
+//      each slot accepts x h i x, two forced tokens in one jump, of which `x` is the one accepted draft of the V - 1
+//      proposed, and the next round's first assistant forward is seeded with the hidden state of the accepted `i`, the
+//      path's row acceptLen - 1, from each slot's own rows;
 //      every later round verifies V rows
 TEST_F(Gemma4TreeJumpForwardTest, GraftsMidTreeChainsIntoAWideRoundOfBTimesJRows)
 {
@@ -485,6 +486,7 @@ TEST_F(Gemma4TreeJumpForwardTest, GraftsMidTreeChainsIntoAWideRoundOfBTimesJRows
         });
         EXPECT_TRUE(captured) << "no graph for the verify forward of " << round->dims.seqLen << " rows";
     }
+    EXPECT_EQ(countOf(on.debugLog, "generated=4, acceptedDrafts=1, proposedDrafts=3"), 2U) << on.debugLog;
     EXPECT_EQ(countOf(on.debugLog, "jump-forward: jumps=1 forced=2 rolledBack=0 chunkSteps=1"), 2U) << on.debugLog;
     // The accepted path is the root, x and the h, i grafted under x: verify rows 0, 1, 4, 5 of each slot.
     ASSERT_GT(seeds.size(), static_cast<size_t>(kTreeSteps));

@@ -193,9 +193,16 @@ class Weights:
                                    spec_role=self.spec_role,
                                    quant_type=self.quant.quant_type))
         if name == "lm_head.weight":
-            can_tie = (self.tie_word_embeddings and self.module_quant_type(
-                "lm_head", tie_word_embeddings=True)
-                       == quantization.QUANT_FP16)
+            # Ask the metadata, not module_quant_type: for an NVFP4 lm_head
+            # that probes the head's own tensors, which resolve back here.
+            # Its NVFP4 refinement never yields FP16, so the answer is the same.
+            lookup = "lm_head"
+            normalize = getattr(self.conversion, "normalize_checkpoint_name",
+                                None)
+            if normalize is not None:
+                lookup = normalize(lookup)
+            can_tie = (self.tie_word_embeddings and self.quant.module_type(
+                lookup, tie_word_embeddings=True) == quantization.QUANT_FP16)
             if can_tie:
                 embedding_candidates = ["model.embed_tokens.weight"]
                 if resolve_candidates is not None:
@@ -1712,6 +1719,21 @@ class Weights:
 
         return (1.0, scalar(f"{attn_prefix}.k_proj.k_scale"),
                 scalar(f"{attn_prefix}.v_proj.v_scale"))
+
+    def donor_qkv_scales(
+            self,
+            donor_prefix: str,
+            *,
+            q_scale: float = 1.0,
+            k_equals_v: bool = False) -> Tuple[float, float, float]:
+        """Resolve calibrated donor scales without changing the consumer Q scale."""
+        _, key_scale, value_scale = self.qkv_scales(donor_prefix)
+        if k_equals_v and not self.has(f"{donor_prefix}.v_proj.v_scale"):
+            value_scale = key_scale
+        scales = (q_scale, key_scale, value_scale)
+        if any(not np.isfinite(scale) or scale <= 0 for scale in scales):
+            raise ValueError(f"Invalid KV scale for donor {donor_prefix}")
+        return scales
 
     def linear_nvfp4_raw(self, prefix: str) -> dict:
         """Raw NVFP4 pieces of a dense linear for the in-graph Q/DQ path."""

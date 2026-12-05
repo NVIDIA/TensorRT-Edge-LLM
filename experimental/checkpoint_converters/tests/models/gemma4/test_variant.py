@@ -22,10 +22,12 @@ from experimental.checkpoint_converters.models.gemma4.variant import (
     E2B_IT_VARIANT, AttentionType, validate_hf_config)
 from experimental.checkpoint_converters.schema import InvalidMappingPlan
 
+from ...tokenizer_fixtures import reference_variant
+
 
 def test_e2b_config_matches_the_pinned_public_text_contract():
     """The E2B spec emits the complete reviewed text-only public config."""
-    config = E2B_IT_VARIANT.build_hf_config()
+    config = reference_variant().build_hf_config()
     layer_types = [
         value.value for value in (
             AttentionType.SLIDING,
@@ -45,7 +47,7 @@ def test_e2b_config_matches_the_pinned_public_text_contract():
         "eoa_token_id": 258883,
         "eoa_token_index": 258883,
         "eoi_token_id": 258882,
-        "eos_token_id": [1, 106],
+        "eos_token_id": [1, 106, 50],
         "image_token_id": 258880,
         "initializer_range": 0.02,
         "model_type": "gemma4",
@@ -54,6 +56,7 @@ def test_e2b_config_matches_the_pinned_public_text_contract():
             "attention_dropout": 0.0,
             "attention_k_eq_v": False,
             "bos_token_id": 2,
+            "mask_token_id": 4,
             "dtype": "bfloat16",
             "enable_moe_block": False,
             "eos_token_id": 1,
@@ -115,8 +118,8 @@ def test_e2b_variant_declares_global_heads_and_double_wide_transition():
 
 def test_hf_config_validation_rejects_mutated_geometry():
     """A generated config cannot drift from the declared E2B geometry."""
-    config = copy.deepcopy(E2B_IT_VARIANT.build_hf_config())
+    config = copy.deepcopy(reference_variant().build_hf_config())
     config["text_config"]["global_head_dim"] = 256
 
     with pytest.raises(InvalidMappingPlan, match="global_head_dim"):
-        validate_hf_config(config, E2B_IT_VARIANT)
+        validate_hf_config(config, reference_variant())

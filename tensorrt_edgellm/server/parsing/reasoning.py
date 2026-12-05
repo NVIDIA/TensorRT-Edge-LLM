@@ -252,6 +252,8 @@ class ReasoningParserRegistry:
         self._parsers: Dict[str, Optional[ReasoningParser]] = {
             "none": None,
             "qwen3": thinking,
+            "lfm2": ReasoningParser(always_enabled=True),
+            "lfm3": thinking,
             "deepseek_r1": thinking,
             "muse_glimmer": MuseGlimmerReasoningParser(),
             "nemotron": thinking,
@@ -275,15 +277,42 @@ class ReasoningParserRegistry:
     def _for_model(model_dir: str) -> str:
         """Infer a parser from config metadata, with basename as fallback."""
         identifiers = _model_identifiers(model_dir)
+        model_identifiers = identifiers[1:] or identifiers
+        if any("lfm2" in value for value in model_identifiers):
+            return "lfm2" if _lfm2_opens_reasoning(model_dir) else "none"
         if any("muse_glimmer" in value for value in identifiers):
             return "muse_glimmer"
         if any("nemotron" in value for value in identifiers):
             return "nemotron"
         if any("deepseek" in value for value in identifiers):
             return "deepseek_r1"
-        if any("qwen3" in value for value in identifiers):
+        if any("lfm3" in value for value in identifiers):
+            return "lfm3"
+        # Qwen4 delimits reasoning with the same <think> tags as Qwen3.
+        if any("qwen3" in value or "qwen4" in value for value in identifiers):
             return "qwen3"
         return "none"
+
+
+def _lfm2_opens_reasoning(model_dir: str) -> bool:
+    """Distinguish always-thinking LFM2.5 templates from non-reasoning LFM2."""
+    try:
+        with open(os.path.join(model_dir, "chat_template.jinja"),
+                  encoding="utf-8") as template_file:
+            template = template_file.read()
+    except FileNotFoundError:
+        try:
+            with open(os.path.join(model_dir, "tokenizer_config.json"),
+                      encoding="utf-8") as config_file:
+                template = json.load(config_file).get("chat_template", "")
+        except (OSError, ValueError):
+            return False
+    except OSError:
+        return False
+    return isinstance(template, str) and any(prefix in template for prefix in (
+        "<|im_start|>assistant\\n<think>",
+        "<|im_start|>assistant\n<think>",
+    ))
 
 
 def _model_identifiers(model_dir: str) -> List[str]:

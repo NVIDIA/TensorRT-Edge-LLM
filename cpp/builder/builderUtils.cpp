@@ -26,6 +26,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace trt_edgellm
 {
@@ -50,7 +51,7 @@ namespace
 
 } // namespace
 
-std::string applyCompileWorkarounds([[maybe_unused]] bool useTrtNativeMoe)
+std::string applyCompileWorkarounds([[maybe_unused]] bool useTrtNativeMoe, [[maybe_unused]] std::string const& model)
 {
     std::string lunowudFlags;
     char const* existingLunowud = std::getenv("__LUNOWUD");
@@ -60,6 +61,7 @@ std::string applyCompileWorkarounds([[maybe_unused]] bool useTrtNativeMoe)
     }
 #if NV_TENSORRT_MAJOR == 10 && (NV_TENSORRT_MINOR == 13 || NV_TENSORRT_MINOR == 14)
     appendLunowudFlag(lunowudFlags, "-peep:match_dual_gemm=off");
+    appendLunowudFlag(lunowudFlags, "-mlir:cutlass:fuse_dynq=off");
 #endif
 #if NV_TENSORRT_MAJOR >= 11
     // Disable a broken TensorRT 11 dual-GEMM fusion on Blackwell.
@@ -85,6 +87,14 @@ std::string applyCompileWorkarounds([[maybe_unused]] bool useTrtNativeMoe)
     appendLunowudFlag(lunowudFlags, "-mlir:autotune:num_threads=1");
     appendLunowudFlag(lunowudFlags, "-mlir:collective:fp4=off");
     appendLunowudFlag(lunowudFlags, "-cask_fusion:async_policy=1");
+#endif
+#if NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR >= 15
+    // TensorRT 10 fuses the Qwen4-Exp hyper-connection down projection with the NVFP4 dynamic quantization of
+    // its output into one kernel that computes wrong values.
+    if (model == "qwen4_exp_text")
+    {
+        appendLunowudFlag(lunowudFlags, "-mlir:cutlass:fuse_dynq=off");
+    }
 #endif
     // Turning FP8 fc-h-fusion off, otherwise TRT would emit empty text
     // for per-channel-scaled FP8 GEMMs on Blackwell.
@@ -145,6 +155,29 @@ bool checkOptimizationProfileDims(
         }
     }
     return true;
+}
+
+void makeEmptyShapeInputDynamic(nvinfer1::INetworkDefinition& network, char const* inputName) noexcept
+{
+    if (emptyShapeInputProfileMax() == 0)
+    {
+        return;
+    }
+    for (int32_t idx = 0; idx < network.getNbInputs(); ++idx)
+    {
+        auto* input = network.getInput(idx);
+        if (std::string_view{input->getName()} != inputName)
+        {
+            continue;
+        }
+        nvinfer1::Dims dims = input->getDimensions();
+        if (dims.nbDims == 1 && dims.d[0] == 0)
+        {
+            dims.d[0] = -1;
+            input->setDimensions(dims);
+        }
+        return;
+    }
 }
 
 //! Set optimization profile dimensions for a specific input.

@@ -272,7 +272,14 @@ void LayerDebugger::dumpRound(HybridCacheManager& cacheManager, KVPageTable cons
     // the comparison tool, which uses the dumped context_lengths.
     //   Attention layers   -> full KV cache [activeBatch, 2, kvHeads, capPadded, headDim].
     //   Mamba / Gated-DeltaNet -> fixed-size recurrent + conv state (no sequence dim).
+    // Dumped layers are renumbered densely over only the state-bearing layers (a standalone MLP/MoE
+    // consumes no index), which is the contract golden_layer_dump.py emits against. The cache routes
+    // by absolute decoder index, but a hybrid stack that interleaves MLP/MoE between the cache-bearing
+    // layers (Nemotron-H) would desync the two sides under absolute numbering: the comparison tool
+    // keys each tensor off the engine's dumped index, so an MLP gap would shift every later layer and
+    // mispair it against the golden's dense keys.
     int32_t const numLayers = cacheManager.numLayers();
+    int32_t denseLayer = 0;
     for (int32_t layer : mLayers)
     {
         if (layer < 0 || layer >= numLayers)
@@ -280,13 +287,25 @@ void LayerDebugger::dumpRound(HybridCacheManager& cacheManager, KVPageTable cons
             LOG_WARNING("LayerDebugger: layer %d out of range (model has %d layers); skipping.", layer, numLayers);
             continue;
         }
-        std::string const lp = prefix + "layer_" + std::to_string(layer) + ".";
-        if (cacheManager.getLayerType(layer) != HybridCacheManager::LayerType::kAttention)
+        bool const hasConv = cacheManager.getFixedSizeStateManager().findState(StateKind::kConv, layer) >= 0;
+        if (!cacheManager.isRecurrentLayer(layer) && !cacheManager.isAttentionLayer(layer) && !hasConv)
+        {
+            // A standalone MLP/MoE layer carries no per-slot cache to dump and consumes no dense index.
+            continue;
+        }
+        std::string const lp = prefix + "layer_" + std::to_string(denseLayer++) + ".";
+        if (cacheManager.isRecurrentLayer(layer))
         {
             // Mamba / Gated DeltaNet: fixed-size recurrent state [B, heads, headDim, stateSize] and
             // conv state [B, convDim, convKernel].
             mTensors.push_back(copyResidentRows(
                 cacheManager.getRecurrentState(layer), residentRefs, activeBatchSize, lp + "recurrent_state", stream));
+            mTensors.push_back(copyResidentRows(
+                cacheManager.getConvState(layer), residentRefs, activeBatchSize, lp + "conv_state", stream));
+            continue;
+        }
+        if (hasConv)
+        {
             mTensors.push_back(copyResidentRows(
                 cacheManager.getConvState(layer), residentRefs, activeBatchSize, lp + "conv_state", stream));
             continue;

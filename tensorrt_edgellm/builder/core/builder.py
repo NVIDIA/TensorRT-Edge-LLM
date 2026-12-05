@@ -34,6 +34,8 @@ import tensorrt as trt
 from tensorrt_edgellm.checkpoint.ple_source import ngram_shard_identities
 from tensorrt_edgellm.dflash import DFlashVersion
 
+from ..models.gemma4.configuration import (bounded_kv_capacities,
+                                           bounded_kv_pool_pages)
 from ..ops.backend import Net
 from ..ops.functional.attention import KV_PAGE_SIZE
 from . import contracts, quantization, ragged, weight_policy
@@ -80,7 +82,8 @@ def _append_lunowud_flag(flags: str, flag: str) -> str:
 
 
 def _apply_compile_workarounds(max_batch_size: int,
-                               use_trt_native_moe: bool = False) -> str:
+                               use_trt_native_moe: bool = False,
+                               model_type: str = "") -> str:
     """Apply the same TensorRT workarounds as the C++ builders."""
     flags = os.environ.get("__LUNOWUD", "")
     existing = bool(flags)
@@ -89,6 +92,7 @@ def _apply_compile_workarounds(max_batch_size: int,
     sm_version = sm_major * 10 + sm_minor
     if trt_major == 10 and trt_minor in (13, 14):
         flags = _append_lunowud_flag(flags, "-peep:match_dual_gemm=off")
+        flags = _append_lunowud_flag(flags, "-mlir:cutlass:fuse_dynq=off")
     if trt_major >= 11:
         if sm_version >= 100:
             flags = _append_lunowud_flag(flags, "-peep:match_dual_gemm=off")
@@ -106,6 +110,12 @@ def _apply_compile_workarounds(max_batch_size: int,
         flags = _append_lunowud_flag(flags, "-mlir:autotune:num_threads=1")
         flags = _append_lunowud_flag(flags, "-mlir:collective:fp4=off")
         flags = _append_lunowud_flag(flags, "-cask_fusion:async_policy=1")
+    if (trt_major == 10 and trt_minor >= 15
+            and model_type in ("qwen4_exp", "qwen4_exp_text")):
+        # TensorRT 10 fuses the Qwen4-Exp hyper-connection down projection
+        # with the NVFP4 dynamic quantization of its output into one kernel
+        # that computes wrong values.
+        flags = _append_lunowud_flag(flags, "-mlir:cutlass:fuse_dynq=off")
     if trt_major >= 11 or (trt_major == 10 and trt_minor >= 13):
         if max_batch_size == 1:
             flags = _append_lunowud_flag(flags, "-peep:fc_h_fusion=off")
@@ -116,10 +126,12 @@ def _apply_compile_workarounds(max_batch_size: int,
 
 @contextlib.contextmanager
 def _compile_workarounds(max_batch_size: int,
-                         use_trt_native_moe: bool = False) -> Iterator[str]:
+                         use_trt_native_moe: bool = False,
+                         model_type: str = "") -> Iterator[str]:
     """Scope TensorRT build workarounds to engine serialization."""
     saved = os.environ.get("__LUNOWUD")
-    flags = _apply_compile_workarounds(max_batch_size, use_trt_native_moe)
+    flags = _apply_compile_workarounds(max_batch_size, use_trt_native_moe,
+                                       model_type)
     if flags:
         logger.info("Using __LUNOWUD=%s", flags)
     try:
@@ -486,7 +498,11 @@ def build_engine(args: BuildArgs,
     """Build an engine and return its runtime artifacts."""
     if args.trt_native_moe:
         _require_trt_native_moe_support(args.compute_capability)
-    with _compile_workarounds(args.max_batch_size, args.trt_native_moe):
+    bundle = bundle or BundleConfig.from_pretrained(args.model_dir)
+    model_type = (bundle.root_model_type
+                  if args.resolved_component in LLM_COMPONENTS else "")
+    with _compile_workarounds(args.max_batch_size, args.trt_native_moe,
+                              model_type):
         return _build_engine(args, cfg, bundle, plugin_handle)
 
 
@@ -806,8 +822,9 @@ def _setup_diffusion_profiles(builder, config, network, cfg: DeviceConfig,
         set_shapes(name, prefill_range.sequence(), diffusion_range.sequence())
     set_shapes("query_start_offsets", prefill_range.offsets(),
                diffusion_range.offsets())
-    set_shapes("context_sequence_count_carrier", ragged.fixed_shape((0, )),
-               ragged.fixed_shape((0, )))
+    set_shapes("context_sequence_count_carrier",
+               ragged.empty_shape_input_range(),
+               ragged.empty_shape_input_range())
     set_shapes("phase_is_encoder", ragged.fixed_shape((1, )),
                ragged.fixed_shape((1, )))
     set_shapes("select_token_indices", prefill_range.token(),
@@ -860,6 +877,8 @@ def _setup_llm_profiles(builder, config, network, cfg: DeviceConfig,
     page_size = KV_PAGE_SIZE
     pages_per_sequence, pool_pages = ragged.checked_kv_pool_pages(
         max_sequences, args.max_kv_cache_capacity)
+    capacities = bounded_kv_capacities(cfg, args)
+    swa_pages = bounded_kv_pool_pages(cfg, args)
     hidden_size = cfg.hidden_size
     num_kv_heads = cfg.num_key_value_heads
     head_dim = cfg.head_dim
@@ -958,10 +977,11 @@ def _setup_llm_profiles(builder, config, network, cfg: DeviceConfig,
                            generation_range.sequence())
     set_profile_shapes("query_start_offsets", prefill_range.offsets(),
                        generation_range.offsets())
-    context_carrier_shapes = (ragged.fixed_shape(
-        (0, )) if block_draft else prefill_range.sequence())
+    context_carrier_shapes = (ragged.empty_shape_input_range()
+                              if block_draft else prefill_range.sequence())
     set_profile_shapes("context_sequence_count_carrier",
-                       context_carrier_shapes, ragged.fixed_shape((0, )))
+                       context_carrier_shapes,
+                       ragged.empty_shape_input_range())
 
     logits_context = tuple((rows, ) for rows in prefill_range.logits_rows)
     logits_generation = tuple(
@@ -977,10 +997,10 @@ def _setup_llm_profiles(builder, config, network, cfg: DeviceConfig,
     set_profile_shapes("execution_phase_marker",
                        ragged.phase_shapes(context_phase),
                        ragged.phase_shapes(generation_phase))
-    set_profile_shapes("spec_verify_layout", ragged.fixed_shape(
-        (0, )), ((0, ), (1, ),
-                 (2, )) if generation_phase == 5 else ragged.fixed_shape(
-                     (0, )))
+    set_profile_shapes(
+        "spec_verify_layout", ragged.empty_shape_input_range(),
+        ((0, ), (1, ),
+         (2, )) if generation_phase == 5 else ragged.empty_shape_input_range())
 
     token_aligned_widths = {
         "inputs_embeds": hidden_size,
@@ -1018,13 +1038,20 @@ def _setup_llm_profiles(builder, config, network, cfg: DeviceConfig,
         name = f"past_key_values_{i}"
         layer_heads = fixed_dim(name, 3, num_kv_heads)
         layer_dim = fixed_dim(name, 4, head_dim)
-        pool_shape = (2, pool_pages, page_size, layer_heads, layer_dim)
-        set_profile_shapes(name, ragged.fixed_shape(pool_shape))
+        page_counts = ((min(pool_pages, swa_pages), min(pool_pages, swa_pages),
+                        max(pool_pages, swa_pages)) if capacities[i] else
+                       (pool_pages, ) * 3)
+        set_profile_shapes(
+            name,
+            tuple((2, pages, page_size, layer_heads, layer_dim)
+                  for pages in page_counts))
 
     page_shapes = ((1, 2, pages_per_sequence), (max_sequences, 2,
                                                 pages_per_sequence),
                    (max_sequences, 2, pages_per_sequence))
     set_profile_shapes("kv_page_table", page_shapes)
+    set_profile_shapes("swa_kv_page_table", page_shapes)
+    set_profile_shapes("swa_kv_cache_mode", ((0, ), (1, ), (1, )))
 
     if cfg.mamba_cfg is not None:
         mc = cfg.mamba_cfg
@@ -1251,6 +1278,9 @@ def _setup_component_profile(builder, config, network,
                 return 1, args.max_batch_size, args.max_batch_size
             return args.min_code_len, args.opt_code_len, args.max_code_len
         if component == contracts.Component.ACTION:
+            if name == "context_sequence_count_carrier":
+                return tuple(bound[0]
+                             for bound in ragged.empty_shape_input_range())
             if "action_page_table" in input_shapes:
                 if name.startswith("past_key_values_"):
                     _, pool_pages = ragged.checked_kv_pool_pages(

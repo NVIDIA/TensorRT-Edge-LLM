@@ -718,7 +718,8 @@ bool AudioBuilder::setupQwen3OmniCode2WavProfile(
     // - code_len: variable, supports dynamic length via CausalConvNet auto-padding
     //   Audio duration = code_len * (upsample_rate / sample_rate)
     //   For Qwen3-Omni (24kHz, upsample_rate=1920): 1 frame = 80ms
-    //   Runtime uses chunked inference with chunk_size=300 for memory efficiency
+    //   Code2WavStage vocodes one window (chunk_frames plus left context) per engine pass, so a
+    //   window must fit max_code_len; opt_code_len caps chunk_frames.
     constexpr int64_t kBatch = 1;
     int64_t const numQuantizers = static_cast<int64_t>(mNumQuantizers);
 

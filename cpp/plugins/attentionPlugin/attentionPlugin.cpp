@@ -291,6 +291,15 @@ FMHAKernelSelection selectFMHAKernels(int32_t numQHeads, int32_t numKVHeads, int
 {
     CuteDslFMHAV2MaskType const fmhaV2Mask
         = useSlidingWindow ? CuteDslFMHAV2MaskType::kSLIDING_CAUSAL : CuteDslFMHAV2MaskType::kCAUSAL;
+#ifdef CUTE_DSL_FMHA_BLACKWELL_ENABLED
+    if (allowPagedBlackwell
+        && (requirePagedRagged ? CuteDslFMHARunner::canImplementPagedRagged(numQHeads, numKVHeads, headSize, smVersion,
+                                     enableFp8KVCache ? trt_edgellm::DataType::kFP8 : fromTrt(dataType), fmhaV2Mask)
+                               : CuteDslFMHARunner::canImplement(headSize, smVersion)))
+    {
+        return {ContextFMHABackend::kCUTE_DSL_FMHA_BLACKWELL, true};
+    }
+#endif
     if (requirePagedRagged)
     {
         bool const canImplementRagged = !enableFp8KVCache
@@ -299,12 +308,6 @@ FMHAKernelSelection selectFMHAKernels(int32_t numQHeads, int32_t numKVHeads, int
         return canImplementRagged ? FMHAKernelSelection{ContextFMHABackend::kCUTE_DSL_FMHA_V2, true}
                                   : FMHAKernelSelection{};
     }
-#ifdef CUTE_DSL_FMHA_BLACKWELL_ENABLED
-    if (allowPagedBlackwell && CuteDslFMHARunner::canImplement(headSize, smVersion))
-    {
-        return {ContextFMHABackend::kCUTE_DSL_FMHA_BLACKWELL, true};
-    }
-#endif
     // Native-paged FMHA-v2 is FP16-only. Preserve the FP8 route, including D512, through the dense FMHA-v2 kernels
     // and the page-table-aware split-KV gather.
     bool const canImplementFMHAV2 = enableFp8KVCache
@@ -675,15 +678,14 @@ AttentionPlugin::AttentionPlugin(std::string const& name, int32_t numQHeads, int
         "no fused-norm kernel.");
     ELLM_CHECK(!(mEnableTreeAttention && mEnableVisionBlockAttention),
         "Tree attention and vision block attention are mutually exclusive.");
-    ELLM_CHECK(!mEnableAttentionSink || (!mEnableFp8KVCache && !mEnableVisionBlockAttention),
-        "Learned attention sinks require an FP16 KV cache without vision masks.");
+    ELLM_CHECK(!mEnableAttentionSink || (!mEnableVisionBlockAttention && !(mEnableTreeAttention && mEnableFp8KVCache)),
+        "Learned attention sinks do not support vision masks or FP8 tree attention.");
     ELLM_CHECK(!mEnableFp8KVCache || mQkvScales.size() == 3,
         "FP8 KV cache enabled but qkv_scales has "
             + std::to_string(mQkvScales.size()) + " elements (expected 3). "
             "Re-export the model to include QKV scales [q, k, v].");
-    ELLM_CHECK(!mSupportsBoundedKVCache
-            || (mSlidingWindowSize > 0 && !mEnableTreeAttention && !mEnableQKNorm && !mEnableContextMaskSelector),
-        "Bounded KV cache capability requires vanilla sliding-window attention.");
+    ELLM_CHECK(!mSupportsBoundedKVCache || (mSlidingWindowSize > 0 && !mEnableQKNorm && !mEnableContextMaskSelector),
+        "Bounded KV cache capability requires sliding-window attention.");
 
     mSMVersion = getSMVersion();
     mCtmDecodeOnly = decodesOnCtmOnly(mSMVersion, mTpSize);
@@ -696,7 +698,7 @@ AttentionPlugin::AttentionPlugin(std::string const& name, int32_t numQHeads, int
     mCanImplementFMHA = fmhaSelection.canImplement;
     // Tree-attention layers apply sinks in speculative tree decode (CTM or XQA); enqueue rejects sinks in prefill.
     ELLM_CHECK(!mEnableAttentionSink || mEnableTreeAttention || mCanImplementFMHA,
-        "Learned attention sinks require an FMHA-v2 ragged paged kernel for this head shape, dtype, CUDA, and SM.");
+        "Learned attention sinks require a supported ragged paged kernel for this head shape, KV dtype, CUDA, and SM.");
     // Blackwell decodes on the CTM kernels only: a layer they cannot serve is a construction error, not an XQA
     // fallback.
     ELLM_CHECK(!mCtmDecodeOnly || (useCtmDecode() && (mEnableTreeAttention == 0 || useCtmTreeDecode())),
@@ -714,8 +716,8 @@ AttentionPlugin::AttentionPlugin(std::string const& name, int32_t numQHeads, int
 
     ELLM_CHECK(!mSupportsBoundedKVCache
             || (mContextFMHABackend == ContextFMHABackend::kCUTE_DSL_FMHA_V2 && mCanImplementFMHA
-                && canCompileXQAJitKernel()),
-        "Bounded SWA cache requires FMHA-v2 prefill and paged XQA decode kernels.");
+                && (mCtmDecodeOnly ? useCtmDecode() : (useCtmDecode() || canCompileXQAJitKernel()))),
+        "Bounded SWA cache requires FMHA-v2 prefill and supported paged decode kernels.");
     ELLM_CHECK(!(mHeadSize == 512 && mSlidingWindowSize > 0 && !mEnableVisionBlockAttention) || mCanImplementFMHA,
         "D512 sliding-window prefill requires the CuTe DSL paged FMHA kernel.");
 
@@ -796,11 +798,10 @@ AttentionPlugin::AttentionPlugin(std::string const& name, PluginFieldCollection 
 
     ELLM_CHECK(!(mEnableTreeAttention && mEnableVisionBlockAttention),
         "Tree attention and vision block attention are mutually exclusive.");
-    ELLM_CHECK(!mEnableAttentionSink || (!mEnableFp8KVCache && !mEnableVisionBlockAttention),
-        "Learned attention sinks require an FP16 KV cache without vision masks.");
-    ELLM_CHECK(!mSupportsBoundedKVCache
-            || (mSlidingWindowSize > 0 && !mEnableTreeAttention && !mEnableQKNorm && !mEnableContextMaskSelector),
-        "Bounded KV cache capability requires vanilla sliding-window attention.");
+    ELLM_CHECK(!mEnableAttentionSink || (!mEnableVisionBlockAttention && !(mEnableTreeAttention && mEnableFp8KVCache)),
+        "Learned attention sinks do not support vision masks or FP8 tree attention.");
+    ELLM_CHECK(!mSupportsBoundedKVCache || (mSlidingWindowSize > 0 && !mEnableQKNorm && !mEnableContextMaskSelector),
+        "Bounded KV cache capability requires sliding-window attention.");
 
     // Parse qkv_scales float array
     for (int32_t i = 0; i < fc->nbFields; ++i)
@@ -859,7 +860,7 @@ AttentionPlugin::AttentionPlugin(std::string const& name, PluginFieldCollection 
     mCanImplementFMHA = fmhaSelection.canImplement;
     // Tree-attention layers apply sinks in speculative tree decode (CTM or XQA); enqueue rejects sinks in prefill.
     ELLM_CHECK(!mEnableAttentionSink || mEnableTreeAttention || mCanImplementFMHA,
-        "Learned attention sinks require an FMHA-v2 ragged paged kernel for this head shape, dtype, CUDA, and SM.");
+        "Learned attention sinks require a supported ragged paged kernel for this head shape, KV dtype, CUDA, and SM.");
     // Blackwell decodes on the CTM kernels only: a layer they cannot serve is a construction error, not an XQA
     // fallback.
     ELLM_CHECK(!mCtmDecodeOnly || (useCtmDecode() && (mEnableTreeAttention == 0 || useCtmTreeDecode())),
@@ -876,8 +877,8 @@ AttentionPlugin::AttentionPlugin(std::string const& name, PluginFieldCollection 
 
     ELLM_CHECK(!mSupportsBoundedKVCache
             || (mContextFMHABackend == ContextFMHABackend::kCUTE_DSL_FMHA_V2 && mCanImplementFMHA
-                && canCompileXQAJitKernel()),
-        "Bounded SWA cache requires FMHA-v2 prefill and paged XQA decode kernels.");
+                && (mCtmDecodeOnly ? useCtmDecode() : (useCtmDecode() || canCompileXQAJitKernel()))),
+        "Bounded SWA cache requires FMHA-v2 prefill and supported paged decode kernels.");
     ELLM_CHECK(!(mHeadSize == 512 && mSlidingWindowSize > 0 && !mEnableVisionBlockAttention) || mCanImplementFMHA,
         "D512 sliding-window prefill requires the CuTe DSL paged FMHA kernel.");
 
@@ -1358,7 +1359,7 @@ bool AttentionPlugin::supportsFormatCombination(
         bool status{true};
         status &= tensorDesc.type == DataType::kINT32;
         status &= tensorDesc.format == TensorFormat::kLINEAR;
-        status &= tensorDesc.dims.nbDims == 2;
+        status &= tensorDesc.dims.nbDims == 2 || tensorDesc.dims.nbDims == 3;
         return status;
     };
 
@@ -1366,7 +1367,7 @@ bool AttentionPlugin::supportsFormatCombination(
         bool status{true};
         status &= tensorDesc.type == DataType::kINT32;
         status &= tensorDesc.format == TensorFormat::kLINEAR;
-        status &= tensorDesc.dims.nbDims == 1;
+        status &= tensorDesc.dims.nbDims == 1 || tensorDesc.dims.nbDims == 2;
         return status;
     };
 
@@ -1635,8 +1636,9 @@ size_t AttentionPlugin::getWorkspaceSize(DynamicPluginTensorDesc const* inputs, 
     {
         // Tree masks pack 32 tree tokens per word, so the mask width bounds the tree query length.
         constexpr int64_t kTREE_MASK_BITS_PER_WORD{32};
+        auto const& maxMaskShape = inputs[inputLayout.attentionMask].max;
         int64_t const maxTreeQueryLen
-            = std::min(maxSeqLen, inputs[inputLayout.attentionMask].max.d[1] * kTREE_MASK_BITS_PER_WORD);
+            = std::min(maxSeqLen, maxMaskShape.d[maxMaskShape.nbDims - 1] * kTREE_MASK_BITS_PER_WORD);
         ctmWorkspaceElems = std::max(ctmWorkspaceElems,
             CtmDecodeAttentionRunner::treeWorkspaceElems(static_cast<int32_t>(maxBatchSize),
                 static_cast<int32_t>(maxTreeQueryLen), mNumQHeads, mNumKVHeads, mHeadSize));
@@ -1956,9 +1958,24 @@ int32_t AttentionPlugin::enqueueImpl(PluginTensorDesc const* inputDesc, PluginTe
         int32_t const posIdIdx = inputLayout.attentionPosId;
         PluginTensorDesc const& attentionMaskInputDesc = inputDesc[maskIdx];
         PluginTensorDesc const& attentionPosIdInputDesc = inputDesc[posIdIdx];
-        attentionMaskTensor = rt::Tensor(const_cast<void*>(inputs[maskIdx]),
-            rt::Coords{runtimeBatchSize, runtimeSeqLen, attentionMaskInputDesc.dims.d[1]}, rt::DeviceType::kGPU,
-            fromTrt(attentionMaskInputDesc.type));
+        int32_t const maskWords = (runtimeSeqLen + 31) / 32;
+        int64_t const tokens = int64_t{runtimeBatchSize} * runtimeSeqLen;
+        auto const& maskShape = attentionMaskInputDesc.dims;
+        auto const& positionShape = attentionPosIdInputDesc.dims;
+        bool const treeExecution
+            = resolveAttentionExecutionMode(phase, mEnableTreeAttention) == AttentionExecutionMode::kTREE_DECODING;
+        check::check(!treeExecution
+                || (maskShape.nbDims == 2 && maskShape.d[0] == tokens && maskShape.d[1] == maskWords)
+                || (maskShape.nbDims == 3 && maskShape.d[0] == runtimeBatchSize && maskShape.d[1] == runtimeSeqLen
+                    && maskShape.d[2] == maskWords),
+            "Tree attention requires a packed mask with the actual padded query width.");
+        check::check(!treeExecution || (positionShape.nbDims == 1 && positionShape.d[0] == tokens)
+                || (positionShape.nbDims == 2 && positionShape.d[0] == runtimeBatchSize
+                    && positionShape.d[1] == runtimeSeqLen),
+            "Tree attention requires one position per padded query token.");
+        attentionMaskTensor
+            = rt::Tensor(const_cast<void*>(inputs[maskIdx]), rt::Coords{runtimeBatchSize, runtimeSeqLen, maskWords},
+                rt::DeviceType::kGPU, fromTrt(attentionMaskInputDesc.type));
         attentionPosIdTensor = rt::Tensor(const_cast<void*>(inputs[posIdIdx]),
             rt::Coords{runtimeBatchSize, runtimeSeqLen}, rt::DeviceType::kGPU, fromTrt(attentionPosIdInputDesc.type));
     }
@@ -2779,6 +2796,8 @@ int32_t AttentionPlugin::enqueueDecodeRows(
     int32_t const runtimeSeqLen = static_cast<int32_t>(packedShape[1]);
     bool const sharedKV = mEnableKVShared != 0;
     bool const sharedKVWithCurrent = sharedKV && packedShape[2] == mNumQHeads + 2 * mNumKVHeads;
+    check::check(!tree || !mCtmDecodeOnly || CtmDecodeAttentionRunner::supportsTreeQuerySeqLen(runtimeSeqLen),
+        "CTM tree attention supports a padded query width of at most 128.");
     int32_t const numPages = static_cast<int32_t>(rows.kvCache.getShape()[1]);
     int32_t const kvCacheCapacity = rows.maxPagesPerSeq * rt::kTOKENS_PER_PAGE;
     float const kScale = mQkvScales[1];

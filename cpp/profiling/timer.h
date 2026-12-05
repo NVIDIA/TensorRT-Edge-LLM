@@ -308,6 +308,8 @@ public:
     std::optional<StageTimingData> getTimingData(std::string const& stageId) const;
     std::unordered_map<std::string, StageTimingData> const& getAllTimingData() const;
     std::vector<TimingSample> const& getSamples() const;
+    //! Move what @p other recorded into this timer and reset @p other, which must not be inside a stage.
+    void absorb(Timer& other);
 
 private:
     void grow(size_t maxSamples, size_t maxSequences);
@@ -397,6 +399,10 @@ public:
     std::vector<TimingSample> const& getSamples() const
     {
         return mTimer->getSamples();
+    }
+    void absorb(Timer& other)
+    {
+        mTimer->absorb(other);
     }
 
 private:

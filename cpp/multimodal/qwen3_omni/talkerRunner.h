@@ -32,14 +32,17 @@
 
 #include "multimodal/qwen3_omni/cloneEncoderRunner.h"
 #include "multimodal/qwen3_omni/codePredictor.h"
+#include "multimodal/qwen3_omni/talkerTextFeed.h"
 #include "multimodal/qwen3_omni/talkerTokenIds.h"
 #include "tokenizer/tokenizer.h"
 
+#include <array>
 #include <cstdint>
 #include <cuda_fp16.h>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -53,10 +56,11 @@ namespace qwen3_omni
 /*!
  * @brief Codec generation, behind IStage.
  *
- * One step is one codec frame: the frame is appended to the codec port and published
- * before the next step runs, so a cancel lands within a frame rather than at the end
- * of the utterance. The port carries every frame produced so far, which is the shape
- * the vocoder downstream walks with its own cursor.
+ * A step predicts at most one codec frame and publishes it before the next step runs, so a
+ * cancel lands within a frame rather than at the end of the utterance. A frame goes out
+ * before the talker decode that feeds it back; the step after the last frame only samples
+ * the end. The port carries every frame produced so far, which is the shape the vocoder
+ * downstream walks with its own cursor.
  *
  * The residual code predictor is a second engine inside this stage, not a stage of its
  * own: it runs once per codec frame from within stepCohort(), on this stage's stream, over
@@ -90,35 +94,13 @@ namespace qwen3_omni
  *   clone_encoder_artifact   optional, reference-encoder engine directory relative to `artifact`
  *   report_codes       optional, false by default; true adds the request's codec frames to its
  *                      report as `rvq_codes`, one array of codes per frame
+ *   incremental        read the reply as the backbone publishes it, so a step waits only for the
+ *                      text it reads; defaults to false, which reads the reply whole in prepare().
+ *                      A talker with no backbone upstream, and the tts layout, ignore it.
  */
 class TalkerRunner final : public multiStage::IStage
 {
 public:
-    explicit TalkerRunner(multiStage::StageInitContext const& init);
-    ~TalkerRunner() override;
-
-    void preallocate() override;
-    bool admit(multiStage::StageExecContext const& ctx, std::string& reason) override;
-    void prepare(multiStage::StageExecContext& ctx) override;
-    multiStage::StageStatus step(multiStage::StageExecContext& ctx) override;
-    void stepCohort(std::vector<multiStage::StageExecContext*> const& members,
-        std::vector<multiStage::StageStatus>& statuses) override;
-    void finish(multiStage::StageExecContext& ctx, multiStage::FinishReason reason) override;
-    void reset() override;
-    nlohmann::json diagnostics(rt::multiStage::RequestSlot const& slot) const override;
-
-private:
-    //! Talker sampling defaults when the config leaves a knob at 0.
-    static constexpr float kTalkerTemperature = 0.9F;
-    static constexpr int32_t kTalkerTopK = 50;
-    static constexpr float kTalkerTopP = 1.0F;
-    //! Seed for talker codec-token sampling.
-    static constexpr uint64_t kTalkerSamplingSeed = 42;
-    //! The per-position speaker-codec sum stages one code per group on the stack.
-    static constexpr int32_t kMaxCodeGroups = 64;
-
-    static std::string lowered(std::string value);
-
     /*!
      * @brief Which prefill layout this deployment assembles.
      *
@@ -133,6 +115,45 @@ private:
         kChunked,  //!< System/user/assistant row plan; text arrives by re-prefill.
         kTts,      //!< One assistant turn, no backbone: instruction, reference voice, language.
     };
+
+    //! Whether a @p layout prefill reads the request style field @p field.
+    static bool readsStyleField(PrefillBuilder layout, std::string_view field) noexcept;
+
+    explicit TalkerRunner(multiStage::StageInitContext const& init);
+    ~TalkerRunner() override;
+
+    void preallocate() override;
+    bool admit(multiStage::StageExecContext const& ctx, std::string& reason) override;
+    void prepare(multiStage::StageExecContext& ctx) override;
+    multiStage::StageStatus step(multiStage::StageExecContext& ctx) override;
+    void stepCohort(std::vector<multiStage::StageExecContext*> const& members,
+        std::vector<multiStage::StageStatus>& statuses) override;
+    void finish(multiStage::StageExecContext& ctx, multiStage::FinishReason reason) override;
+    void reset() override;
+    nlohmann::json diagnostics(rt::multiStage::RequestSlot const& slot) const override;
+    int64_t inputDemand(multiStage::RequestSlot const& slot, std::string const& input) const override;
+    std::string failureReason(multiStage::RequestSlot const& slot) const override;
+
+    //! The speaker names a request's `voice` may give, aliases aside.
+    std::vector<std::string> speakerNames() const;
+
+private:
+    //! Talker sampling defaults when the config leaves a knob at 0.
+    static constexpr float kTalkerTemperature = 0.9F;
+    static constexpr int32_t kTalkerTopK = 50;
+    static constexpr float kTalkerTopP = 1.0F;
+    //! Seed for talker codec-token sampling.
+    static constexpr uint64_t kTalkerSamplingSeed = 42;
+    //! The per-position speaker-codec sum stages one code per group on the stack.
+    static constexpr int32_t kMaxCodeGroups = 64;
+    //! Text rows fed per chunked re-prefill call (talker_text_in_chunk_n).
+    static constexpr int32_t kTextInChunkN = 4;
+
+    static std::string lowered(std::string value);
+
+    //! Every style field some layout reads, plain-text and pre-tokenized.
+    static constexpr std::array<std::string_view, 9> kStyleFields{"system_instruct", "system_instruct_ids", "instruct",
+        "instruct_ids", "ref_text", "ref_text_ids", "assistant_instruct", "language", "talker_language"};
 
     //! Talker configuration, read from the engine directory's config.json.
     struct TalkerConfig
@@ -199,6 +220,9 @@ private:
         int64_t cumulativeSeqLen{0}; //!< Rows written into mTalkerInputEmbeds so far.
         int32_t cursorToken{0};
         int32_t firstFrameOfCallIdx{0}; //!< Frame index of the first frame of the current call.
+        int32_t calls{0};               //!< Re-prefills run so far.
+        //! Reply tokens the prefill took; remainingTextTokens holds the ones after them.
+        int32_t firstChunkRows{0};
     };
 
     /*!
@@ -211,6 +235,8 @@ private:
      */
     struct Row
     {
+        //! Says the request's own text, read whole, rather than a backbone's reply.
+        bool speaksGivenText{false};
         rt::Tensor trailingView; //!< This member's slice of mTrailingRows.
         //! [talkerVocab], 1 for each codec token already in the repetition-penalty window.
         std::vector<uint8_t> seenTokens;
@@ -230,16 +256,24 @@ private:
         int32_t cpTopK{0};
         float cpTopP{0.0F};
         float repetitionPenalty{1.05F}; //!< Applied per row.
-        //! gTimer's talker generation total when the cohort's prefill ended. The timer accumulates
-        //! across requests, and finish() runs after the whole cohort, so the RTF is this member's
-        //! audio over the cohort's generation time.
+        //! gTimer's talker generation total when the cohort's prefill ended, and when this row finished. The
+        //! timer runs on across requests, and through the frames cohort-mates decode after this row finishes,
+        //! so the RTF is this member's audio over the generation time between the two.
         float generationMsAtStart{0.0F};
+        float generationMsAtEnd{0.0F};
+        bool generationEnded{false};
         float realTimeFactor{0.0F};
         float audioDurationSeconds{0.0F};
         bool ready{false};
         bool prepared{false};
         bool finished{false};
         bool hitEos{false};
+        //! Incremental segments: trailing rows already projected into this member's slice.
+        int32_t trailingProjected{0};
+        //! Incremental segments: tts_eos is in place, so the trailing rows are final.
+        bool trailingSettled{false};
+        //! Why its last step failed, for the response; empty otherwise.
+        std::string failure;
     };
 
     Row& rowFor(multiStage::StageExecContext const& ctx);
@@ -249,9 +283,42 @@ private:
 
     //! Prefill every member that prepare() staged, then sample each one's first codec token.
     void prefillCohort(std::vector<multiStage::StageExecContext*> const& members);
-    //! One codec frame for the whole cohort. A finished member keeps its engine row until every
-    //! row after it has finished too; nothing it produces is kept.
-    bool decodeCohortFrame(cudaStream_t stream);
+    //! Assemble one member's prefill rows from its bound inputs into its own slice.
+    void assemblePrefill(multiStage::StageExecContext& ctx);
+    //! True when this talker reads a reply that may still grow: one a backbone upstream is writing.
+    bool readsIncrementally() const noexcept
+    {
+        return mIncremental && !mSpeechOnly && mPrefillBuilder != PrefillBuilder::kTts;
+    }
+
+    //! Whether @p row reads its text as it grows: a member saying text the request gave reads it whole.
+    bool readsIncrementally(Row const& row) const noexcept
+    {
+        return readsIncrementally() && !row.speaksGivenText;
+    }
+    //! Incremental: bring each live member's text up to date, and prefill the cohort once every
+    //! member holds what its prefill reads. False while the cohort has to wait.
+    bool advanceIncremental(std::vector<multiStage::StageExecContext*> const& members,
+        std::vector<multiStage::StageStatus>& statuses, cudaStream_t stream);
+    //! Incremental segments: project the trailing rows the reply now covers, then tts_eos once it settles.
+    void extendTrailing(multiStage::StageExecContext& ctx, cudaStream_t stream);
+    //! Incremental chunked: queue the reply tokens that arrived since the last step for re-prefill.
+    void extendChunkText(multiStage::StageExecContext const& ctx);
+    //! The re-prefill's own sample starts the next call; settle what it means for @p row.
+    void afterReprefill(Row& row);
+    //! End @p row at the frames it has: the next re-prefill would pass the talker engine's input length.
+    void endAtInputLimit(Row& row);
+    //! Chunked: @p row's call ended and its lookahead was sampled, but the re-prefill that replaces it has
+    //! not run, so the next frame cannot be predicted yet.
+    bool reprefillAwaited(Row const& row) const noexcept;
+    //! Engine rows a cohort step covers. A finished member keeps its engine row until every row
+    //! after it has finished too; nothing it produces is kept.
+    int32_t cohortWidth() const noexcept;
+    //! Code-predict the frame whose first code each row last sampled, and keep the unfinished rows' codes.
+    bool predictFrame(cudaStream_t stream);
+    //! Feed the last predicted frame back through the talker and sample each row's next first code. Ends
+    //! rows on EOS or the frame budget; at a chunked call boundary the re-prefill's own sample replaces it.
+    bool advanceTalker(cudaStream_t stream);
     //! Whether @p row decodes under the sampling @p founder's cohort shares.
     static bool sharesSampling(Row const& founder, Row const& row);
     //! Throws naming the first member whose sampling differs from the cohort's founder.
@@ -285,6 +352,13 @@ private:
     std::string requestedSpeaker(multiStage::StageExecContext const& ctx) const;
 
     // ---- prefill layouts, defined in talkerPrefill.cpp ----
+
+    //! Async H2D of @p count INT32 values staged through row @p slot of the pinned [maxBatch, n]
+    //! @p staging. Cohort members prepare back to back with no sync between them, so each stages
+    //! through its own row; a row is reused only after the sync that ends the cohort's prefill.
+    //! @p device must already be shaped to hold them.
+    static void uploadThroughPinned(int32_t const* values, int64_t count, rt::Tensor& staging, int32_t slot,
+        rt::Tensor& device, cudaStream_t stream);
     bool buildSegmentsPrefill(rt::Tensor const* prefillEmbeds, rt::Tensor const* prefillHidden, int32_t prefillLen,
         int32_t speakerId, rt::Tensor& trailingTextHidden, int32_t& trailingCount, int64_t& outSeqLen,
         cudaStream_t stream);
@@ -331,10 +405,6 @@ private:
         rt::Tensor& outputLogits, rt::Tensor& outputHiddenStates, cudaStream_t stream);
     bool executeTalkerDecodingStep(rt::Tensor const& inputEmbeds, std::vector<int32_t> const& pastLengths,
         rt::Tensor& outputLogits, rt::Tensor& outputHiddenStates, cudaStream_t stream);
-    //! @p rowLengths gives each row's real length when the buffer still holds a padded prefill
-    //! window; the last real token, not the last padded slot, is what the code predictor reads.
-    bool extractTalkerLastHidden(rt::Tensor const& talkerHiddenStates, std::vector<int32_t> const& rowLengths,
-        rt::Tensor& outputLastHidden, cudaStream_t stream);
     bool computeResidualConnection(Row const& row, std::vector<int32_t> const& codes, int32_t generationStep,
         rt::Tensor& outputResidual, rt::Tensor const& codecHiddens, cudaStream_t stream);
 
@@ -347,12 +417,18 @@ private:
     //! Cap the frame count at what the talker KV cache can still hold past \p assembledRows.
     void setFrameBudget(Row& row, int64_t assembledRows, int32_t framesSoFar);
     void bindCodes(multiStage::StageExecContext& ctx, bool complete);
+    //! The talker generation time this thread's gTimer holds.
+    static float generationTotalMs();
+    //! With profiling on, mark the generation total on every cohort row that finished since the last mark.
+    void markGenerationEnds();
     //! Fold this request's overrides onto the deployment's sampling config.
     void applySampling(nlohmann::json const& overrides);
     //! applySampling(), then record the result as @p row's own.
     void takeSampling(Row& row, nlohmann::json const& overrides);
     //! Fold this request's voice-clone codes and style names onto the deployment's.
     void applyStyle(nlohmann::json const& style, multiStage::PortValue const* speakerCodes);
+    //! Warn, once per field, about style fields this stage's layout does not read.
+    void warnUnreadStyleFields(nlohmann::json const& style);
 
     bool usesChunkedText() const noexcept
     {
@@ -367,6 +443,8 @@ private:
     std::unique_ptr<chat_template::ChatTemplate> mChatTemplate;
     //! Render a conversation into token ids. Empty when this deployment cannot.
     std::vector<int32_t> renderConversation(std::string const& envelope) const;
+    //! @p text as the reply of an assistant turn with an empty prompt.
+    std::vector<int32_t> assistantTurnIds(std::string const& text) const;
     std::string mCodePredictorDir; //!< Code predictor engine directory.
     std::string mCodePredictorCheckpoint;
     std::string mCloneEncoderDir; //!< Reference encoders; empty unless the graph names them.
@@ -377,7 +455,8 @@ private:
     int32_t mMaxBatch{1};
     int32_t mMaxSeq{0};
     PrefillBuilder mPrefillBuilder{PrefillBuilder::kSegments};
-    bool mSpeechOnly{false}; //!< No backbone upstream, so this talker renders the conversation itself
+    bool mSpeechOnly{false};      //!< No backbone upstream, so this talker renders the conversation itself
+    bool mSpeaksGivenText{false}; //!< A request may bind text to say on 'speech' instead of using the backbone
 
     std::string mDefaultSpeaker;
     std::string mAssistantInstruct;
@@ -392,6 +471,9 @@ private:
     std::string mRequestInstruct;
     std::string mRequestLanguage;
     std::string mRequestTalkerLanguage;
+    //! Per kStyleFields entry, then for any other field: whether this stage warned about it already.
+    std::array<bool, kStyleFields.size()> mWarnedStyleFields{};
+    bool mWarnedUnknownStyleField{false};
     std::vector<int32_t> mSystemInstructIds;
     //! Reference-voice conditioning for the tts layout. The ids form arrives assistant-wrapped;
     //! applyStyle() wraps the plain-text form when a tokenizer is loaded.
@@ -544,23 +626,31 @@ private:
     rt::Tensor mSeenCodecTokensBuf;
     rt::Tensor mHostReuseKVCacheLengths;
     rt::Tensor mTalkerHiddenStatesBuffer;
-    rt::Tensor mTalkerLastHidden;
+    //! [maxBatch] device pointers to each cohort row's last hidden state, rewritten every frame.
+    std::vector<__half const*> mTalkerLastRows;
     rt::Tensor mResidualEmbedBuffer;
     //! [maxBatch, numCodesPerFrame, talkerHidden]. Rows 1..numRvqLayers-1 are written by the code
     //! predictor; rows 0 and numRvqLayers are looked up by the residual kernel.
     rt::Tensor mCodecHiddensBuffer;
 
     std::vector<Row> mRows;
+    //! The codes port value by batch slot, updated in place so a rebind per frame allocates nothing.
+    std::vector<multiStage::PortValue> mCodesValues;
     //! Batch slots of the cohort, index-aligned with the engine's rows. Frozen at prefill:
     //! the row number is the KV state index, so it cannot move when a member finishes.
     std::vector<int32_t> mCohortSlots;
     //! Set once the cohort's prefill has run; the frame loop owns every step after it.
     bool mCohortPrefilled{false};
-    //! Decode steps since the cohort's prefill: the index of the next frame the code predictor
-    //! runs, from which the talker's and the code predictor's random offsets follow.
+    //! Talker decode steps since the cohort's prefill; while mFramePending, the index of the frame the
+    //! code predictor runs next. The talker's and the code predictor's random offsets follow from it.
     int32_t mCohortStep{0};
+    //! Each row's next first code is sampled and the code predictor has not run on it yet.
+    bool mFramePending{false};
     //! Index into stepCohort()'s members of each one still speaking, reused every frame.
     std::vector<size_t> mLive;
+    bool mIncremental{false};
+    //! Per batch slot: how much of the streamed reply this member may read yet.
+    std::vector<TalkerTextFeed> mTextFeeds;
     //! The members a cohort's prefill covers, reused per cohort.
     std::vector<multiStage::StageExecContext*> mPrefillMembers;
 
@@ -573,7 +663,8 @@ private:
     ChunkStreamState mChunkStream;
 
     // Frame-loop state, indexed by engine row (mCohortSlots order).
-    //! The code predictor's codes for the current frame, one entry per engine row.
+    //! The code predictor's codes for the frame it last ran, one entry per engine row; the next
+    //! talker step feeds them back.
     std::vector<std::vector<int32_t>> mFrameCodes;
     rt::Tensor mCodeZero; //!< Pinned [maxBatch], the code_0 each engine row is handed this frame.
     //! Per-row lengths of the prefill most recently written into mTalkerHiddenStatesBuffer.

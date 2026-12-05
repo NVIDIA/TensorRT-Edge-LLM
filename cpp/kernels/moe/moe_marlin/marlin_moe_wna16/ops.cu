@@ -542,6 +542,7 @@ void marlin_mm(void const* A, void const* B, void* C, void* C_tmp, void* b_bias,
     int max_shared_mem = 0;
     cudaDeviceGetAttribute(&max_shared_mem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
     MARLIN_CHECK(max_shared_mem > 0, "Failed to get max shared memory");
+    int const opt_in_shared_mem = max_shared_mem;
 
     int major_capability, minor_capability;
     cudaDeviceGetAttribute(&major_capability, cudaDevAttrComputeCapabilityMajor, dev);
@@ -589,6 +590,14 @@ void marlin_mm(void const* A, void const* B, void* C, void* C_tmp, void* b_bias,
     if (exec_cfg.blocks_per_sm > 1)
         max_shared_mem = max_shared_mem / exec_cfg.blocks_per_sm - 1024;
 
+    // Blocks that share an output column wait on one another, which ends only once the whole grid is scheduled, and
+    // kernels of other streams can keep part of the grid off the device. With one block per output tile no column is
+    // shared and every block finishes on its own. Only the dense layout has a tile count known on the host.
+    if (num_experts == 1 && top_k == 1 && prob_n <= max_unsplit_n && prob_k <= max_unsplit_k)
+    {
+        blocks = std::min(blocks, div_ceil(prob_m, moe_block_size) * (prob_n / thread_n));
+    }
+
     int thread_k_blocks = thread_k / 16;
     int thread_n_blocks = thread_n / 16;
 
@@ -601,7 +610,9 @@ void marlin_mm(void const* A, void const* B, void* C, void* C_tmp, void* b_bias,
 
     MARLIN_CHECK_FMT(kernel != MarlinDefault, "Unsupported shapes: MNK = [%d, %d, %d]", prob_m, prob_n, prob_k);
 
-    cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, max_shared_mem);
+    // The limit is per kernel and process-wide: every launch sets the same opt-in maximum, because a limit lowered to
+    // this launch's size would refuse a concurrent launch of the same kernel that asked for more.
+    cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, opt_in_shared_mem);
     // clang-format off
   kernel<<<blocks, num_threads, max_shared_mem, stream>>>(
       A_ptr, B_ptr, C_ptr, C_tmp_ptr, bias_ptr, a_s_ptr, b_s_ptr, g_s_ptr, zp_ptr, g_idx_ptr,

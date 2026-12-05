@@ -631,6 +631,9 @@ def _infer_serialized_module_types(
                         or prefix + ".weight_scale_2" in keys):
                     continue
                 weight_name = prefix + ".weight"
+                if weight_name not in keys:
+                    # A row-sharded table, e.g. the Qwen4 n-gram embedding.
+                    weight_name = prefix + ".shard_0.weight"
                 if weight_name not in keys or store.dtype(weight_name) not in (
                         "F8_E4M3", "F8_E4M3FN"):
                     continue

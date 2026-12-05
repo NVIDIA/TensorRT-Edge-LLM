@@ -18,6 +18,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet
 
+from tensorrt_edgellm.checkpoint.model_types import canonical_config
+
 from . import contracts
 
 LLM_COMPONENTS = frozenset((
@@ -35,6 +37,7 @@ class BundleConfig:
     model_dir: str
     root: Dict[str, Any]
     root_model_type: str
+    raw_root_model_type: str = ""
 
     @classmethod
     def from_pretrained(cls, model_dir: str) -> "BundleConfig":
@@ -43,9 +46,13 @@ class BundleConfig:
 
         from ..models import registry as model_registry
 
+        raw_root_model_type = ""
         if isfile(join(model_dir, "config.json")):
             with open(join(model_dir, "config.json")) as config_file:
-                root = json.load(config_file)
+                raw_root = json.load(config_file)
+            if isinstance(raw_root.get("model_type"), str):
+                raw_root_model_type = raw_root["model_type"]
+            root = canonical_config(raw_root)
         else:
             # A Diffusers pipeline has a model index instead of a root config.
             with open(join(model_dir, "model_index.json")) as index_file:
@@ -74,7 +81,8 @@ class BundleConfig:
             root = prepare_root(model_dir, root)
         return cls(model_dir=model_dir,
                    root=root,
-                   root_model_type=root_model_type)
+                   root_model_type=root_model_type,
+                   raw_root_model_type=raw_root_model_type or root_model_type)
 
     @property
     def components(self) -> FrozenSet[contracts.Component]:

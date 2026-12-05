@@ -48,7 +48,7 @@ Per sample:
      ``thinker_embed = hidden_states[0]`` (= inputs_embeds) feed
      ``talker.hidden_projection`` / ``talker.text_projection`` to produce
      realistic Talker ``inputs_embeds`` (same data flow as
-     ``buildTalkerPrefillFromSegments`` in the C++ runtime).
+     ``TalkerRunner::buildSegmentsPrefill``).
   3. Talker(inputs_embeds=..., talker_input_ids=thinker_input_ids,
      attention_mask=...) -- Talker quantizers observe activations.
 
@@ -656,8 +656,8 @@ def _calib_full_multimodal(model, calib_dataset,
     observe-only mode (collecting amax statistics; no QDQ applied), so the
     Thinker forward returns true FP16 hidden states.  Those hidden states
     are projected through Talker's text/hidden projection MLPs (the actual
-    runtime data flow handled by ``buildTalkerPrefillFromSegments`` in
-    ``qwen3OmniTTSRuntime``), giving Talker quantizers the same input
+    runtime data flow handled by ``TalkerRunner::buildSegmentsPrefill`` in
+    ``multistage_inference``), giving Talker quantizers the same input
     distribution they will see at inference.
 
     Args:
@@ -666,8 +666,9 @@ def _calib_full_multimodal(model, calib_dataset,
             :func:`_build_multimodal_calib_dataset`.
         accept_hidden_layer: Which Thinker layer feeds Talker's
             ``hidden_projection`` for multimodal token positions.  Must be
-            the same value the C++ runtime reads from talker config
-            (``mTalkerConfig.acceptHiddenLayer``) and the same value the
+            the thinker stage's ``accept_hidden_layer`` in
+            ``multistage_config.json`` (the builder takes it from
+            ``talker_config.accept_hidden_layer``) and the same value the
             Thinker ONNX export emits at ``last_pre_norm_hidden_states``.
     """
     device = next(model.parameters()).device

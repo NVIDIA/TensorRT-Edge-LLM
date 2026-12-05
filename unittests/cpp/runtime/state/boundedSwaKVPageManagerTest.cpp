@@ -17,9 +17,12 @@
 
 #include "runtime/state/boundedSwaKVPageManager.h"
 
+#include "common/checkMacros.h"
 #include "common/pagedKvTypes.h"
 #include "common/tensor.h"
 #include "runtime/hybridCacheManager.h"
+#include "runtime/managedKVCacheRequest.h"
+#include "runtime/state/decodingInferenceContext.h"
 #include "runtime/state/kvPageTable.h"
 
 #include <gtest/gtest.h>
@@ -30,6 +33,7 @@
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -44,10 +48,10 @@ constexpr int32_t kMAX_BATCH{3};
 constexpr int32_t kMAX_SEQUENCE_LENGTH{2048};
 constexpr int32_t kDEFAULT_WINDOW_SIZE{kTOKENS_PER_PAGE + 1};
 
-HybridCacheManager::Config makeCacheConfig(int32_t windowSize)
+HybridCacheManager::Config makeCacheConfig(int32_t windowSize, int32_t maxAppendTokens = 1, int32_t publicationLag = 0)
 {
     int64_t const fullPages = computeMinimumKvPoolPages(kMAX_BATCH, kMAX_SEQUENCE_LENGTH);
-    int64_t const swaPages = computeMinimumSwaPoolPages(kMAX_BATCH, windowSize);
+    int64_t const swaPages = computeMinimumSwaPoolPages(kMAX_BATCH, windowSize, maxAppendTokens, publicationLag);
     KVCacheManager::Config kvConfig{
         /*.numAttentionLayers=*/2,
         /*.maxBatchSize=*/kMAX_BATCH,
@@ -61,8 +65,10 @@ HybridCacheManager::Config makeCacheConfig(int32_t windowSize)
         /*.numPages=*/static_cast<int32_t>(fullPages),
         /*.numSwaPages=*/static_cast<int32_t>(swaPages),
         /*.useBoundedSwaKVCache=*/true,
+        /*.maxAppendTokens=*/maxAppendTokens,
+        /*.publicationLag=*/publicationLag,
     };
-    MambaCacheManager::Config mambaConfig{
+    RecurrentCommitPolicy::Config recurrentConfig{
         /*.numRecurrentLayers=*/1,
         /*.maxBatchSize=*/kMAX_BATCH,
         /*.recurrentStateNumHeads=*/1,
@@ -72,13 +78,10 @@ HybridCacheManager::Config makeCacheConfig(int32_t windowSize)
         /*.convKernel=*/2,
     };
     return HybridCacheManager::Config{
-        /*.layerTypes=*/{
-            HybridCacheManager::LayerType::kAttention,
-            HybridCacheManager::LayerType::kAttention,
-            HybridCacheManager::LayerType::kMamba,
-        },
+        /*.layerIsAttention=*/{true, true, false},
+        /*.layerIsRecurrent=*/{},
         /*.kvConfig=*/std::move(kvConfig),
-        /*.mambaConfig=*/std::move(mambaConfig),
+        /*.recurrentConfig=*/std::move(recurrentConfig),
         /*.maxBatchSize=*/kMAX_BATCH,
     };
 }
@@ -130,10 +133,11 @@ protected:
 
     void initialize(int32_t windowSize,
         BoundedSwaKVPageManager::StreamSynchronizer synchronizer = BoundedSwaKVPageManager::StreamSynchronizer{},
-        bool externalPageOwnership = false)
+        bool externalPageOwnership = false, int32_t maxAppendTokens = 1, int32_t publicationLag = 0)
     {
         mWindowSize = windowSize;
-        mCache = std::make_unique<HybridCacheManager>(makeCacheConfig(windowSize), mStream);
+        mCache = std::make_unique<HybridCacheManager>(
+            makeCacheConfig(windowSize, maxAppendTokens, publicationLag), mStream);
         KVCacheManager const& kvCache = mCache->getKVCacheManager();
         mBasePageTable = std::make_unique<KVPageTable>(
             kMAX_BATCH, computeMaxPagesPerSeq(kMAX_SEQUENCE_LENGTH), kvCache.numPages());
@@ -187,6 +191,64 @@ protected:
         ASSERT_EQ(mManager->preparePrefill(request, effectiveInputLengths), SwaKVCacheStatus::kOk);
         ASSERT_EQ(cudaStreamSynchronize(mStream), cudaSuccess);
         ASSERT_EQ(mManager->completePrefill(request), SwaKVCacheStatus::kOk);
+    }
+
+    std::vector<uint16_t> tokenMarkers(int32_t begin, int32_t end, int32_t tag)
+    {
+        std::vector<uint16_t> result;
+        for (int32_t token = begin; token < end; ++token)
+        {
+            for (int32_t plane = 0; plane < 2; ++plane)
+            {
+                result.insert(result.end(), 8, static_cast<uint16_t>(tag + 2 * token + plane));
+            }
+        }
+        return result;
+    }
+
+    void writeTokens(int32_t slot, int32_t begin, int32_t end, int32_t tag)
+    {
+        Tensor& pool = mCache->getKVCacheManager().getCombinedKVCache(1);
+        std::vector<uint16_t> host(static_cast<size_t>(pool.getShape().volume()));
+        CUDA_CHECK(cudaStreamSynchronize(mStream));
+        CUDA_CHECK(cudaMemcpy(host.data(), pool.rawPointer(), host.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost));
+        for (int32_t token = begin; token < end; ++token)
+        {
+            for (int32_t plane = 0; plane < 2; ++plane)
+            {
+                int32_t const page
+                    = mSwaPageTable->hostRow(slot)[plane * mSwaPageTable->maxPagesPerSeq() + token / kTOKENS_PER_PAGE];
+                ELLM_CHECK(page >= 0, "Test token must have a resident page");
+                size_t const offset = (static_cast<size_t>(page) * kTOKENS_PER_PAGE + token % kTOKENS_PER_PAGE) * 8;
+                std::fill_n(host.begin() + offset, 8, static_cast<uint16_t>(tag + 2 * token + plane));
+            }
+        }
+        CUDA_CHECK(cudaMemcpy(pool.rawPointer(), host.data(), host.size() * sizeof(uint16_t), cudaMemcpyHostToDevice));
+    }
+
+    std::vector<uint16_t> readTokens(int32_t slot, int32_t begin, int32_t end)
+    {
+        Tensor const& pool = mCache->getKVCacheManager().getCombinedKVCache(1);
+        Tensor const& table = mSwaPageTable->kernelView();
+        std::vector<uint16_t> host(static_cast<size_t>(pool.getShape().volume()));
+        std::vector<int32_t> pages(static_cast<size_t>(table.getShape().volume()));
+        CUDA_CHECK(cudaStreamSynchronize(mStream));
+        CUDA_CHECK(cudaMemcpy(host.data(), pool.rawPointer(), host.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(
+            cudaMemcpy(pages.data(), table.rawPointer(), pages.size() * sizeof(int32_t), cudaMemcpyDeviceToHost));
+        std::vector<uint16_t> result;
+        for (int32_t token = begin; token < end; ++token)
+        {
+            for (int32_t plane = 0; plane < 2; ++plane)
+            {
+                int32_t const page
+                    = pages[(2 * slot + plane) * mSwaPageTable->maxPagesPerSeq() + token / kTOKENS_PER_PAGE];
+                ELLM_CHECK(page >= 0, "Observed token must have a resident device page");
+                size_t const offset = (static_cast<size_t>(page) * kTOKENS_PER_PAGE + token % kTOKENS_PER_PAGE) * 8;
+                result.insert(result.end(), host.begin() + offset, host.begin() + offset + 8);
+            }
+        }
+        return result;
     }
 
     cudaStream_t mStream{};
@@ -329,6 +391,142 @@ TEST_F(BoundedSwaKVPageManagerTest, DecodeStepAdvancesEachSlotByItsPendingTokenC
     EXPECT_EQ(mManager->finish(request), SwaKVCacheStatus::kOk);
 }
 
+TEST_F(BoundedSwaKVPageManagerTest, PartialAcceptancePreservesPayloadAcrossPageRecycling)
+{
+    // Given distinct resident K/V and proposals crossing a page boundary, when only a prefix is accepted and the
+    // window advances, then retained and accepted bytes survive, rejected-only pages are reclaimed, and reuse is safe.
+    releaseResources();
+    initialize(/*windowSize=*/512, {}, false, /*maxAppendTokens=*/4, /*publicationLag=*/1);
+    std::vector<int32_t> const inputLengths{1023, 1022};
+    auto request = begin(inputLengths);
+    completePrefill(request, inputLengths);
+    std::vector<std::unordered_map<PageId, int32_t>> pageHistory(2);
+    std::vector<bool> recycled(2, false);
+    auto recordMappings = [&] {
+        for (int32_t slot = 0; slot < 2; ++slot)
+        {
+            for (int32_t logical : mappedLogicalPages(*mSwaPageTable, slot))
+            {
+                PageId const page = mSwaPageTable->hostRow(slot)[logical];
+                auto const previous = pageHistory[slot].find(page);
+                if (previous != pageHistory[slot].end() && previous->second != logical)
+                {
+                    recycled[slot] = true;
+                }
+                pageHistory[slot][page] = logical;
+            }
+        }
+    };
+    recordMappings();
+    for (int32_t slot = 0; slot < 2; ++slot)
+    {
+        writeTokens(slot, 256, inputLengths[slot], 1000 + slot * 5000);
+    }
+
+    ASSERT_EQ(mManager->prepareDecodeStep(request, 4), SwaKVCacheStatus::kOk);
+    recordMappings();
+    for (int32_t slot = 0; slot < 2; ++slot)
+    {
+        writeTokens(slot, inputLengths[slot], inputLengths[slot] + 4, 16000 + slot * 5000);
+    }
+    ASSERT_EQ(mManager->completeDecodeStep(request, {{1024, 1023}, {1025, 1025}}), SwaKVCacheStatus::kOk);
+    EXPECT_EQ(mappedLogicalPages(*mSwaPageTable, 0), (std::vector<int32_t>{2, 3, 4, 5, 6, 7}));
+    EXPECT_EQ(mappedLogicalPages(*mSwaPageTable, 1), (std::vector<int32_t>{3, 4, 5, 6, 7, 8}));
+
+    std::vector<int32_t> endpoints{1024, 1025};
+    for (int32_t round = 0; round < 96; ++round)
+    {
+        ASSERT_EQ(mManager->prepareDecodeStep(request, 4), SwaKVCacheStatus::kOk);
+        recordMappings();
+        for (int32_t slot = 0; slot < 2; ++slot)
+        {
+            writeTokens(slot, endpoints[slot], endpoints[slot] + 4, 30000 + slot * 5000);
+            endpoints[slot] += 4;
+        }
+        ASSERT_EQ(
+            mManager->completeDecodeStep(request, {{endpoints[0], endpoints[0] - 1}, {endpoints[1], endpoints[1] - 1}}),
+            SwaKVCacheStatus::kOk);
+    }
+    for (int32_t slot = 0; slot < 2; ++slot)
+    {
+        EXPECT_TRUE(recycled[slot]);
+        auto expected = tokenMarkers(896, inputLengths[slot], 1000 + slot * 5000);
+        auto const accepted = tokenMarkers(inputLengths[slot], 1024 + slot, 16000 + slot * 5000);
+        auto const subsequent = tokenMarkers(1024 + slot, endpoints[slot], 30000 + slot * 5000);
+        expected.insert(expected.end(), accepted.begin(), accepted.end());
+        expected.insert(expected.end(), subsequent.begin(), subsequent.end());
+        EXPECT_EQ(readTokens(slot, 896, endpoints[slot]), expected);
+    }
+    EXPECT_EQ(mManager->finish(request), SwaKVCacheStatus::kOk);
+}
+
+TEST_F(BoundedSwaKVPageManagerTest, ManagedCompletionPreservesLaggingAndFinishedRows)
+{
+    // Given rows with a lookahead, a lagging common frontier, and an already finished row, when managed speculative
+    // completion crosses a page boundary, then needed K/V survives and the finished row never advances.
+    releaseResources();
+    initialize(/*windowSize=*/512, {}, false, /*maxAppendTokens=*/4, /*publicationLag=*/1);
+    DecodingInferenceContext context;
+    context.stream = mStream;
+    context.activeBatchSize = 3;
+    context.rawBatchedInputIds.assign(3, std::vector<int32_t>(1023, 7));
+    context.residentRefs = {{2, 1}, {0, 1}, {1, 1}};
+    context.finishedStates = {0, 0, 1};
+    context.currentGenerateLengths = {1, 1, 1};
+    context.pendingTokens = {1, 1, 1};
+    context.committedLengths = {1023, 1023, 1023};
+    DecodingKvHeadroom const headroom{4, 0};
+    auto request = ManagedKVCacheRequest::begin(nullptr, mManager.get(), LLMGenerationRequest{}, context,
+        /*speculativeRequest=*/true, headroom, DecodingTokenStateContract::kCommittedPlusLookahead,
+        ContextCacheCommitPolicy::kIncludingGeneratedTokens);
+    ASSERT_TRUE(request.has_value());
+    ASSERT_TRUE(request->prepareSwaPrefill({1023, 1023, 1023}));
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        writeTokens(context.residentRefs[row].slot, 256, 1023, 1000 + row * 5000);
+    }
+    ASSERT_TRUE(request->completePrefill(context, {}));
+    ASSERT_TRUE(request->prepareDecodeStep(context, headroom, headroom));
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        writeTokens(context.residentRefs[row].slot, 1023, 1027, 16000 + row * 5000);
+    }
+    context.committedLengths = {1024, 1024, 1027};
+    context.currentGenerateLengths = {1, 2, 4};
+    ASSERT_TRUE(request->completeDecodeStep(context, {1024, 1023, 1023}));
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        EXPECT_EQ(mappedLogicalPages(*mSwaPageTable, context.residentRefs[row].slot),
+            (std::vector<int32_t>{2, 3, 4, 5, 6, 7}));
+    }
+
+    ASSERT_TRUE(request->prepareDecodeStep(context, headroom, headroom));
+    for (int32_t row = 0; row < 2; ++row)
+    {
+        writeTokens(context.residentRefs[row].slot, 1024, 1028, 30000 + row * 5000);
+    }
+    context.committedLengths = {1026, 1025, 1027};
+    context.currentGenerateLengths = {4, 3, 8};
+    ASSERT_TRUE(request->completeDecodeStep(context, {}));
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        int32_t const slot = context.residentRefs[row].slot;
+        auto expected = tokenMarkers(384, 1023, 1000 + row * 5000);
+        int32_t const endpoint = row < 2 ? context.committedLengths[row] : 1023;
+        if (row < 2)
+        {
+            auto const accepted = tokenMarkers(1023, 1024, 16000 + row * 5000);
+            auto const subsequent = tokenMarkers(1024, endpoint, 30000 + row * 5000);
+            expected.insert(expected.end(), accepted.begin(), accepted.end());
+            expected.insert(expected.end(), subsequent.begin(), subsequent.end());
+        }
+        EXPECT_EQ(readTokens(slot, 384, endpoint), expected);
+        EXPECT_EQ(mappedLogicalPages(*mSwaPageTable, slot),
+            row < 2 ? (std::vector<int32_t>{3, 4, 5, 6, 7, 8}) : (std::vector<int32_t>{2, 3, 4, 5, 6, 7}));
+    }
+    EXPECT_TRUE(request->finish());
+}
+
 TEST_F(BoundedSwaKVPageManagerTest, SeededReplayReplacesAndRetiresSharedPagesAfterCompletion)
 {
     releaseResources();
@@ -456,8 +654,8 @@ TEST_F(BoundedSwaKVPageManagerTest, CompactionPreservesResidentRowsAndReleasesDr
     std::vector<int32_t> const oldRow0(mSwaPageTable->hostRow(0), mSwaPageTable->hostRow(0) + rowWidth);
     std::vector<int32_t> const oldRow1(mSwaPageTable->hostRow(1), mSwaPageTable->hostRow(1) + rowWidth);
     std::vector<int32_t> const oldRow2(mSwaPageTable->hostRow(2), mSwaPageTable->hostRow(2) + rowWidth);
-    Tensor& recurrent = mCache->getMambaCacheManager().getRecurrentState(0);
-    Tensor& convolution = mCache->getMambaCacheManager().getConvState(0);
+    Tensor& recurrent = mCache->getRecurrentState(/*absLayerIdx=*/2);
+    Tensor& convolution = mCache->getConvState(/*absLayerIdx=*/2);
     size_t const recurrentSlotBytes = static_cast<size_t>(recurrent.getShape().volume() / kMAX_BATCH) * sizeof(half);
     size_t const convolutionSlotBytes
         = static_cast<size_t>(convolution.getShape().volume() / kMAX_BATCH) * sizeof(half);

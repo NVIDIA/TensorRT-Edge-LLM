@@ -21,7 +21,9 @@
 #include "common/pagedKvTypes.h"
 #include "common/tensor.h"
 #include "runtime/hybridCacheManager.h"
+#include "runtime/state/boundedSwaKVPageManager.h"
 #include "runtime/state/kvPageTable.h"
+#include "runtime/state/sharedResources.h"
 
 #include <gtest/gtest.h>
 
@@ -70,8 +72,14 @@ LLMEngineConfig makeAttentionConfig(char const* modelType, int32_t layers)
     ELLM_CHECK(minimumActivePages <= kMAX_KV_POOL_PAGES, "Test KV pool page count must fit int32.");
     config.kvPoolPages = static_cast<int32_t>(minimumActivePages);
     config.kvCacheDtype = DataType::kHALF;
-    config.layerTypes.assign(static_cast<size_t>(layers), HybridCacheManager::LayerType::kAttention);
     config.kvLayerConfigs.assign(static_cast<size_t>(layers), KVLayerConfig{config.numKVHeads, config.headDim});
+    for (int32_t i = 0; i < layers; ++i)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = i;
+        spec.kv = config.kvLayerConfigs[i];
+        config.layers.push_back(std::move(spec));
+    }
     return config;
 }
 
@@ -97,9 +105,9 @@ HybridCacheManager::Config makeCacheConfig(LLMEngineConfig const& engine)
 {
     KVCacheManager::Config kvConfig{engine.numAttentionLayers, engine.maxSupportedBatchSize, engine.maxKVCacheCapacity,
         engine.kvLayerConfigs, engine.kvCacheDtype, engine.kvPoolPages};
-    MambaCacheManager::Config mambaConfig{/*.numRecurrentLayers=*/0, engine.maxSupportedBatchSize};
-    return HybridCacheManager::Config{
-        engine.layerTypes, std::move(kvConfig), std::move(mambaConfig), engine.maxSupportedBatchSize};
+    RecurrentCommitPolicy::Config recurrentConfig{/*.numRecurrentLayers=*/0, engine.maxSupportedBatchSize};
+    return HybridCacheManager::Config{std::vector<bool>(engine.numAttentionLayers, true), /*.layerIsRecurrent=*/{},
+        std::move(kvConfig), std::move(recurrentConfig), engine.maxSupportedBatchSize};
 }
 
 class ContextCacheSpecCoordinatorTests : public ::testing::Test
@@ -792,6 +800,121 @@ TEST_F(ContextCacheGemma4MtpCoordinatorTests, PrefillUsesCommittedBaseBoundaryWi
     int32_t lookahead = 9001;
     std::vector<ContextCacheSequenceAdvance> advances{ContextCacheSequenceAdvance{&lookahead, 1, kInputLength}};
     EXPECT_EQ(mCoordinator->finalizePrefillPublication(request.request, advances), ContextCacheCoordinatorStatus::kOk);
+}
+
+TEST_F(ContextCacheGemma4MtpCoordinatorTests, BoundedPrefixReusePreservesCurrentMappedKVAcrossPrefillSchedules)
+{
+    // Given a bounded shared-MTP prefix published through the real coordinator,
+    // when its continuation returns, then admission selects a shorter executable suffix
+    // and retained K/V bytes remain readable through the current SWA table.
+    for (std::vector<int32_t> const& endpoints : {std::vector<int32_t>{384}, std::vector<int32_t>{128, 384}})
+    {
+        SCOPED_TRACE(endpoints.size());
+        DeploymentConfig deployment = mDeployment;
+        for (LLMEngineConfig* cfg : {&deployment.base, &*deployment.draft})
+        {
+            cfg->maxKVCacheCapacity = 4096;
+            cfg->kvPoolPages = 64;
+            cfg->numSwaPages = 22;
+            cfg->maxSpecVerifyTokens = 5;
+            cfg->maxPhysicalTokens = 1024;
+            cfg->maxNumSequences = 2;
+            cfg->recurrentPoolRows = 2;
+            cfg->ropeConfig.type = RopeType::kNoRope;
+        }
+        deployment.base.kvLayerConfigs[1].kvCacheCapacity = 129;
+        deployment.base.kvLayerConfigs[2].kvCacheCapacity = 129;
+        deployment.draft->kvLayerConfigs[0].kvCacheCapacity = 129;
+        deployment.specConfig->maxVerifyTokens = 5;
+        deployment.specConfig->maxDraftTokens = 4;
+        auto resources = SharedResources::createForSpecDecode(deployment, 2, {}, mStream);
+        HybridCacheManager& cache = *resources->cacheManagers[0];
+        KVPageTable& fullTable = *resources->kvPageTables[0];
+        KVPageTable& swaTable = *resources->getSwaKVPageTable(0);
+        ContextCacheCoordinator coordinator(ContextCacheConfig{true, 16}, deployment,
+            validateContextCacheDeployment(deployment), {cache, fullTable, nullptr, nullptr, &swaTable}, mStream);
+        BoundedSwaKVPageManager manager(cache, fullTable, swaTable, mStream, {}, true);
+
+        auto admit = [&](int32_t length) {
+            ContextCacheBatchAdmission admission;
+            admission.speculativeRequest = true;
+            admission.sequences.push_back({makeTokens(length), {}, {}, ResidentRef{0, 1}});
+            auto result = coordinator.beginRequest(admission, DecodingKvHeadroom{5, 0}, mStream);
+            ELLM_CHECK(result.status == ContextCacheCoordinatorStatus::kOk && result.admission.has_value(),
+                "Bounded shared-MTP test admission failed");
+            return std::move(*result.admission);
+        };
+        auto producer = admit(384);
+        auto producerSwa = manager.beginRequest(std::move(producer.swaStates), mStream);
+        ELLM_CHECK(producerSwa.request.has_value(), "Missing bounded producer request");
+        BoundedSwaKVPageManager::ExternalPageLifecycle const lifecycle{[&](int32_t slot, PageId page) {
+                                                                           return coordinator.isExternallyOwnedSwaPage(
+                                                                               producer.request, slot, page);
+                                                                       },
+            [&](int32_t slot, PageId page) { return coordinator.replaceSwaPage(producer.request, slot, page); }};
+        ELLM_CHECK(coordinator.preparePrefill(producer.request) == ContextCacheCoordinatorStatus::kOk,
+            "Producer prefill preparation failed");
+        Tensor& pool = cache.getKVCacheManager().getCombinedKVCache(1);
+        size_t constexpr kPAGE_BYTES = kTOKENS_PER_PAGE * 8 * sizeof(uint16_t);
+        auto* const poolBytes = static_cast<uint8_t*>(pool.rawPointer());
+        for (int32_t endpoint : endpoints)
+        {
+            manager.preparePrefill(*producerSwa.request, {endpoint}, lifecycle);
+            int32_t const* row = swaTable.hostRow(0);
+            for (int32_t logicalPage = 0; logicalPage < endpoint / kTOKENS_PER_PAGE; ++logicalPage)
+            {
+                for (int32_t plane = 0; plane < 2; ++plane)
+                {
+                    int32_t const page = row[plane * swaTable.maxPagesPerSeq() + logicalPage];
+                    ELLM_CHECK(page >= 0, "Producer lost a retained page before writing its marker");
+                    CUDA_CHECK(cudaMemsetAsync(
+                        poolBytes + page * kPAGE_BYTES, 17 + 2 * logicalPage + plane, kPAGE_BYTES, mStream));
+                }
+            }
+            CUDA_CHECK(cudaStreamSynchronize(mStream));
+            manager.completePrefill(*producerSwa.request, lifecycle);
+        }
+        int32_t lookahead = 9001;
+        std::vector<ContextCacheSequenceAdvance> advances{{&lookahead, 1, 384}};
+        std::vector<int32_t> commonLengths{384};
+        auto const producerWindow = manager.states(*producerSwa.request);
+        ELLM_CHECK(coordinator.finalizePrefillPublication(producer.request, advances, &commonLengths, &producerWindow)
+                == ContextCacheCoordinatorStatus::kOk,
+            "Producer prefix publication failed");
+        manager.finish(*producerSwa.request);
+        coordinator.finish(producer.request);
+
+        auto consumer = admit(401);
+        EXPECT_EQ(401 - consumer.prefillStarts.front(), 17);
+        auto consumerSwa = manager.beginRequest(std::move(consumer.swaStates), mStream);
+        ELLM_CHECK(consumerSwa.request.has_value(), "Missing bounded consumer request");
+        coordinator.preparePrefill(consumer.request);
+        manager.preparePrefill(*consumerSwa.request, {401});
+        Tensor observed(
+            {static_cast<int64_t>(6 * kPAGE_BYTES)}, DeviceType::kCPU, DataType::kINT8, "retainedKvMarkers");
+        std::vector<uint8_t> expected;
+        expected.reserve(6 * kPAGE_BYTES);
+        auto* const observedBytes = static_cast<uint8_t*>(observed.rawPointer());
+        int32_t const* currentRow = swaTable.hostRow(0);
+        for (int32_t logicalPage = 0; logicalPage < 3; ++logicalPage)
+        {
+            for (int32_t plane = 0; plane < 2; ++plane)
+            {
+                int32_t const page = currentRow[plane * swaTable.maxPagesPerSeq() + logicalPage];
+                ELLM_CHECK(page >= 0, "Continuation lost a retained page needed by its suffix");
+                size_t const offset = expected.size();
+                expected.insert(expected.end(), kPAGE_BYTES, static_cast<uint8_t>(17 + 2 * logicalPage + plane));
+                CUDA_CHECK(cudaMemcpyAsync(observedBytes + offset, poolBytes + page * kPAGE_BYTES, kPAGE_BYTES,
+                    cudaMemcpyDeviceToHost, mStream));
+            }
+        }
+        CUDA_CHECK(cudaStreamSynchronize(mStream));
+        EXPECT_EQ(std::vector<uint8_t>(observedBytes, observedBytes + expected.size()), expected);
+        manager.completePrefill(*consumerSwa.request);
+        manager.finish(*consumerSwa.request);
+        coordinator.finish(consumer.request);
+        coordinator.shutdown();
+    }
 }
 
 TEST_F(ContextCacheGemma4MtpCoordinatorTests, DecodeUsesCommittedBaseBoundaryWithoutAssistantStateLengths)

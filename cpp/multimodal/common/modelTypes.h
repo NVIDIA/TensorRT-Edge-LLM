@@ -29,6 +29,7 @@ enum class ModelType
 {
     QWEN2_VL,                      //!< Qwen2-VL model
     QWEN2_5_VL,                    //!< Qwen2.5-VL model
+    LFM3_VL,                       //!< LFM3-VL hybrid vision encoder
     QWEN3_VL,                      //!< Qwen3-VL model
     QWEN3_5,                       //!< Qwen3.5 model
     QWEN3_OMNI_AUDIO_ENCODER,      //!< Qwen3-Omni audio encoder (3-stage CNN, 4x downsample)
@@ -58,6 +59,8 @@ inline ModelType stringToModelType(std::string const& modelTypeStr)
         return ModelType::QWEN2_VL;
     if (modelTypeStr == "qwen2_5_vl" || modelTypeStr == "qwen2_5_vl_vision")
         return ModelType::QWEN2_5_VL;
+    if (modelTypeStr == "lfm3_vl" || modelTypeStr == "lfm3_vl_vision")
+        return ModelType::LFM3_VL;
     if (modelTypeStr == "qwen3_vl" || modelTypeStr == "qwen3_vl_vision")
         return ModelType::QWEN3_VL;
     if (modelTypeStr == "qwen3_5" || modelTypeStr == "qwen3_5_vision")

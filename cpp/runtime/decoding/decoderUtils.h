@@ -73,18 +73,27 @@ struct ForcedPathInfo
 //! appendAcceptedTokens has filled the host rows.
 bool acceptedPositionIsForced(ForcedPathInfo const& info, int32_t slot, int32_t k, int32_t maxAcceptDepth);
 
+//! @brief The valid node counts of a DDTree verify tree, which can keep fewer nodes than its capacity.
+struct ValidTreeCounts
+{
+    Tensor const* deviceCounts; //!< [activeBatch] valid nodes of the drafted tree per slot, root included.
+    Tensor* hostCounts;         //!< Pinned [maxBatch] mirror, filled by appendAcceptedTokens.
+};
+
 //! @brief Copy accepted tokens from device buffers into the host-side context token lists.
 //! The caller must commit the same accept lengths to persistent base state before calling this function.
 //! On return, hostAcceptLengths holds the number of tokens actually appended per slot.
 //! forcedAcceptanceLength includes the target bonus; -1 keeps natural acceptance accounting.
-//! proposedDraftsExact is false when proposedDraftsPerRound is a verify-tree capacity rather than valid proposals.
+//! validTreeCounts, when given, is read back under the same synchronization and charges each slot its valid nodes
+//! minus the root as proposed drafts instead of proposedDraftsPerRound or perSlotProposedDrafts. Tree decoders pass
+//! the drafted tree's counts, so a grafting round proposes the plain round's drafts.
 //! forcedPath, when given, has its host rows filled under the same synchronization; the forced tokens on each
 //! slot's path are then neither drafts nor bonus.
 void appendAcceptedTokens(DecodingInferenceContext& context, Tensor& hostAcceptLengths, Tensor& hostAcceptedTokenIds,
     Tensor const& deviceAcceptLength, Tensor const& deviceAcceptedTokenIds, int32_t maxAcceptDepth,
     tokenizer::Tokenizer const& tokenizer, cudaStream_t stream, int32_t proposedDraftsPerRound = 0,
     int32_t const* perSlotProposedDrafts = nullptr, int32_t forcedAcceptanceLength = -1,
-    bool proposedDraftsExact = true, ForcedPathInfo const* forcedPath = nullptr);
+    ValidTreeCounts const* validTreeCounts = nullptr, ForcedPathInfo const* forcedPath = nullptr);
 
 //! @brief Return the forced length including the target bonus, or -1 for natural acceptance.
 int32_t forcedAcceptanceLength(DecodingRuntimeContext const& runtime, DecodingInferenceContext const& context);
@@ -129,6 +138,17 @@ void prepareSpecRaggedBindings(DecodingRuntimeContext& runtime, LLMEngineConfig 
     Tensor const& attentionPositions, Tensor const& committedPastLengths, Tensor const* validCounts,
     Tensor const& selectedTokenIndices, int32_t selectedRows, std::vector<ResidentRef> const* residentRefs,
     int32_t batchSize, int32_t queryWidth, InferenceDims const& dims, cudaStream_t stream);
+
+//! Bind settled history and actual physical query width before speculative execution.
+void prepareSpecCacheBindings(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& cfg,
+    int32_t kvCacheIndex, Tensor const& attentionPositions, Tensor const& committedPastLengths,
+    Tensor const* validCounts, std::vector<ResidentRef> const* residentRefs, int32_t batchSize, int32_t queryWidth,
+    ExecutionPhase phase, cudaStream_t stream);
+
+//! Shared assistants read target history H with query H-1 and never append to the target cache.
+void prepareSharedTargetCacheBindings(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& targetConfig,
+    std::vector<int32_t> const& committedLengths, std::vector<ResidentRef> const& residents, int32_t batchSize,
+    RaggedExecutionBatch& metadata, cudaStream_t stream);
 
 //! @param heldBackTokens Positions at the end of each row's prefill this pass leaves out. A row seated into a
 //!        running batch (DecodingStrategy::seatRow) holds its last prompt position back for the next decode step's

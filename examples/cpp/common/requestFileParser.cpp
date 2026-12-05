@@ -24,6 +24,7 @@
 #include <tensorrt_edgellm/runtime/audioLoader.h>
 #include <tensorrt_edgellm/runtime/audioUtils.h>
 #include <tensorrt_edgellm/runtime/decoding/guidedDecoder.h>
+#include <tensorrt_edgellm/runtime/decoding/penalty.h>
 #include <tensorrt_edgellm/runtime/imageUtils.h>
 #include <tensorrt_edgellm/sampler/sampling.h> // kMaxLogprobsK
 
@@ -78,6 +79,24 @@ std::unordered_map<int32_t, float> parseLogitBias(Json const& logitBiasJson, std
         logitBias[static_cast<int32_t>(tokenIdLong)] = bias;
     }
     return logitBias;
+}
+
+//! The penalties @p owner sets, each falling back to @p defaults, checked against the ranges the runtime accepts.
+PenaltyParams parsePenalties(Json const& owner, PenaltyParams const& defaults, std::string const& where)
+{
+    auto const read = [&](char const* key, float fallback) {
+        if (!owner.contains(key) || owner[key].is_null())
+        {
+            return fallback;
+        }
+        check::check(owner[key].is_number(), where + ": " + key + " must be numeric");
+        return owner[key].get<float>();
+    };
+    PenaltyParams const params{read("presence_penalty", defaults.presence),
+        read("frequency_penalty", defaults.frequency), read("repetition_penalty", defaults.repetition)};
+    std::string reason;
+    check::check(rt::validatePenaltyParams(params, reason), where + ": " + reason);
+    return params;
 }
 
 /*!
@@ -288,6 +307,7 @@ std::pair<std::unordered_map<std::string, std::string>, std::vector<rt::LLMGener
     {
         defaultLogitBias = parseLogitBias(inputData["logit_bias"], "logit_bias");
     }
+    PenaltyParams const defaultPenalties = parsePenalties(inputData, PenaltyParams{}, "top level");
     // A top-level guided_decoding applies to every request unless a request overrides it.
     std::optional<rt::GuidedDecodingParams> defaultGuidedDecoding;
     if (inputData.contains("guided_decoding") && !inputData["guided_decoding"].is_null())
@@ -558,6 +578,11 @@ std::pair<std::unordered_map<std::string, std::string>, std::vector<rt::LLMGener
                 request.logitBias
                     = parseLogitBias(requestItem["logit_bias"], format::fmtstr("requests[%zu].logit_bias", requestIdx));
             }
+            PenaltyParams const penalties
+                = parsePenalties(requestItem, defaultPenalties, format::fmtstr("requests[%zu]", requestIdx));
+            request.presencePenalty = penalties.presence;
+            request.frequencyPenalty = penalties.frequency;
+            request.repetitionPenalty = penalties.repetition;
 
             // Optional per-request grammar constraint ("guided_decoding": {...}).
             request.guidedDecoding = defaultGuidedDecoding;

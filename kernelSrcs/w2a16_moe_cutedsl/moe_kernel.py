@@ -19,6 +19,9 @@ _DEVICE_MAX_REG_BYTES = 256 * 1024
 _DEFAULT_MAX_SHARED_MEM = 101376
 _SCALAR_ACC_FRAGMENT_WIDTH = 1
 _IQ2_LUT_BYTES = 2048
+# Upper bound on the runtime logical SM count; sizes the split-K scratch and the lock/barrier array.
+# Must match CuteDslW2A16MoeRunner::kMaxLogicalSms.
+MAX_LOGICAL_SMS = 192
 
 
 def _covering_count(total: int, quantum: int) -> int:
@@ -241,7 +244,7 @@ class _Iq2GemmKernel:
             pipeline_stages=pipeline_stages,
             scale_format='iq2_xxs',
             small_m_occupancy=None)
-        self.sms = 48
+        self.sms = MAX_LOGICAL_SMS
         max_shared_mem = 101376
         self.blocks_per_sm = _determine_blocks_per_sm(
             cta_threads=self.cta_threads,

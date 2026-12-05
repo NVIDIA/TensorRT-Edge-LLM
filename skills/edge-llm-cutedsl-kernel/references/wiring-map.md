@@ -48,8 +48,8 @@ Small, three SM families, every layer, and borrowed-code provenance.
 | Module loading | `cpp/kernels/cuteDslModuleLoader.h`: `detail::LazyKernelModule` and `detail::ensureModuleLoaded` |
 | Plugin consumer | `cpp/plugins/fp16MoePlugin/fp16MoePlugin.cpp` |
 | C++ numeric test | `unittests/cpp/kernels/moe/f16MoeCuteDslTests.cu` (target `unitTestKernelsMoe`) |
-| Plugin test | `tests/python-unittests/test_fp16_moe_plugin.py` |
-| Registry test | `test_build_allows_f16_moe_for_foreign_target_sm` in `tests/python-unittests/test_build_cutedsl_helpers.py` |
+| Plugin test | `tests/python-unittests/cpp/plugins/test_fp16_moe_plugin.py` |
+| Registry test | `test_build_allows_f16_moe_for_foreign_target_sm` in `tests/python-unittests/kernelSrcs/test_build_cutedsl_helpers.py` |
 
 Two script patterns exist. `f16_moe` uses an export-only script
 (`export_grouped_gemm.py`) that always exports; its registry entries pass only

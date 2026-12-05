@@ -52,9 +52,9 @@ char const* toString(FinishReason v)
     return "unknown";
 }
 
-void PortBindings::bind(std::string const& name, PortValue value)
+void PortBindings::bind(std::string const& name, PortValue const& value)
 {
-    mValues.insert_or_assign(name, std::move(value));
+    mValues.insert_or_assign(name, value);
 }
 
 PortValue const* PortBindings::find(std::string const& name) const

@@ -274,11 +274,13 @@ def repack_gptq_to_plugin(
     g_idx: Optional[torch.Tensor] = None,
     zero_point_offset: int = 1,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Repack GPTQ ``qweight`` ``[in//8, out]`` int32 to plugin ``[out//2, in]`` int8.
+    """Repack GPTQ ``qweight`` ``[in//8, out]`` int32 for the selected INT4 plugin.
 
     Unpacks eight nibbles per int32 along K, applies GPTQ zero-point offset,
-    optionally reorders K rows by ``g_idx`` (``desc_act``), transposes to ``[N, K]``,
-    then :func:`_pack_intweights`.
+    optionally reorders K rows by ``g_idx`` (``desc_act``), and packs the weights.
+    V1 returns ``[out//2, in]`` int8 in AWQ layout. V2 requires both dimensions
+    to be multiples of 64 and returns fragment-layout int8 with shape
+    ``[ceil(out/128) * ceil(in/64) * 8, 512]``.
 
     Returns:
         ``(qweight_out, int4_act_perm)`` — permute activations with

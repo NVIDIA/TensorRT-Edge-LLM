@@ -107,11 +107,18 @@ bool useSmallM(int32_t smVersion, int32_t numTokens)
 {
     return numTokens >= smallMMinTokens(smVersion) && numTokens <= smallMMaxTokens(smVersion);
 }
+
+//! Logical SM count of the fused grid: every SM, up to kMaxLogicalSms.
+int32_t logicalSms(int32_t numSms)
+{
+    return std::min(numSms, CuteDslW2A16MoeRunner::kMaxLogicalSms);
+}
 #endif
 
-size_t locksBytes(int32_t numSms)
+size_t locksBytes()
 {
-    return (4 * static_cast<size_t>(numSms) + 2) * sizeof(int32_t);
+    // The kernel places its grid barrier after 4 * MAX_LOGICAL_SMS lock slots.
+    return (4 * static_cast<size_t>(CuteDslW2A16MoeRunner::kMaxLogicalSms) + 2) * sizeof(int32_t);
 }
 
 size_t alignUp(size_t value, size_t alignment)
@@ -222,7 +229,7 @@ WorkspaceLayout buildWorkspaceLayout(
     size_t const scratchBytes = 4 * static_cast<size_t>(numSms) * 64 * 256 * sizeof(float);
     place(layout.scratch1, scratchBytes);
     place(layout.scratch2, scratchBytes);
-    place(layout.locks, locksBytes(numSms));
+    place(layout.locks, locksBytes());
     if (numTokens > CuteDslW2A16MoeRunner::kDecodeMaxTokens)
     {
         place(layout.counts, numExperts * sizeof(int32_t));
@@ -240,7 +247,7 @@ WorkspaceLayout buildWorkspaceLayout(
 #ifdef CUTE_DSL_W2A16_MOE_FUSED_ENABLED
 template <auto Launch, typename Module>
 int32_t launchMoe(Module& module, CuteDslW2A16MoeParams const& params, void* workspace, WorkspaceLayout const& layout,
-    int32_t* routes, int32_t* experts, int32_t* count, cudaStream_t stream)
+    int32_t* routes, int32_t* experts, int32_t* count, int32_t gridSms, cudaStream_t stream)
 {
     auto* base = static_cast<std::byte*>(workspace);
     return Launch(&module, const_cast<void*>(params.hiddenStates), const_cast<void*>(params.fc1QWeights),
@@ -248,7 +255,7 @@ int32_t launchMoe(Module& module, CuteDslW2A16MoeParams const& params, void* wor
         const_cast<void*>(params.fc2BlocksScale), const_cast<float*>(params.unitScales),
         const_cast<void*>(params.lookupTable), routes, experts, count, const_cast<float*>(params.topkWeights),
         base + layout.activated, base + layout.slots, params.output, base + layout.scratch1, base + layout.scratch2,
-        base + layout.locks, params.numTokens, params.numExperts, params.moeInterSize, stream);
+        base + layout.locks, params.numTokens, params.numExperts, params.moeInterSize, gridSms, stream);
 }
 #endif
 
@@ -401,13 +408,13 @@ int32_t CuteDslW2A16MoeRunner::runDecode(
     // Direct routing does not read the packed expert/count arguments.
     auto* experts = workspacePointer<int32_t>(workspace, layout.locks);
     auto* count = experts;
-    cudaError_t const status = cudaMemsetAsync(base + layout.locks, 0, locksBytes(numSms), stream);
+    cudaError_t const status = cudaMemsetAsync(base + layout.locks, 0, locksBytes(), stream);
     if (status != cudaSuccess)
     {
         return static_cast<int32_t>(status);
     }
     return launchMoe<cute_dsl_w2a16_moe_decode_wrapper>(
-        sDecode.module, params, workspace, layout, routes, experts, count, stream);
+        sDecode.module, params, workspace, layout, routes, experts, count, logicalSms(numSms), stream);
 }
 
 int32_t CuteDslW2A16MoeRunner::runPrefill(
@@ -424,7 +431,7 @@ int32_t CuteDslW2A16MoeRunner::runPrefill(
     auto* offsets = workspacePointer<int32_t>(workspace, layout.offsets);
     auto* slotLists = workspacePointer<int32_t>(workspace, layout.slotLists);
     auto* sortedWeights = workspacePointer<float>(workspace, layout.unusedSortedWeights);
-    cudaError_t status = cudaMemsetAsync(base + layout.locks, 0, locksBytes(numSms), stream);
+    cudaError_t status = cudaMemsetAsync(base + layout.locks, 0, locksBytes(), stream);
     if (status != cudaSuccess)
     {
         return static_cast<int32_t>(status);
@@ -450,23 +457,23 @@ int32_t CuteDslW2A16MoeRunner::runPrefill(
     {
     case 8:
         result = launchMoe<cute_dsl_w2a16_moe_prefill_m8_wrapper>(
-            sPrefillM8.module, params, workspace, layout, routes, experts, count, stream);
+            sPrefillM8.module, params, workspace, layout, routes, experts, count, logicalSms(numSms), stream);
         break;
     case 16:
         result = launchMoe<cute_dsl_w2a16_moe_prefill_m16_wrapper>(
-            sPrefillM16.module, params, workspace, layout, routes, experts, count, stream);
+            sPrefillM16.module, params, workspace, layout, routes, experts, count, logicalSms(numSms), stream);
         break;
     case 32:
         result = launchMoe<cute_dsl_w2a16_moe_prefill_m32_wrapper>(
-            sPrefillM32.module, params, workspace, layout, routes, experts, count, stream);
+            sPrefillM32.module, params, workspace, layout, routes, experts, count, logicalSms(numSms), stream);
         break;
     case 48:
         result = launchMoe<cute_dsl_w2a16_moe_prefill_m48_wrapper>(
-            sPrefillM48.module, params, workspace, layout, routes, experts, count, stream);
+            sPrefillM48.module, params, workspace, layout, routes, experts, count, logicalSms(numSms), stream);
         break;
     case 64:
         result = launchMoe<cute_dsl_w2a16_moe_prefill_m64_wrapper>(
-            sPrefillM64.module, params, workspace, layout, routes, experts, count, stream);
+            sPrefillM64.module, params, workspace, layout, routes, experts, count, logicalSms(numSms), stream);
         break;
     default: break;
     }

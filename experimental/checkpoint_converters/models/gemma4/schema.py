@@ -19,12 +19,12 @@ from __future__ import annotations
 import importlib.metadata
 import json
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Final
 
-from ...schema import (ConversionError, ConversionRequest, RevisionMismatch,
-                       UnsupportedConversion, load_json_asset)
+from ...schema import (ConversionRequest, RevisionMismatch,
+                       UnsupportedConversion)
+from .tokenizer import validate_tokenizer_assets
 from .variant import A4B_26B_IT_VARIANT, E2B_IT_VARIANT, VARIANTS
 
 GEMMA_REVISION: Final = "0f7e7420e84c6789d96ba465608d2a008ecb443d"
@@ -41,53 +41,6 @@ SOURCE_DTYPE: Final = "float32"
 TARGET_DTYPE: Final = "bfloat16"
 SUPPORTED_DTYPE: Final = TARGET_DTYPE
 ROUNDING_POLICY: Final = "round_to_nearest_even"
-TOKENIZER_JSON_FILES: Final = (
-    "generation_config.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-)
-CHAT_TEMPLATE_FILE: Final = "chat_template.jinja"
-TOKENIZER_FILES: Final = TOKENIZER_JSON_FILES + (CHAT_TEMPLATE_FILE, )
-_TOKENIZER_SPECIAL_TOKENS: Final = {
-    0: "<pad>",
-    1: "<eos>",
-    2: "<bos>",
-    3: "<unk>",
-    4: "<mask>",
-    46: "<|tool>",
-    47: "<tool|>",
-    48: "<|tool_call>",
-    49: "<tool_call|>",
-    50: "<|tool_response>",
-    51: "<tool_response|>",
-    52: "<|\"|>",
-    98: "<|think|>",
-    100: "<|channel>",
-    101: "<channel|>",
-    105: "<|turn>",
-    106: "<turn|>",
-    255999: "<|image>",
-    256000: "<|audio>",
-    258880: "<|image|>",
-    258881: "<|audio|>",
-    258882: "<image|>",
-    258883: "<audio|>",
-    258884: "<|video|>",
-}
-_TOKENIZER_CONFIG_FIELDS: Final = {
-    "audio_token": "<|audio|>",
-    "boa_token": "<|audio>",
-    "boi_token": "<|image>",
-    "bos_token": "<bos>",
-    "eoa_token": "<audio|>",
-    "eoi_token": "<image|>",
-    "eos_token": "<eos>",
-    "image_token": "<|image|>",
-    "mask_token": "<mask>",
-    "pad_token": "<pad>",
-    "tokenizer_class": "GemmaTokenizer",
-    "unk_token": "<unk>",
-}
 
 
 def _installed_gemma_revision() -> str | None:
@@ -107,98 +60,6 @@ def _installed_gemma_revision() -> str | None:
         return None
     commit_id = vcs_info.get("commit_id")
     return commit_id if isinstance(commit_id, str) else None
-
-
-def validate_tokenizer_asset(name: str, value: dict[str, Any]) -> None:
-    """Validate one Gemma4 tokenizer JSON object."""
-    if name == "generation_config.json":
-        expected = {
-            "bos_token_id": 2,
-            "eos_token_id": [1, 106, 50],
-            "pad_token_id": 0
-        }
-        if any(
-                value.get(key) != expected_value
-                for key, expected_value in expected.items()):
-            raise ConversionError(
-                "generation_config.json has incompatible Gemma4 token IDs")
-        return
-    if name == "tokenizer_config.json":
-        if any(
-                value.get(key) != expected_value
-                for key, expected_value in _TOKENIZER_CONFIG_FIELDS.items()):
-            raise ConversionError(
-                "tokenizer_config.json has incompatible Gemma4 special tokens")
-        if (value.get("backend") != "tokenizers"
-                or value.get("extra_special_tokens") != ["<|video|>"]):
-            raise ConversionError(
-                "tokenizer_config.json has an incompatible Gemma4 backend")
-        return
-    model = value.get("model")
-    added_tokens = value.get("added_tokens")
-    required_sections = ("normalizer", "pre_tokenizer", "post_processor",
-                         "decoder")
-    if (value.get("version") != "1.0" or not isinstance(model, dict)
-            or model.get("type") != "BPE" or model.get("unk_token") != "<unk>"
-            or model.get("byte_fallback") is not True
-            or not isinstance(model.get("merges"), list) or not model["merges"]
-            or any(not isinstance(value.get(section), dict)
-                   for section in required_sections)
-            or not isinstance(added_tokens, list)):
-        raise ConversionError(
-            "tokenizer.json has an incompatible Gemma4 schema")
-    vocab = model.get("vocab")
-    if not isinstance(vocab, dict) or not vocab:
-        raise ConversionError(
-            "tokenizer.json has an invalid Gemma4 vocabulary")
-    vocab_ids = tuple(vocab.values())
-    if (any(
-            isinstance(token_id, bool) or not isinstance(token_id, int)
-            or token_id < 0 for token_id in vocab_ids)
-            or len(vocab_ids) != 262144 or min(vocab_ids) != 0
-            or max(vocab_ids) != 262143 or len(set(vocab_ids)) != 262144):
-        raise ConversionError(
-            "tokenizer.json vocabulary does not match Gemma4")
-    added_token_map = {
-        token.get("id"): token.get("content")
-        for token in added_tokens
-        if isinstance(token, dict) and token.get("special") is True
-    }
-    if any(
-            added_token_map.get(token_id) != content
-            for token_id, content in _TOKENIZER_SPECIAL_TOKENS.items()):
-        raise ConversionError(
-            "tokenizer.json has incompatible Gemma4 special-token IDs")
-
-
-def process_tokenizer_asset(tokenizer_path: Path, name: str) -> dict[str, Any]:
-    """Safely load and validate one allowlisted tokenizer asset."""
-    asset = tokenizer_path / name
-    if asset.is_symlink() or not asset.is_file():
-        raise ConversionError(
-            f"tokenizer asset must be a regular non-symlink file: {asset}")
-    value, _ = load_json_asset(asset)
-    validate_tokenizer_asset(name, value)
-    return value
-
-
-def validate_tokenizer_assets(tokenizer_path: Path) -> None:
-    """Validate the exact Gemma4 tokenizer asset set."""
-    actual_names = {entry.name for entry in tokenizer_path.iterdir()}
-    expected_names = set(TOKENIZER_FILES)
-    if actual_names != expected_names:
-        raise ConversionError(
-            "tokenizer directory must contain exactly the required assets; "
-            f"missing={sorted(expected_names - actual_names)}, "
-            f"unexpected={sorted(actual_names - expected_names)}")
-    for name in TOKENIZER_JSON_FILES:
-        process_tokenizer_asset(tokenizer_path, name)
-    chat_template = tokenizer_path / CHAT_TEMPLATE_FILE
-    if (chat_template.is_symlink() or not chat_template.is_file()
-            or not chat_template.read_bytes()):
-        raise ConversionError(
-            f"tokenizer asset must be a nonempty regular non-symlink file: {chat_template}"
-        )
 
 
 def check_installed_revision(expected_revision: str) -> None:

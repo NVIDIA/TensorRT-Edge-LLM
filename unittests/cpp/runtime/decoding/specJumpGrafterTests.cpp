@@ -256,7 +256,7 @@ TEST_F(SpecJumpGrafterTest, AccountCountsTheForcedTokensAndChainsOnTheAcceptedPa
 
     rt::decoder_utils::ForcedPathInfo const forcedPath = grafter.forcedPath(acceptedRows);
     rt::decoder_utils::appendAcceptedTokens(mContext, hostAcceptLengths, hostAcceptedIds, acceptLengths, acceptedIds,
-        kPathCapacity, mTokenizer, mStream, kWidth - 1, nullptr, -1, true, &forcedPath);
+        kPathCapacity, mTokenizer, mStream, kWidth - 1, nullptr, -1, nullptr, &forcedPath);
     ASSERT_EQ(hostAcceptLengths.dataPointer<int32_t>()[1], 4);
     grafter.account(
         mContext, hostAcceptLengths.dataPointer<int32_t>(), hostAcceptedIds.dataPointer<int32_t>(), kPathCapacity);

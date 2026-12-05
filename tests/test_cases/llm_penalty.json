@@ -1,0 +1,28 @@
+{
+    "batch_size": 1,
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": 1,
+    "max_generate_length": 128,
+    "requests": [
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Please introduce the company NVIDIA and its CEO."
+                }
+            ]
+        },
+        {
+            "presence_penalty": 0.3,
+            "frequency_penalty": 0.2,
+            "repetition_penalty": 1.05,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Please introduce the company NVIDIA and its CEO."
+                }
+            ]
+        }
+    ]
+}

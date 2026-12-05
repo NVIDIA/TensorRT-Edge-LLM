@@ -90,6 +90,14 @@ _CUPY_VERSIONS = {12: ("cupy-cuda12x", "12.3.0"), 13: ("cupy-cuda13x", "13.6.0")
 _LLM = ["--is_causal", "--is_persistent", "--export_only", "--bottom_right_align"]
 _LLM_FP8 = _LLM + ["--in_dtype", "Float8E4M3FN"]
 _LLM_PAGED = _LLM + ["--paged_kv"]
+# FP16 causal variants also carry the BLASST skip-softmax kernel: fmha.py
+# exports ONE module whose host entry launches the dense or the skip kernel by
+# the bound scale table's length (< 2 entries = dense). The threshold value is
+# a SENTINEL whose only role is to compile the skip kernel in. Keep it tiny
+# (not 1.0): it doubles as the self-test lambda when fmha.py runs without
+# --export_only, and lambda = 1 fails the accuracy gate.
+_LLM_SKIP = _LLM + ["--skip_softmax_threshold", "1e-6"]
+_LLM_SKIP_PAGED = _LLM_PAGED + ["--skip_softmax_threshold", "1e-6"]
 _LLM_FP8_PAGED = _LLM_FP8 + ["--paged_kv"]
 _LLM_PACKED_PAGED = _LLM_PAGED + ["--packed_q"]
 _LLM_PACKED_FP8_PAGED = _LLM_FP8_PAGED + ["--packed_q"]
@@ -115,6 +123,10 @@ def _is_windows() -> bool:
 
 def _host_platform() -> str:
     return "windows" if _is_windows() else "linux"
+
+
+def _is_arm64_host() -> bool:
+    return platform.machine().lower() in ("arm64", "aarch64")
 
 
 def _runtime_static_archive_name() -> str:
@@ -315,6 +327,91 @@ KERNEL_VARIANTS = [
         script="ssd_cutedsl/ssd_prefill.py",
         script_args=["--export_only", "--dim", "64", "--dstate", "64"],
     ),
+    # Packed five-kernel variants, sharing the generic SM80+ compute pipeline.
+    KernelVariant(
+        name="ssd_prefill_packed_d64_n64",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--dim", "64", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d64_n128",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--dim", "64", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d128_n64",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--dim", "128", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d128_n128",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--dim", "128", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d64_n64_no_softplus",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--no-dt-softplus", "--dim", "64", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d64_n128_no_softplus",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--no-dt-softplus", "--dim", "64", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d128_n64_no_softplus",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--no-dt-softplus", "--dim", "128", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d128_n128_no_softplus",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--no-dt-softplus", "--dim", "128", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d80_n64",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--dim", "80", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d80_n64_no_softplus",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--no-dt-softplus", "--dim", "80", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d80_n128",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--dim", "80", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_packed_d80_n128_no_softplus",
+        group="ssd",
+        supported_sms=[80, 86, 87, 89, 90],
+        script="ssd_cutedsl/ssd_prefill.py",
+        script_args=["--export_only", "--packed", "--no-dt-softplus", "--dim", "80", "--dstate", "128"],
+    ),
     # Packed warp-MMA variants for SM120/121, with direct state-pool indexing.
     KernelVariant(
         name="ssd_prefill_sm12x_d64_n64",
@@ -357,6 +454,48 @@ KERNEL_VARIANTS = [
         supported_sms=[120, 121],
         script="ssd_cutedsl/ssd_prefill_sm12x.py",
         script_args=["--export_only", "--dim", "128", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_sm12x_d64_n64_no_softplus",
+        group="ssd",
+        supported_sms=[120, 121],
+        script="ssd_cutedsl/ssd_prefill_sm12x.py",
+        script_args=["--export_only", "--no-dt-softplus", "--dim", "64", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_sm12x_d64_n128_no_softplus",
+        group="ssd",
+        supported_sms=[120, 121],
+        script="ssd_cutedsl/ssd_prefill_sm12x.py",
+        script_args=["--export_only", "--no-dt-softplus", "--dim", "64", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_sm12x_d80_n64_no_softplus",
+        group="ssd",
+        supported_sms=[120, 121],
+        script="ssd_cutedsl/ssd_prefill_sm12x.py",
+        script_args=["--export_only", "--no-dt-softplus", "--dim", "80", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_sm12x_d80_n128_no_softplus",
+        group="ssd",
+        supported_sms=[120, 121],
+        script="ssd_cutedsl/ssd_prefill_sm12x.py",
+        script_args=["--export_only", "--no-dt-softplus", "--dim", "80", "--dstate", "128"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_sm12x_d128_n64_no_softplus",
+        group="ssd",
+        supported_sms=[120, 121],
+        script="ssd_cutedsl/ssd_prefill_sm12x.py",
+        script_args=["--export_only", "--no-dt-softplus", "--dim", "128", "--dstate", "64"],
+    ),
+    KernelVariant(
+        name="ssd_prefill_sm12x_d128_n128_no_softplus",
+        group="ssd",
+        supported_sms=[120, 121],
+        script="ssd_cutedsl/ssd_prefill_sm12x.py",
+        script_args=["--export_only", "--no-dt-softplus", "--dim", "128", "--dstate", "128"],
     ),
     # --- SSD Blackwell variants ---
     # Two has_init_states modes per (D, N): the default variant assumes the SSM state
@@ -577,7 +716,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,64", "--k_shape", "1,1024,1,64"] + _LLM,
+        script_args=["--q_shape", "1,1024,14,64", "--k_shape", "1,1024,1,64"] + _LLM_SKIP,
     ),
     KernelVariant(
         name="fmha_d128",
@@ -585,38 +724,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,128", "--k_shape", "1,1024,1,128"] + _LLM,
-    ),
-    # Skip-softmax (BLASST) variants: causal-only. The threshold value here is
-    # a SENTINEL whose only role is to compile the skip path in. Keep it tiny
-    # (not 1.0): it doubles as the self-test lambda when fmha.py runs without
-    # --export_only, and lambda = 1 fails the accuracy gate.
-    KernelVariant(
-        name="fmha_d64_skipsoftmax",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,64", "--k_shape", "1,1024,1,64"]
-                    + _LLM + ["--skip_softmax_threshold", "1e-6"],
-    ),
-    KernelVariant(
-        name="fmha_d128_skipsoftmax",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,128", "--k_shape", "1,1024,1,128"]
-                    + _LLM + ["--skip_softmax_threshold", "1e-6"],
-    ),
-    KernelVariant(
-        name="fmha_d256_skipsoftmax",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,16,256", "--k_shape", "1,1024,2,256"]
-                    + _LLM + ["--skip_softmax_threshold", "1e-6"],
+        script_args=["--q_shape", "1,1024,14,128", "--k_shape", "1,1024,1,128"] + _LLM_SKIP,
     ),
     KernelVariant(
         name="fmha_d256",
@@ -624,7 +732,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,16,256", "--k_shape", "1,1024,2,256"] + _LLM,
+        script_args=["--q_shape", "1,1024,16,256", "--k_shape", "1,1024,2,256"] + _LLM_SKIP,
     ),
     # D512 paged prefill. Keep every generated variant in the common Blackwell
     # FMHA artifact so D512 shares the existing LLM module lifecycle and ABI.
@@ -634,7 +742,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,8,512", "--k_shape", "1,1024,1,512"] + _LLM_PAGED,
+        script_args=["--q_shape", "1,1024,8,512", "--k_shape", "1,1024,1,512"] + _LLM_SKIP_PAGED,
     ),
     KernelVariant(
         name="fmha_d512_paged_bidirectional",
@@ -782,7 +890,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,64", "--k_shape", "1,1024,1,64"] + _LLM_PAGED,
+        script_args=["--q_shape", "1,1024,14,64", "--k_shape", "1,1024,1,64"] + _LLM_SKIP_PAGED,
     ),
     KernelVariant(
         name="fmha_d128_paged",
@@ -790,46 +898,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,128", "--k_shape", "1,1024,1,128"] + _LLM_PAGED,
-    ),
-    # Skip-softmax (BLASST) paged variants: causal-only, tokens_per_page == 128.
-    # The threshold is the same compile-in SENTINEL as the non-paged skip
-    # variants; the runtime log2(lambda) is a trailing kernel argument.
-    KernelVariant(
-        name="fmha_d64_skipsoftmax_paged",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,64", "--k_shape", "1,1024,1,64"]
-                    + _LLM_PAGED + ["--skip_softmax_threshold", "1e-6"],
-    ),
-    KernelVariant(
-        name="fmha_d128_skipsoftmax_paged",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,14,128", "--k_shape", "1,1024,1,128"]
-                    + _LLM_PAGED + ["--skip_softmax_threshold", "1e-6"],
-    ),
-    KernelVariant(
-        name="fmha_d256_skipsoftmax_paged",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,16,256", "--k_shape", "1,1024,2,256"]
-                    + _LLM_PAGED + ["--skip_softmax_threshold", "1e-6"],
-    ),
-    KernelVariant(
-        name="fmha_d512_skipsoftmax_paged",
-        group="fmha",
-        supported_sms=[100, 101, 103, 110],
-        wants_target_sm=True,
-        script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,8,512", "--k_shape", "1,1024,1,512"]
-                    + _LLM_PAGED + ["--skip_softmax_threshold", "1e-6"],
+        script_args=["--q_shape", "1,1024,14,128", "--k_shape", "1,1024,1,128"] + _LLM_SKIP_PAGED,
     ),
     KernelVariant(
         name="fmha_d256_paged",
@@ -837,7 +906,7 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         wants_target_sm=True,
         script="fmha_cutedsl_blackwell/fmha.py",
-        script_args=["--q_shape", "1,1024,16,256", "--k_shape", "1,1024,2,256"] + _LLM_PAGED,
+        script_args=["--q_shape", "1,1024,16,256", "--k_shape", "1,1024,2,256"] + _LLM_SKIP_PAGED,
     ),
     KernelVariant(
         name="fmha_d256_dense_paged",
@@ -1700,6 +1769,42 @@ KERNEL_VARIANTS = [
             "--export_only",
         ],
     ),
+    KernelVariant(
+        name="nvfp4_moe_sm110_fc2_n128_partials_fp16",
+        group="nvfp4_moe",
+        supported_sms=[100, 101, 103, 110],
+        script="nvfp4_moe_cutedsl/export_fc2_kernel.py",
+        script_args=[
+            "--mma_tiler_n",
+            "128",
+            "--output_dtype",
+            "fp16",
+            "--dummy-experts",
+            "128",
+            "--dummy-top-k",
+            "8",
+            "--store-routed-partials",
+            "--export_only",
+        ],
+    ),
+    KernelVariant(
+        name="nvfp4_moe_sm110_fc2_n256_partials_fp16",
+        group="nvfp4_moe",
+        supported_sms=[100, 101, 103, 110],
+        script="nvfp4_moe_cutedsl/export_fc2_kernel.py",
+        script_args=[
+            "--mma_tiler_n",
+            "256",
+            "--output_dtype",
+            "fp16",
+            "--dummy-experts",
+            "128",
+            "--dummy-top-k",
+            "8",
+            "--store-routed-partials",
+            "--export_only",
+        ],
+    ),
     # --- F16 MoE group (one FP16 ABI, architecture-specific grouped GEMM) ---
     KernelVariant(
         name="f16_moe_ampere_grouped_fp16",
@@ -1743,12 +1848,12 @@ KERNEL_VARIANTS = [
         supported_sms=[100, 101, 103, 110],
         script="lora_cutedsl/metadata.py",
     ),
-    # --- IQ2_XXS dense GEMV/GEMM (SM110 Thor, SM120/SM121 Blackwell GeForce); M/N/K remain runtime arguments. ---
+    # --- IQ2_XXS warp-MMA dense GEMV/GEMM (Thor and Blackwell GeForce). ---
     *[
         KernelVariant(
             name=f"w2a16_gemm_blackwell_geforce_m{m}_n{n}_k{k}_s{s}_p{p}",
             group="w2a16_gemm",
-            supported_sms=[110, 120, 121],
+            supported_sms=[100, 103, 110, 120, 121],
             script="w2a16_gemm_cutedsl/export_gemm.py",
             script_args=["--tile_m", str(m), "--tile_n", str(n),
                          "--tile_k", str(k), "--slices", str(s),
@@ -1782,6 +1887,98 @@ KERNEL_VARIANTS = [
             (128, 128, 64, 1, 128),
         )
     ],
+    *[
+        KernelVariant(
+            name=(f"w2a16_gemm_thor_umma_m{m}_n128_k64_s{slices}_p128"
+                  + ("_ragged" if ragged else "")),
+            group="w2a16_gemm",
+            supported_sms=[100, 103, 110],
+            script="w2a16_gemm_cutedsl/export_gemm.py",
+            script_args=["--tile_m", str(m), "--tile_n", "128",
+                         "--tile_k", "64", "--slices", str(slices),
+                         "--packing", "128", "--umma"]
+                        + (["--ragged"] if ragged else []),
+        )
+        for m, slices, ragged in (
+            (16, 4, False),
+            (16, 8, False),
+            (32, 4, False),
+            (32, 8, False),
+            (64, 4, False),
+            (64, 8, False),
+            (128, 1, False),
+            (128, 4, False),
+            (192, 1, False),
+            (192, 4, False),
+            (256, 1, False),
+            (384, 1, False),
+            (512, 1, False),
+            (128, 4, True),
+            (192, 1, True),
+            (192, 4, True),
+            (256, 1, True),
+        )
+    ],
+    KernelVariant(name="w2a16_gemm_thor_smallk_m1_k768_prefetch", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '1', '--tile_n', '256', '--tile_k', '768', '--slices', '1', '--packing', '128', '--gemv_lanes', '4', '--smallk_gemv', '--smallk_prefetch']),
+    KernelVariant(name="w2a16_gemm_thor_smallk_m1_k1024_prefetch", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '1', '--tile_n', '256', '--tile_k', '1024', '--slices', '1', '--packing', '128', '--gemv_lanes', '4', '--smallk_gemv', '--smallk_prefetch']),
+    KernelVariant(name="w2a16_gemm_thor_smallk_m1_k1280_prefetch", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '1', '--tile_n', '256', '--tile_k', '1280', '--slices', '1', '--packing', '128', '--gemv_lanes', '8', '--smallk_gemv', '--smallk_prefetch']),
+    KernelVariant(name="w2a16_gemm_thor_smallk_m1_k1024_pair", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '1', '--tile_n', '256', '--tile_k', '1024', '--slices', '1', '--packing', '128', '--gemv_lanes', '4', '--smallk_gemv', '--smallk_pair']),
+    KernelVariant(name="w2a16_gemm_thor_mma_m8_k6144", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemv_mma.py", script_args=['--warps', '8', '--slices', '8', '--tile_k', '6144', '--cluster_reduce', '0']),
+    KernelVariant(name="w2a16_gemm_thor_mma_m8_k4096", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemv_mma.py", script_args=['--warps', '8', '--slices', '2', '--tile_k', '4096', '--cluster_reduce', '1']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_11", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '4', '--unroll', '1', '--cluster_size', '2', '--epilogue', '16', '--qcache']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_12", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '4', '--unroll', '4', '--cluster_size', '2', '--epilogue', '32']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_13", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '4', '--unroll', '4', '--cluster_size', '2', '--epilogue', '64']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_15", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '4', '--unroll', '1', '--cluster_size', '2', '--epilogue', '32', '--qcache', '--epilogue_16x64']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_22", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '128', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '2', '--unroll', '2', '--cluster_size', '4', '--epilogue', '32', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--leader_wait', '--epilogue_warps', '8', '--warp_arrivals']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_23", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '128', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '2', '--unroll', '2', '--cluster_size', '4', '--epilogue', '32', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--leader_wait', '--epilogue_warps', '8']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_24", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '128', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '2', '--unroll', '2', '--cluster_size', '4', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--leader_wait', '--epilogue_warps', '8', '--tail_granularity', '16']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_25", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '512', '--tile_n', '128', '--tile_k', '128', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '2', '--unroll', '2', '--cluster_size', '4', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--leader_wait', '--epilogue_warps', '8', '--warp_arrivals', '--tail_granularity', '16']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_26", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '2', '--unroll', '4', '--cluster_size', '4', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '4', '--epilogue_warps', '4', '--leader_wait', '--tail_granularity', '16', '--prefetch_slots', '2', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_27", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '2', '--unroll', '4', '--cluster_size', '4', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--epilogue_warps', '8', '--leader_wait', '--tail_granularity', '16', '--prefetch_slots', '2', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_28", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '2', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '4', '--epilogue_warps', '4', '--leader_wait', '--tail_granularity', '16', '--prefetch_slots', '1', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_29", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '2', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--epilogue_warps', '8', '--leader_wait', '--tail_granularity', '16', '--prefetch_slots', '1', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_31", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '4', '--epilogue', '16', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--producer_warps', '8', '--epilogue_warps', '8', '--leader_wait', '--tail_granularity', '16', '--prefetch_slots', '1', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_32", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '2', '--lut_replicas', '1', '--epilogue', '16', '--producer_warps', '4', '--epilogue_warps', '4', '--tail_granularity', '16', '--prefetch_slots', '2', '--record_span', '128', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--leader_wait', '--pad_n', '--compact_lut']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_33", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '4', '--lut_replicas', '1', '--epilogue', '16', '--producer_warps', '4', '--epilogue_warps', '4', '--tail_granularity', '16', '--prefetch_slots', '2', '--record_span', '128', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--leader_wait', '--pad_n', '--compact_lut']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_34", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '128', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '2', '--lut_replicas', '1', '--epilogue', '16', '--producer_warps', '8', '--epilogue_warps', '8', '--tail_granularity', '16', '--prefetch_slots', '1', '--record_span', '256', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--leader_wait', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_35", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '128', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '4', '--lut_replicas', '1', '--epilogue', '16', '--producer_warps', '4', '--epilogue_warps', '4', '--tail_granularity', '16', '--prefetch_slots', '1', '--record_span', '256', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--leader_wait', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_cooperative_36", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '64', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--cooperative', '--stages', '3', '--unroll', '4', '--cluster_size', '2', '--lut_replicas', '1', '--epilogue', '16', '--producer_warps', '8', '--epilogue_warps', '8', '--tail_granularity', '16', '--prefetch_slots', '1', '--record_span', '256', '--qcache', '--epilogue_16x64', '--prefetch_qbase', '--leader_wait', '--pad_n']),
+    KernelVariant(name="w2a16_gemm_thor_normal_1", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '512', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--normal', '--stages', '3', '--unroll', '1']),
+    KernelVariant(name="w2a16_gemm_thor_normal_2", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '256', '--tile_n', '512', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--normal', '--stages', '3', '--unroll', '4']),
+    KernelVariant(name="w2a16_gemm_thor_tma_2", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '128', '--tile_n', '128', '--tile_k', '64', '--slices', '1', '--packing', '128', '--umma', '--tma', '--stages', '2', '--unroll', '4', '--lut_replicas', '1']),
+    KernelVariant(name="w2a16_gemm_thor_tma_3", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '32', '--tile_n', '128', '--tile_k', '64', '--slices', '4', '--packing', '128', '--umma', '--tma', '--stages', '2', '--unroll', '4', '--lut_replicas', '1']),
+    KernelVariant(name="w2a16_gemm_thor_tma_4", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '32', '--tile_n', '128', '--tile_k', '64', '--slices', '8', '--packing', '128', '--umma', '--tma', '--stages', '2', '--unroll', '4', '--lut_replicas', '1']),
+    KernelVariant(name="w2a16_gemm_thor_tma_5", group="w2a16_gemm", supported_sms=[100, 103, 110],
+                  script="w2a16_gemm_cutedsl/export_gemm.py", script_args=['--tile_m', '64', '--tile_n', '128', '--tile_k', '64', '--slices', '4', '--packing', '128', '--umma', '--tma', '--stages', '2', '--unroll', '4', '--lut_replicas', '1']),
     # --- W2A16 MoE group (Thor UMMA / fused AOT) ---
     *[
         KernelVariant(
@@ -3196,6 +3393,13 @@ def check_dependencies(sm=None, selected_groups=None, cuda_ver=None):
         major = int(system_cuda_ver.split(".")[0])
         if major in _CUPY_VERSIONS:
             cupy_pkg, cupy_req = _CUPY_VERSIONS[major]
+            # Windows ARM64 (WoA) has no cupy-cuda13x 13.6.0 wheel; the
+            # only published win_arm64 build is 14.2.0. cupy is only a
+            # version gate here (runtimeGetVersion is never called), so
+            # accept 14.2.0 on WoA.
+            woa_host = _is_windows() and _is_arm64_host()
+            if cupy_pkg == "cupy-cuda13x" and woa_host:
+                cupy_req = "14.2.0"
             try:
                 found = importlib.metadata.version(cupy_pkg)
                 cupy_ver = found
@@ -3508,6 +3712,8 @@ def _validate_static_runtime_archive(archive: Path, target_arch: str) -> Path:
 def _target_wheel_platforms(target_arch: str) -> list[str]:
     if _is_windows() and target_arch == "x86_64":
         return ["win_amd64"]
+    if _is_windows() and target_arch == "aarch64":
+        return ["win_arm64"]
     if target_arch == "aarch64":
         return ["manylinux_2_28_aarch64", "manylinux2014_aarch64"]
     if target_arch == "x86_64":

@@ -19,6 +19,10 @@ from typing import Dict
 
 import tensorrt as trt
 
+from tensorrt_edgellm.dflash import (DFLASH_HC_TAP_MODES,
+                                     DFLASH_HC_TAP_NEXT_MIX,
+                                     DFLASH_HC_TAP_STREAM_MEAN)
+
 from ...core import config
 from ...ops import (GatedDeltaNet, GatedMLP, Linear, Module, NetworkModule,
                     RaggedDecoderInputs, add_ragged_decoder_inputs)
@@ -90,7 +94,8 @@ class Qwen4ExpDecoderLayer(Module):
                 conv_state=None,
                 recurrent_state=None,
                 tree_parent_ids=None,
-                tree_depths=None):
+                tree_depths=None,
+                return_attn_mixed: bool = False):
         ngram_conv_state_out = None
         ngram_intermediate = None
         if self.ple is not None:
@@ -107,11 +112,12 @@ class Qwen4ExpDecoderLayer(Module):
             # per-stream gate is already inside the injection.
             hyper_states = hyper_states + injection
 
-        mixed, injection_weights = self.attn_hyper_connection(hyper_states)
+        attn_mixed, injection_weights = self.attn_hyper_connection(
+            hyper_states)
         if self.layer_type == config.LAYER_GDN:
             mixer_out, conv_out, recurrent_out, conv_steps, recurrent_steps = (
                 self.mixer(
-                    mixed,
+                    attn_mixed,
                     conv_state,
                     recurrent_state,
                     ragged,
@@ -120,8 +126,8 @@ class Qwen4ExpDecoderLayer(Module):
                     collect_intermediate=self.cfg.engine_role == "base"))
             present = (conv_out, recurrent_out, conv_steps, recurrent_steps)
         else:
-            mixer_out, present_kv = self.mixer(mixed, past_key_value, rope,
-                                               ragged, tree_parent_ids,
+            mixer_out, present_kv = self.mixer(attn_mixed, past_key_value,
+                                               rope, ragged, tree_parent_ids,
                                                tree_depths)
             present = (present_kv, )
         hyper_states = self.attn_hyper_connection.combine(
@@ -130,8 +136,20 @@ class Qwen4ExpDecoderLayer(Module):
         mixed, injection_weights = self.mlp_hyper_connection(hyper_states)
         hyper_states = self.mlp_hyper_connection.combine(
             hyper_states, self.mlp(mixed), injection_weights)
-        return hyper_states, present, (ngram_conv_state_out,
-                                       ngram_intermediate)
+        result = (hyper_states, present, (ngram_conv_state_out,
+                                          ngram_intermediate))
+        return (*result, attn_mixed) if return_attn_mixed else result
+
+
+def dflash_stream_mean(hyper_states, hc_count: int, hidden_size: int):
+    """Average ``[tokens, hc_count * hidden_size]`` over its streams.
+
+    Used by ``stream_mean`` DFlash2 drafts (Qwen3.8-Flash-Next), which were
+    trained on each completed layer's output averaged over the residual streams.
+    """
+    streams = hyper_states.cast(trt.float32).reshape(
+        (0, hc_count, hidden_size))
+    return streams.mean(1).cast(trt.float16)
 
 
 class Qwen4ExpForCausalLM(NetworkModule):
@@ -148,10 +166,11 @@ class Qwen4ExpForCausalLM(NetworkModule):
         if cfg.engine_role not in ("llm", "base"):
             raise NotImplementedError(
                 f"Qwen4-Exp has no {cfg.engine_role!r} engine")
-        if cfg.engine_role == "base" and cfg.spec_decode_type != "mtp":
+        if (cfg.engine_role == "base"
+                and cfg.spec_decode_type not in ("mtp", "dflash")):
             raise NotImplementedError(
-                "Qwen4-Exp speculative base supports only --spec-type mtp, "
-                f"not {cfg.spec_decode_type!r}")
+                "Qwen4-Exp speculative base supports only --spec-type mtp "
+                f"or dflash, not {cfg.spec_decode_type!r}")
         ple_layers = set(cfg.ngram_layers)
         self.layers = [
             Qwen4ExpDecoderLayer(ctx, f"model.layers.{index}", layer_type,
@@ -202,10 +221,12 @@ class Qwen4ExpForCausalLM(NetworkModule):
             "ngram_conv_states": [],
         }
         if cfg.ngram_layers:
+            table_fp8 = next(layer.ple.table_fp8 for layer in self.layers
+                             if layer.ple is not None)
             # The runtime owns the pool; slot 0 is the padding row, so its capacity is
             # row_count + 1 and stays dynamic here.
             result["ple_cache_pool"] = self.add_input(
-                "ple_cache_pool", trt.fp8,
+                "ple_cache_pool", trt.fp8 if table_fp8 else trt.float16,
                 (-1, cfg.ple_embed_dim // cfg.ngram_heads))
             result["ple_row_map"] = self.add_input("ple_row_map", trt.int32,
                                                    (-1, cfg.ngram_heads))
@@ -233,11 +254,27 @@ class Qwen4ExpForCausalLM(NetworkModule):
         attention_index = 0
         state_index = 0
         ple_index = 0
+        dflash_feedback = (cfg.engine_role == "base"
+                           and cfg.spec_decode_type == "dflash")
+        feedback_layers = (set(cfg.dflash_target_layer_ids)
+                           if dflash_feedback else set())
+        tap_mode = getattr(cfg, "dflash_hc_tap_mode",
+                           DFLASH_HC_TAP_STREAM_MEAN)
+        if dflash_feedback and tap_mode not in DFLASH_HC_TAP_MODES:
+            raise ValueError(
+                f"Unsupported Qwen4-Exp DFlash hc_tap_mode {tap_mode!r}; "
+                f"supported: {DFLASH_HC_TAP_MODES}")
+        # Indexed by decoder layer; only the draft's target layers are filled.
+        layer_outputs = [None] * len(self.layers)
         for layer_index, layer in enumerate(self.layers):
             LOGGER.info("building layer %d/%d", layer_index + 1,
                         len(self.layers))
             has_ple = layer.ple is not None
-            hyper_states, present, ple_states = layer(
+            capture_next_mix = (dflash_feedback
+                                and tap_mode == DFLASH_HC_TAP_NEXT_MIX
+                                and layer_index > 0
+                                and (layer_index - 1) in feedback_layers)
+            layer_result = layer(
                 hyper_states,
                 ragged,
                 ple_cache_pool=io["ple_cache_pool"],
@@ -254,7 +291,17 @@ class Qwen4ExpForCausalLM(NetworkModule):
                                  if layer.layer_type == config.LAYER_GDN else
                                  None),
                 tree_parent_ids=io["tree_parent_ids"],
-                tree_depths=io["tree_depths"])
+                tree_depths=io["tree_depths"],
+                return_attn_mixed=capture_next_mix)
+            if capture_next_mix:
+                hyper_states, present, ple_states, attn_mixed = layer_result
+                layer_outputs[layer_index - 1] = attn_mixed
+            else:
+                hyper_states, present, ple_states = layer_result
+            if (dflash_feedback and tap_mode == DFLASH_HC_TAP_STREAM_MEAN
+                    and layer_index in feedback_layers):
+                layer_outputs[layer_index] = dflash_stream_mean(
+                    hyper_states, cfg.hc_count, cfg.hidden_size)
             if has_ple:
                 present_ple_conv.append(ple_states[0])
                 if ple_states[1] is not None:
@@ -272,9 +319,15 @@ class Qwen4ExpForCausalLM(NetworkModule):
                 attention_index += 1
 
         hidden_states = self.hyper_connection_mixer(hyper_states)
+        if (dflash_feedback and tap_mode == DFLASH_HC_TAP_NEXT_MIX
+                and (len(self.layers) - 1) in feedback_layers):
+            layer_outputs[len(self.layers) - 1] = hidden_states
         selected = F.gather_token_rows(hidden_states, ragged.logits_indices)
         outputs = {"logits": F.cast(self.lm_head(selected), trt.float32)}
-        if cfg.engine_role == "base":
+        if dflash_feedback:
+            outputs["hidden_states"] = F.hidden_state_feedback(
+                hidden_states, layer_outputs, cfg, allow_eagle3=False)
+        elif cfg.engine_role == "base":
             # The MTP draft owns a multi-stream bus of its own and resumes this
             # one, so what it needs is the state the mixer consumed, not the
             # single stream the mixer produced.

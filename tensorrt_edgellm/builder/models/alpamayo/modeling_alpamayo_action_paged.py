@@ -100,7 +100,8 @@ class PagedAlpamayoActionModel(AlpamayoActionModel):
             self.add_input("execution_phase_marker", trt.int32,
                            (_DENOISE_PHASE, )),
             "context_sequence_count_carrier":
-            self.add_input("context_sequence_count_carrier", trt.int32, (0, )),
+            self.add_input("context_sequence_count_carrier", trt.int32,
+                           ragged_shapes.empty_shape_input_dims()),
             "prefix_pools": [
                 self.add_input(f"past_key_values_{index}", prefix_dtype,
                                pool_shape) for index in range(self.num_layers)

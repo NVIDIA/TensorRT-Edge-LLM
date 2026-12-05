@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# CUDA-stub component tests. Build safetyCudaUnitTest with
+# EDGELLM_BUILD_CUDA_CHECK_TESTS=ON before running this list.
+tests:
+  - tests/defs/test_common.py::test_cuda_stub_unit_tests[CudaStubInitializationTest.DeviceQueryFailure]
+  - tests/defs/test_common.py::test_cuda_stub_unit_tests[CudaStubInitializationTest.SecondCapabilityQueryFailure]
+  - tests/defs/test_common.py::test_cuda_stub_unit_tests[CudaStubInitializationTest.DeviceTensorAllocationFailure]
+  - tests/defs/test_common.py::test_cuda_stub_unit_tests[CudaStubInitializationTest.HostTensorAllocationFailure]

@@ -31,10 +31,12 @@ from experimental.checkpoint_converters.transforms import (MappingPlan,
                                                            Transform,
                                                            TransformKind)
 
+from ...tokenizer_fixtures import reference_variant
+
 
 def test_adapter_selectors_encode_split_and_transpose_layouts():
     """Fused attention/MLP and PLE leaves select the reviewed exact transforms."""
-    adapter = Gemma4FlaxAdapter()
+    adapter = Gemma4FlaxAdapter(reference_variant())
     kv = adapter.select_rule(("layer_0", "attn", "kv_einsum", "w"),
                              (2, 1, 1536, 256))[0]
     gate = adapter.select_rule(("layer_15", "mlp", "gating_einsum", "w"),
@@ -148,7 +150,8 @@ def test_adapter_selectors_encode_split_and_transpose_layouts():
 def test_adapter_selectors_preserve_all_nonidentity_layouts(
         source_path, source_shape, target_names, target_shapes, transform):
     """Every non-identity selector fixes target names, shapes, kind, and axes."""
-    rule = Gemma4FlaxAdapter().select_rule(source_path, source_shape)[0]
+    rule = Gemma4FlaxAdapter(reference_variant()).select_rule(
+        source_path, source_shape)[0]
 
     assert (rule.target_names, rule.target_shapes,
             rule.transform) == (target_names, target_shapes, transform)
@@ -157,7 +160,7 @@ def test_adapter_selectors_preserve_all_nonidentity_layouts(
 def test_adapter_plan_flattens_selects_and_validates_complete_tree(
         monkeypatch):
     """Plan maps the canonical flattened tree and returns validated source order."""
-    adapter = Gemma4FlaxAdapter()
+    adapter = Gemma4FlaxAdapter(reference_variant())
     source_path = ("final_norm", "scale")
     source_shape = (1536, )
     flat_tree = {source_path: SimpleNamespace(shape=source_shape)}
@@ -194,7 +197,7 @@ def test_adapter_plan_flattens_selects_and_validates_complete_tree(
 
 def test_adapter_rejects_unknown_paths_and_source_shapes():
     """Unknown or shape-incompatible Flax leaves fail before any output write."""
-    adapter = Gemma4FlaxAdapter()
+    adapter = Gemma4FlaxAdapter(reference_variant())
 
     with pytest.raises(UnmappedSourceTensor, match="unmapped source"):
         adapter.select_rule(("invented", "weight"), (1, ))
@@ -259,7 +262,7 @@ def test_26b_selectors_encode_optional_component_layouts():
         ),
     )
 
-    adapter = Gemma4FlaxAdapter(A4B_26B_IT_VARIANT)
+    adapter = Gemma4FlaxAdapter(reference_variant(A4B_26B_IT_VARIANT))
     for source_path, source_shape, target_names, transform in cases:
         rule = adapter.select_rule(source_path, source_shape)[0]
         assert (rule.target_names, rule.transform) == (target_names, transform)

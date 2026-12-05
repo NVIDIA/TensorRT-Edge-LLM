@@ -35,10 +35,10 @@ A small plugin with no creator fields (its ONNX node carries only
 | Kernel | `cpp/kernels/embeddingKernels/pleGather.{h,cu}`: `launchPleGather` on the enqueue stream |
 | CMake | none; picked up by the globs in `cpp/CMakeLists.txt` |
 | Model use | `tensorrt_edgellm/models/gemma4/modeling_gemma4_text.py`, `tensorrt_edgellm/builder/models/gemma4/modeling_gemma4_text.py` |
-| Export tests (patterns; not in the L0 list) | `tests/python-unittests/test_ple_pool_export.py`, `tests/python-unittests/test_gemma4_ple_pool.py` |
+| Export tests (patterns; not in the L0 list) | `tests/python-unittests/tensorrt_edgellm/onnx/test_ple_pool_export.py`, `tests/python-unittests/tensorrt_edgellm/onnx/test_gemma4_ple_pool.py` |
 
 `PleGatherPlugin` has no `PluginRunner` execution test. When you extend it,
-add one following `tests/python-unittests/test_qkv_concat_plugin.py`, which
+add one following `tests/python-unittests/cpp/plugins/test_qkv_concat_plugin.py`, which
 also shows the rejection pattern.
 
 ## Weight layout alignment: `Int4GroupwiseGemmPluginV2`
@@ -54,7 +54,7 @@ the consumer. For INT4 groupwise GEMM, these must agree:
 | Direct repack | `pack_cutedsl_fragment` in `tensorrt_edgellm/builder/weight_packing/int4.py` |
 | Runtime repack | `cpp/kernels/weightsTransform/int4/groupwiseGemm/v2/int4CuteDslRepack.{h,cu}` |
 | Consumer | `cpp/plugins/int4GroupwiseGemmPluginV2/` |
-| Tests (pattern; not in the L0 list) | `tests/python-unittests/test_external_weights.py` |
+| Tests (pattern; not in the L0 list) | `tests/python-unittests/tensorrt_edgellm/test_external_weights.py` |
 
 The plugin also shows build-derived serialized state: `getFieldsToSerialize`
 writes a field that is not among the creator's build fields.

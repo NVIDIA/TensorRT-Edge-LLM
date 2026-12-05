@@ -76,10 +76,6 @@ set_target_properties(
              CUDA_RUNTIME_LIBRARY None
              CUDA_VISIBILITY_PRESET hidden)
 target_compile_definitions(edgellmSafetyRuntime PRIVATE ENABLE_SAFETY_RUNTIME=1)
-if(QNX_BUILD AND QNX_SAFE_CUDA)
-  target_compile_definitions(edgellmSafetyRuntime
-                             PRIVATE EDGELLM_USE_SAFE_CUDA=1)
-endif()
 target_link_libraries(
   edgellmSafetyRuntime PRIVATE TensorRT::TensorRTSafe ${CUDART_LIB}
                                NvInfer_edgellm_plugin_safe Threads::Threads)
@@ -97,8 +93,7 @@ add_library(
   kernels/safetyAttentionModules.cpp)
 target_include_directories(NvInfer_edgellm_plugin_safe SYSTEM
                            PRIVATE ${CUDA_INCLUDE_DIR})
-if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.3
-   AND (NOT QNX_BUILD OR NOT QNX_SAFE_CUDA))
+if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.3 AND NOT IS_QNX_SAFE)
   target_compile_options(NvInfer_edgellm_plugin_safe
                          PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-legacy-launch-seq>)
 endif()
@@ -159,10 +154,13 @@ if(EDGELLM_BUILD_SAFETY_ENGINE_TESTS)
     safetyRuntimeErrorHandlerTests
     PRIVATE edgellmSafetyRuntime NvInfer_edgellm_plugin_safe
             TensorRT::TensorRTSafe ${_safety_driver})
-  if(QNX_BUILD)
+  if(IS_QNX_SAFE)
     target_include_directories(safetyRuntimeErrorHandlerTests SYSTEM
                                PRIVATE "${QNX_SAFE_PDK_ROOT}/include")
     target_link_libraries(safetyRuntimeErrorHandlerTests PRIVATE nvdvms_client)
+  elseif(QNX_BUILD)
+    target_compile_definitions(safetyRuntimeErrorHandlerTests
+                               PRIVATE EDGELLM_TEST_QNX_STANDARD=1)
   endif()
   add_cross_build_link_options(safetyRuntimeErrorHandlerTests)
   edgellm_apply_qnx_warning_suppressions(safetyRuntimeErrorHandlerTests)
@@ -174,7 +172,7 @@ if(EDGELLM_BUILD_SAFETY_ENGINE_TESTS)
     target_link_libraries(
       ${_probe} PRIVATE edgellmSafetyRuntime NvInfer_edgellm_plugin_safe
                         TensorRT::TensorRTSafe ${CUDART_LIB} ${_safety_driver})
-    if(QNX_BUILD AND QNX_SAFE_CUDA)
+    if(IS_QNX_SAFE)
       target_include_directories(${_probe} SYSTEM
                                  PRIVATE "${QNX_SAFE_PDK_ROOT}/include")
       target_link_libraries(${_probe} PRIVATE nvdvms_client)

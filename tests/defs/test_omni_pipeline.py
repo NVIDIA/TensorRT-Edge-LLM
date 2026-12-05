@@ -30,9 +30,9 @@ import pytest
 from conftest import EnvironmentConfig, RemoteConfig
 from pytest_helpers import check_file_exists, run_with_trt_env, timer_context
 
-from . import test_builder_pipeline
+from . import test_builder_pipeline, test_server_pipeline
 from .config import ModelType, TaskType, TestConfig
-from .utils import command_execution, multistage_parity
+from .utils import command_execution, multistage_parity, omni_multistage
 from .utils.accuracy import check_accuracy_with_dataset
 from .utils.command_execution import (check_result_failures,
                                       execute_build_test,
@@ -111,15 +111,13 @@ def _run_multistage(config: TestConfig,
             _run_step(["rm", "-rf", audio_dir],
                       "stale audio directory removal", 60, remote_config,
                       test_logger, env_config)
-    _run_step(
-        multistage_parity.command(executable_files["multistage_inference"],
-                                  reference_command,
-                                  graph_dir,
-                                  output_file,
-                                  audio_dir,
-                                  whole_utterance=whole_utterance),
-        f"multistage_inference run ({name})", 6000, remote_config, test_logger,
-        env_config)
+    command = multistage_parity.command(
+        executable_files["multistage_inference"], reference_command, graph_dir,
+        output_file, audio_dir)
+    if whole_utterance:
+        command.append("--wholeUtterance")
+    _run_step(command, f"multistage_inference run ({name})", 6000,
+              remote_config, test_logger, env_config)
     if audio_dir:
         _sync_remote_dir(audio_dir, remote_config, test_logger)
     return command_execution._sync_remote_output_file(output_file,
@@ -204,35 +202,65 @@ class TestOmniPipeline:
         the requests run twice, vocoding each reply in one pass and in the
         default windows while the Talker runs. Every reply must carry audio, and
         the two runs must agree on the RVQ codes and the waveform's shape.
+        A trailing ``-streaming`` parameter runs whole-utterance and streaming
+        speech for text, image, or audio input using a private streaming graph.
         """
-        config = TestConfig.from_param_string(test_param,
-                                              ModelType.OMNI,
-                                              TaskType.INFERENCE,
-                                              env_config,
-                                              validate_environment=False)
-        env_config.validate_for_checkpoint_runtime_tests()
-        engine_dir = test_builder_pipeline._engine_dir_on_target(
-            config, env_config, remote_config)
-        speech = _has_audio_input(config) and check_file_exists(
+        parameter, streaming = omni_multistage.split_parameter(test_param)
+        if streaming:
+            config, model, engine_dir = test_builder_pipeline._checkpoint_case(
+                parameter, env_config, remote_config, test_logger,
+                TaskType.INFERENCE)
+        else:
+            config = TestConfig.from_param_string(parameter,
+                                                  ModelType.OMNI,
+                                                  TaskType.INFERENCE,
+                                                  env_config,
+                                                  validate_environment=False)
+            env_config.validate_for_checkpoint_runtime_tests()
+            engine_dir = test_builder_pipeline._engine_dir_on_target(
+                config, env_config, remote_config)
+        speech = (streaming or _has_audio_input(config)) and check_file_exists(
             os.path.join(engine_dir, "talker", "llm.engine"), remote_config,
             test_logger)
-        modes = (("whole", True), ("windowed",
-                                   False)) if speech else (("text", False), )
+        if streaming and not speech:
+            pytest.fail("Streaming Omni cases require a Talker engine")
+        variant = "streaming" if streaming else "windowed"
+        modes = (("whole", True), (variant, False)) if speech else (("text",
+                                                                     False), )
         with timer_context(
                 f"OMNI multistage_inference for {config.model_name}",
                 test_logger):
-            reference_command = _direct_reference_command(
-                config, executable_files, test_logger)
+            if streaming:
+                command_execution.prepare_spec_decode_input(
+                    config, test_logger)
+                reference_command = test_builder_pipeline._runtime_command(
+                    config, model, engine_dir, executable_files,
+                    config.get_test_case_file())
+                stream_graph = _stem(config, "streaming-graph")
+                python = test_server_pipeline.TestHLAPI._hlapi_python(
+                    env_config, remote_config)
+                _run_step([
+                    python, "-m", "tests.defs.utils.omni_multistage",
+                    engine_dir, stream_graph, "--streaming"
+                ], "streaming graph preparation", 300, remote_config,
+                          test_logger, env_config)
+            else:
+                reference_command = _direct_reference_command(
+                    config, executable_files, test_logger)
             runs = {}
             output_files = {}
             for name, whole_utterance in modes:
-                audio_dir = _stem(config, f"audio-{name}") if speech else None
+                run_name = f"streaming-{name}" if streaming else name
+                audio_dir = _stem(config,
+                                  f"audio-{run_name}") if speech else None
+                graph_dir = (stream_graph if streaming and not whole_utterance
+                             else engine_dir)
                 output_files[name] = _run_multistage(
                     config,
                     executable_files,
-                    engine_dir,
+                    graph_dir,
                     reference_command,
-                    name,
+                    run_name,
                     remote_config,
                     test_logger,
                     env_config,
@@ -249,16 +277,21 @@ class TestOmniPipeline:
                         mismatches.append(
                             f"{name} run, request {response['request_idx']}: "
                             "no audio samples")
-            mismatches += multistage_parity.windowed_mismatches(
-                *runs["whole"], *runs["windowed"])
+            compare = (multistage_parity.streaming_mismatches
+                       if streaming else multistage_parity.windowed_mismatches)
+            mismatches += compare(*runs["whole"], *runs[variant])
             if mismatches:
                 pytest.fail("multistage_inference speech check failed:\n" +
                             "\n".join(mismatches))
 
-        result = {'success': True, 'error': None, 'output': ''}
-        result.update(
-            check_accuracy_with_dataset(
-                next(iter(output_files.values())),
-                command_execution._accuracy_reference_file(config),
-                config.test_case, test_logger))
-        check_result_failures(result)
+        scored_outputs = list(output_files.values())
+        if not streaming:
+            scored_outputs = scored_outputs[:1]
+        for output_file in scored_outputs:
+            result = {'success': True, 'error': None, 'output': ''}
+            result.update(
+                check_accuracy_with_dataset(
+                    output_file,
+                    command_execution._accuracy_reference_file(config),
+                    config.test_case, test_logger))
+            check_result_failures(result)

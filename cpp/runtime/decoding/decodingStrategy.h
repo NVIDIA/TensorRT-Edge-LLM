@@ -50,6 +50,7 @@ namespace rt
 class GuidedDecoder;
 
 struct LogitBias;
+struct Penalty;
 
 enum class DecodingStrategyKind : int32_t
 {
@@ -159,6 +160,7 @@ struct DecodingRuntimeContext
     PreprocessResources preprocess;
     tokenizer::Tokenizer& tokenizer;
     LogitBias& logitBias;
+    Penalty& penalty; //!< Read only while DecodingInferenceContext::hasPenalty is set
     GuidedDecoder& guidedDecoder;
     SamplingBuffers sampling;
     LogprobsBuffers logprobs;

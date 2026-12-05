@@ -63,6 +63,8 @@ public:
     static constexpr int32_t kHiddenSize = 1024;
     static constexpr int32_t kTopK = 9;
     static constexpr int32_t kFusedNumSms = 48;
+    //! Upper bound on the fused grid's logical SM count; matches MAX_LOGICAL_SMS in moe_kernel.py.
+    static constexpr int32_t kMaxLogicalSms = 192;
     static constexpr int32_t kMaxNumTokens = 8192;
     static constexpr int32_t kDecodeMaxTokens = 8;
 

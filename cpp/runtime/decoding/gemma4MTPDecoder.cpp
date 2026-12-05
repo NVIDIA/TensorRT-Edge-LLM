@@ -35,6 +35,7 @@
 #include "runtime/decoding/decoderUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/state/pipelineIO.h"
 #include "sampler/sampling.h"
 
@@ -55,50 +56,6 @@ namespace
 {
 constexpr int32_t kDecodeProfile{1};
 
-void fillRectangularMetadata(RaggedExecutionBatch& batch, int32_t batchSize, int32_t queryWidth,
-    int32_t const* pastLengths, int32_t const* stateIndices, bool allLogits)
-{
-    batch.shape = {};
-    batch.positions.clear();
-    batch.queryStartOffsets.clear();
-    batch.queryLengths.clear();
-    batch.pastLengths.clear();
-    batch.attentionSequenceLengths.clear();
-    batch.stateIndices.clear();
-    batch.logitsIndices.clear();
-    int32_t const physicalTokens = batchSize * queryWidth;
-    batch.shape.numSequences = batchSize;
-    batch.shape.validTokens = physicalTokens;
-    batch.shape.physicalTokens = physicalTokens;
-    batch.shape.queryWidth = queryWidth;
-    batch.positions.resize(physicalTokens);
-    batch.queryStartOffsets.resize(batchSize + 1);
-    batch.queryLengths.assign(batchSize, queryWidth);
-    batch.pastLengths.assign(pastLengths, pastLengths + batchSize);
-    batch.attentionSequenceLengths.resize(batchSize);
-    batch.stateIndices.assign(stateIndices, stateIndices + batchSize);
-    if (allLogits)
-    {
-        batch.logitsIndices.resize(physicalTokens);
-    }
-    for (int32_t batchIdx = 0; batchIdx < batchSize; ++batchIdx)
-    {
-        int32_t const start = batchIdx * queryWidth;
-        batch.queryStartOffsets[batchIdx] = start;
-        batch.attentionSequenceLengths[batchIdx] = pastLengths[batchIdx] + queryWidth;
-        for (int32_t tokenIdx = 0; tokenIdx < queryWidth; ++tokenIdx)
-        {
-            int32_t const row = start + tokenIdx;
-            batch.positions[row] = pastLengths[batchIdx] + tokenIdx;
-            if (allLogits)
-            {
-                batch.logitsIndices[row] = row;
-            }
-        }
-    }
-    batch.queryStartOffsets[batchSize] = physicalTokens;
-    batch.shape.numLogits = allLogits ? physicalTokens : 0;
-}
 } // namespace
 
 Gemma4MTPDecoder::Gemma4MTPDecoder(DecodingRuntimeContext& runtime, std::unique_ptr<EngineExecutor> draftExecutor,
@@ -183,6 +140,8 @@ Gemma4MTPDecoder::Gemma4MTPDecoder(DecodingRuntimeContext& runtime, std::unique_
             trt_edgellm::DataType::kFLOAT, "Gemma4MTP::treeNodeScores");
         mValidCounts
             = Tensor({maxRuntimeBatchSize}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "Gemma4MTP::validCounts");
+        mHostValidCounts = Tensor(
+            {maxRuntimeBatchSize}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "Gemma4MTP::hostValidCounts");
         size_t const workspaceSize = kernel::getDDTreeBuildWorkspaceSize(maxRuntimeBatchSize, proposalDepthSize,
             verifyTokenCount, draftVocabSize, mRuntime.deployment.specConfig->draftTopK);
         ELLM_CHECK(workspaceSize > 0, "Gemma4MTPDecoder: invalid tree-build workspace size.");
@@ -275,22 +234,12 @@ bool Gemma4MTPDecoder::captureCudaGraphs(cudaStream_t stream)
     for (int32_t batchSize = 1; batchSize <= mRuntime.maxRuntimeBatchSize; ++batchSize)
     {
         std::vector<int32_t> simCacheLens(batchSize, kSimulateCacheLength);
-        std::vector<int32_t> simStateIndices(batchSize);
-        std::iota(simStateIndices.begin(), simStateIndices.end(), 0);
         Tensor simCacheLensTensor(simCacheLens.data(), {batchSize}, DeviceType::kCPU, trt_edgellm::DataType::kINT32);
         mRuntime.base.cacheManager.resetForNewSequences(simCacheLensTensor, stream);
 
-        fillRectangularMetadata(mRaggedMetadataScratch, batchSize, 1, simCacheLens.data(), simStateIndices.data(),
-            /*allLogits=*/false);
-        RaggedExecutionBatch& draftMetadata = mRaggedMetadataScratch;
-        for (int32_t batchIdx = 0; batchIdx < batchSize; ++batchIdx)
-        {
-            draftMetadata.positions[batchIdx] = simCacheLens[batchIdx] - 1;
-            draftMetadata.attentionSequenceLengths[batchIdx] = simCacheLens[batchIdx];
-        }
-        mRuntime.base.pipelineIO.uploadRaggedMetadata(draftMetadata, stream);
-        prepareRaggedKVPageTable(
-            mRuntime.base.pipelineIO, *mRuntime.base.sharedResources.kvPageTables[0], batchSize, stream);
+        decoder_utils::prepareSharedTargetCacheBindings(mRuntime.base.pipelineIO, mRuntime.base.sharedResources,
+            mRuntime.deployment.base, simCacheLens, captureContext.residentRefs, batchSize, mRaggedMetadataScratch,
+            stream);
         prepareRaggedRope(mRuntime.base.pipelineIO, mRuntime.base.sharedResources, *mRuntime.deployment.draft,
             batchSize, batchSize, stream);
 
@@ -571,39 +520,9 @@ bool Gemma4MTPDecoder::runAssistantDraftChain(DecodingInferenceContext& context)
     int32_t const draftVocabSize = mRuntime.deployment.draft->outputVocabSize;
 
     auto const draftDims = mRuntime.deployment.draft->decodeDims(activeBatchSize);
-    RaggedExecutionBatch& metadata = mRaggedMetadataScratch;
-    metadata.shape = {};
-    metadata.positions.clear();
-    metadata.queryStartOffsets.clear();
-    metadata.queryLengths.clear();
-    metadata.pastLengths.clear();
-    metadata.attentionSequenceLengths.clear();
-    metadata.stateIndices.clear();
-    metadata.logitsIndices.clear();
-    metadata.shape.numSequences = activeBatchSize;
-    metadata.shape.validTokens = activeBatchSize;
-    metadata.shape.physicalTokens = activeBatchSize;
-    metadata.shape.queryWidth = 1;
-    metadata.positions.resize(activeBatchSize);
-    metadata.queryStartOffsets.resize(activeBatchSize + 1);
-    metadata.queryLengths.assign(activeBatchSize, 1);
-    metadata.pastLengths.resize(activeBatchSize);
-    metadata.attentionSequenceLengths.resize(activeBatchSize);
-    metadata.stateIndices.resize(activeBatchSize);
-    for (int32_t batchIdx = 0; batchIdx < activeBatchSize; ++batchIdx)
-    {
-        int32_t const targetLength = context.committedLengths[batchIdx];
-        check::check(targetLength > 0, "Gemma4 MTP assistant requires a non-empty shared target KV sequence.");
-        metadata.positions[batchIdx] = targetLength - 1;
-        metadata.queryStartOffsets[batchIdx] = batchIdx;
-        metadata.pastLengths[batchIdx] = targetLength;
-        metadata.attentionSequenceLengths[batchIdx] = targetLength;
-        metadata.stateIndices[batchIdx] = context.residentRefs[batchIdx].slot;
-    }
-    metadata.queryStartOffsets[activeBatchSize] = activeBatchSize;
-    mRuntime.base.pipelineIO.uploadRaggedMetadata(metadata, context.stream);
-    prepareRaggedKVPageTable(
-        mRuntime.base.pipelineIO, *mRuntime.base.sharedResources.kvPageTables[0], activeBatchSize, context.stream);
+    decoder_utils::prepareSharedTargetCacheBindings(mRuntime.base.pipelineIO, mRuntime.base.sharedResources,
+        mRuntime.deployment.base, context.committedLengths, context.residentRefs, activeBatchSize,
+        mRaggedMetadataScratch, context.stream);
     prepareRaggedRope(mRuntime.base.pipelineIO, mRuntime.base.sharedResources, *mRuntime.deployment.draft,
         activeBatchSize, activeBatchSize, context.stream);
 
@@ -762,6 +681,10 @@ bool Gemma4MTPDecoder::runBaseVerification(DecodingInferenceContext& context)
             mRuntime.logitBias, mRuntime.base.pipelineIO.outputLogits, context, verifyTokenCount, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        applyPenaltiesVerify(mRuntime.penalty, mRuntime.base.pipelineIO.outputLogits, context, verify, context.stream);
+    }
     check::check(
         mRuntime.base.pipelineIO.baseHiddenStates.reshape({activeBatchSize * verifyTokenCount, baseHiddenSize}),
         "Tensor reshape failed");
@@ -895,10 +818,12 @@ bool Gemma4MTPDecoder::acceptAndCommit(DecodingInferenceContext& context)
     }
 
     std::optional<decoder_utils::ForcedPathInfo> forcedPath = mJump.forcedPath(mAcceptedTokenIndices);
+    decoder_utils::ValidTreeCounts const treeCounts{&mValidCounts, &mHostValidCounts};
     // A grafting round proposes the plain round's drafts; its forced tokens are neither drafts nor bonus.
     decoder_utils::appendAcceptedTokens(context, mHostAcceptLengths, mHostAcceptedTokenIds, mAcceptLength,
         mAcceptedTokenIds, maxAcceptDepth, mRuntime.tokenizer, context.stream, config.verifyTokenCount - 1, nullptr,
-        decoder_utils::forcedAcceptanceLength(mRuntime, context), !mUseTree, forcedPath ? &*forcedPath : nullptr);
+        decoder_utils::forcedAcceptanceLength(mRuntime, context), mUseTree ? &treeCounts : nullptr,
+        forcedPath ? &*forcedPath : nullptr);
 
     if (context.hasGuidedDecoding)
     {

@@ -31,12 +31,10 @@ from . import TensorRTDependencyError
 _TENSORRT_HANDLE: Optional[ctypes.CDLL] = None
 
 _INSTALL_GUIDANCE = (
-    "Install the TensorRT Python package that matches the selected wheel "
-    "payload, then retry. Qualified packages are "
-    "tensorrt==10.16.0.72 for TensorRT 10 payloads other than DGX Spark, "
-    "tensorrt==10.16.1.11 for DGX Spark, and tensorrt==11.0.0.114 for "
-    "TensorRT 11 x86 payloads. Install from PyPI with NVIDIA's package index; "
-    "see the TensorRT Edge-LLM Installation Guide.")
+    "Install the TensorRT runtime and matching Python bindings for your "
+    "platform, then retry. For supported major versions, see the wheel "
+    "support matrix: https://nvidia.github.io/TensorRT-Edge-LLM/latest/"
+    "user_guide/getting_started/support-matrix.html#wheel-packaging-matrix")
 
 
 def _runtime_soname(module: ModuleType) -> str:

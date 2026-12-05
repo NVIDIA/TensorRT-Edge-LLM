@@ -620,6 +620,8 @@ class MoEDecodeKernel:
             while self.ab_stage > 1 and 32 % self.ab_stage != 0:
                 self.ab_stage -= 1
 
+    # A CTA spins here until every other has arrived, so the whole grid must be resident at once: the launch is
+    # cooperative, or a grid on another stream could hold the SMs the rest need.
     @cute.jit
     def _resident_grid_barrier(
         self,
@@ -785,6 +787,7 @@ class MoEDecodeKernel:
             grid=grid,
             block=[self.threads_per_cta, 1, 1],
             cluster=[1, 1, 1],
+            cooperative=True,
             stream=stream,
         )
 

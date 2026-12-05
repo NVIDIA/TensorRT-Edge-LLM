@@ -21,12 +21,96 @@
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <queue>
 #include <stdexcept>
 
 namespace trt_edgellm
 {
 namespace tokenizer
 {
+
+namespace
+{
+
+template <typename PairRank>
+void mergePiece(std::string const& piece, std::vector<std::pair<int, Rank>>& parts, PairRank const& pairRank)
+{
+    struct Link
+    {
+        int previous;
+        int next;
+        uint32_t generation{0};
+    };
+    struct Candidate
+    {
+        Rank rank;
+        int left;
+        int right;
+        uint32_t generation;
+    };
+    auto const lowerPriority = [](Candidate const& left, Candidate const& right) {
+        // Original offsets retain live-span order, including after merges.
+        return left.rank > right.rank || (left.rank == right.rank && left.left > right.left);
+    };
+    int const end = static_cast<int>(parts.size() - 1);
+    auto const maxRank = std::numeric_limits<Rank>::max();
+    std::vector<Link> links(parts.size());
+    std::vector<Candidate> initial;
+    initial.reserve(parts.size());
+    for (int i = 0; i <= end; ++i)
+    {
+        links[i] = {i - 1, i == end ? -1 : i + 1, 0};
+        if (parts[i].second != maxRank)
+        {
+            initial.push_back({parts[i].second, i, i + 1, 0});
+        }
+    }
+    std::priority_queue<Candidate, std::vector<Candidate>, decltype(lowerPriority)> pending(
+        lowerPriority, std::move(initial));
+    auto const refresh = [&](int left) {
+        auto& link = links[left];
+        ++link.generation;
+        int const right = link.next;
+        if (right == end)
+        {
+            return;
+        }
+        int const following = links[right].next;
+        auto const rank = pairRank(piece.substr(parts[left].first, parts[right].first - parts[left].first),
+            piece.substr(parts[right].first, parts[following].first - parts[right].first));
+        if (rank != maxRank)
+        {
+            pending.push({rank, left, right, link.generation});
+        }
+    };
+    while (!pending.empty())
+    {
+        auto const candidate = pending.top();
+        pending.pop();
+        auto& left = links[candidate.left];
+        // A neighboring merge can invalidate a rank without changing its endpoints.
+        if (left.next != candidate.right || left.generation != candidate.generation)
+        {
+            continue;
+        }
+        left.next = links[candidate.right].next;
+        links[left.next].previous = candidate.left;
+        links[candidate.right].next = -1;
+        refresh(candidate.left);
+        if (left.previous >= 0)
+        {
+            refresh(left.previous);
+        }
+    }
+    size_t output = 0;
+    for (int i = 0; i >= 0; i = links[i].next)
+    {
+        parts[output++] = parts[i];
+    }
+    parts.resize(output);
+}
+
+} // namespace
 
 // Size limits for token encoder processing
 constexpr size_t LARGE_PIECE_WARNING_BYTES = 65536; // 64KB warning threshold
@@ -197,9 +281,8 @@ void TokenEncoder::bytePairEncode(std::string const& piece, std::vector<Rank>& o
     std::vector<std::pair<int, Rank>> parts;
     parts.reserve(piece.size() + 1);
 
-    auto const MAX_INT = std::numeric_limits<int>::max();
     auto const MAX_RANK = std::numeric_limits<Rank>::max();
-    std::pair<int, Rank> minRank{MAX_INT, MAX_RANK};
+    bool hasMerge = false;
 
     // Helper: get the merge priority for a pair of adjacent substrings.
     // When mUseMergePriorities is true, look up using null-byte separated key (left + '\0' + right)
@@ -271,11 +354,7 @@ void TokenEncoder::bytePairEncode(std::string const& piece, std::vector<Rank>& o
         std::string right(piece.begin() + charPositions[i + 1], piece.begin() + charPositions[i + 2]);
         Rank rank = getPairPriority(left, right);
 
-        if (rank < minRank.second)
-        {
-            minRank = std::make_pair(static_cast<int>(i), rank);
-        }
-
+        hasMerge |= rank != MAX_RANK;
         parts.emplace_back(charPositions[i], rank);
     }
 
@@ -283,56 +362,9 @@ void TokenEncoder::bytePairEncode(std::string const& piece, std::vector<Rank>& o
     parts.emplace_back(charPositions[numChars - 1], MAX_RANK);
     parts.emplace_back(charPositions[numChars], MAX_RANK);
 
-    // Helper function to get the rank of the pair formed by merging parts[i] and parts[i + 1]
-    // (spanning parts[i]..parts[i + 2]) with the following part parts[i + 2]..parts[i + 3].
-    auto getMergedRank = [&](size_t i) -> Rank {
-        if (i + 3 >= parts.size())
-        {
-            return MAX_RANK;
-        }
-
-        std::string left(piece.begin() + parts[i].first, piece.begin() + parts[i + 2].first);
-        std::string right(piece.begin() + parts[i + 2].first, piece.begin() + parts[i + 3].first);
-        return getPairPriority(left, right);
-    };
-
-    // Helper function to get the rank of the pair formed by the untouched part[i - 1] with the
-    // part about to be merged at position i (spanning parts[i]..parts[i + 2]).
-    auto getLeftNeighborRank = [&](size_t i) -> Rank {
-        if (i == 0 || i + 2 >= parts.size())
-        {
-            return MAX_RANK;
-        }
-
-        std::string left(piece.begin() + parts[i - 1].first, piece.begin() + parts[i].first);
-        std::string right(piece.begin() + parts[i].first, piece.begin() + parts[i + 2].first);
-        return getPairPriority(left, right);
-    };
-
-    // Main BPE loop
-    while (minRank.second != MAX_RANK)
+    if (hasMerge)
     {
-        size_t i = static_cast<size_t>(minRank.first);
-
-        // Update adjacent ranks
-        if (i > 0)
-        {
-            parts[i - 1].second = getLeftNeighborRank(i);
-        }
-        parts[i].second = getMergedRank(i);
-
-        // Remove the merged part
-        parts.erase(parts.begin() + i + 1);
-
-        // Find new minimum rank
-        minRank = std::make_pair(MAX_INT, MAX_RANK);
-        for (size_t j = 0; j < parts.size() - 1; ++j)
-        {
-            if (parts[j].second < minRank.second)
-            {
-                minRank = std::make_pair(static_cast<int>(j), parts[j].second);
-            }
-        }
+        mergePiece(piece, parts, getPairPriority);
     }
 
     // Collect final tokens

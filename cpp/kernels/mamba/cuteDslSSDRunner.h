@@ -88,7 +88,7 @@ struct SSDParams
 //! cuSeqlens is device int32[batch+1], monotonic from 0 to totalTokens.
 //! stateIndices is device int32[batch], unique and in [0, stateSlots).
 //! Empty sequences preserve their state; fresh sequences require zeroed slots.
-//! D and dtBias are required; dt uses softplus and gating is not fused.
+//! D and dtBias are required; dtSoftplus controls softplus and gating is not fused.
 //! All pointers must be 16-byte aligned. Metadata validity is the caller's contract.
 struct PackedSSDParams
 {
@@ -113,6 +113,7 @@ struct PackedSSDParams
     int32_t dstate{};
     int32_t ngroups{};
     int32_t smVersion{};
+    bool dtSoftplus{true};
 };
 
 /// Loads AOT-compiled SSD kernel, fills tensor structs from SSDParams, calls generated wrapper.
@@ -141,11 +142,16 @@ public:
     //! Workspace for any packed call with at most \p maxSeqs sequences on at most \p maxTokens tokens.
     static size_t getPackedWorkspaceSize(int32_t maxSeqs, int32_t maxTokens, int32_t nheads, int32_t dim);
 
-    //! Packed state-pool SM120/121 capability, including whether its AOT modules were built.
-    static bool canImplementPackedStatePool(int32_t dim, int32_t dstate, int32_t smVersion);
+    //! Packed state-pool capability for SM80/86/87/89/90 and SM120/121, including artifact SM checks.
+    static bool canImplementPackedStatePool(int32_t dim, int32_t dstate, int32_t smVersion, bool dtSoftplus = true);
 
     //! Bytes for two FP32 [totalTokens,nheads] scratch arrays, each span rounded to 256 bytes.
     static size_t getPackedWorkspaceSize(int32_t totalTokens, int32_t nheads);
+
+    //! Workspace for the selected packed state-pool pipeline.
+    //! SM80/86/87/89/90 reserves totalTokens/128 + batch logical chunks; SM120/121 uses token scratch.
+    static size_t getPackedWorkspaceSize(int32_t batch, int32_t totalTokens, int32_t nheads, int32_t dim,
+        int32_t dstate, int32_t ngroups, int32_t smVersion);
 
     //! Run packed prefill on the explicit stream; warm up once before graph capture.
     //! Validates host descriptors without reading device metadata or synchronizing.

@@ -18,7 +18,7 @@
 #pragma once
 
 #include "common/tensor.h"
-#include "runtime/recurrentStateTypes.h"
+#include "runtime/fixedSizeStateTypes.h"
 
 #include <cstdint>
 #include <string>

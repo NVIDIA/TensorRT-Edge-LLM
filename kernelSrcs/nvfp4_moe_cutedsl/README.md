@@ -1,70 +1,54 @@
-# SM110 NVFP4 MoE CuTe DSL Kernels
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
-This directory contains the Thor SM110 split FC1 / FC2 CuTe DSL backend used by
-the unified [`Nvfp4MoePlugin`](../../cpp/plugins/nvfp4MoePlugin/). It keeps the
-plugin tensor ABI and exports the `nvfp4_moe` artifact group from
-[`kernelSrcs/build_cutedsl.py`](../build_cutedsl.py); today the only variants
-in that group target SM110/Thor. The SM120 / SM121 fused decode + prefill
-kernels live in
-[`kernelSrcs/nvfp4_fused_moe_cutedsl/`](../nvfp4_fused_moe_cutedsl/) and feed
-the same plugin via the `nvfp4_fused_moe` group.
+# Blackwell NVFP4 MoE CuTe DSL kernels
+
+This directory contains the split FC1/FC2 backend used by
+[`Nvfp4MoePlugin`](../../cpp/plugins/nvfp4MoePlugin/) on SM100, SM101,
+SM103, and SM110. The `sm110` symbol prefix is retained for compatibility.
+The separate SM120/SM121 backend lives in
+[`nvfp4_fused_moe_cutedsl`](../nvfp4_fused_moe_cutedsl/).
 
 Pipeline produced by the AOT pack:
 
 1. **FC1 (gather grouped GEMM + activation + FP4 requant)** — gathers routed
    tokens by expert, runs the FP4 blockscaled grouped GEMM, applies SwiGLU /
-   ReLU², and requantizes the intermediate activation back to NVFP4 (packed
+   ReLU² / GeGLU, and requantizes the intermediate activation back to NVFP4 (packed
    FP4 bytes + FP8-E4M3 scale-factor blocks).
-2. **FC2 (grouped GEMM + router-scale finalize / scatter)** — applies
-   `alpha = input_gsf * weight_gsf` in the kernel epilogue, multiplies by the
-   per-token router weight, and scatter-reduces the result back to the original
-   token layout, emitting `[T, H]` FP16.
+2. **FC2 (grouped GEMM + routed partials)** — applies the expert and router
+   scales and stores each FP16 contribution in its unique `[T, topK, H]` slot.
+3. **Ordered reduction** — sums slots in ascending top-k order, with FP32
+   accumulation and one final FP16 conversion by default. The runner also
+   exposes ordered FP16 accumulation and the atomic FP16 baseline for comparison.
+   Both ordered modes retain the per-route FP16 rounding from FC2.
 
-The legacy `nvfp4_moe` prefill/decode N-major sources and the legacy
-`Nvfp4MoePlugin` Marlin path are no longer part of this backend.
+The reduction runs on the same CUDA stream after FC2. It adds no host or
+whole-device synchronization. Its scratch space adds approximately
+`2 * T * topK * H` bytes. Rebuild TensorRT engines after this workspace change;
+plans without the current serialized workspace-layout version are rejected.
 
-## Supported Hardware
+## Kernel variants
 
-| GPU | SM | Status |
+The `nvfp4_moe` group exports five FC1 variants: ReLU² and SwiGLU with N-tiles
+128 and 256, and GeGLU with N-tile 128. It exports four FC2 variants:
+
+| Variant suffix (prefix `nvfp4_moe_sm110_fc2_`) | Output | N-tile |
 |---|---|---|
-| NVIDIA Thor | SM110 | Primary target (aarch64 cross build) |
+| `n128_fp16` | Atomic sum `[T, H]` | 128 |
+| `n256_fp16` | Atomic sum `[T, H]` | 256 |
+| `n128_partials_fp16` | Unique routed slots `[T, topK, H]` | 128 |
+| `n256_partials_fp16` | Unique routed slots `[T, topK, H]` | 256 |
 
-The kernels can also be exported on a Blackwell datacenter card (SM100 / SM103)
-for local iteration, but the only AOT artifact shipped is `aarch64/sm_110/`.
-Blackwell datacenter prefill / decode lives in the `nvfp4_fused_moe` group; the
-SM120 / SM121 GeForce path lives in `nvfp4_fused_moe_cutedsl/`.
-
-## Kernel Variants
-
-The `nvfp4_moe` group exports 6 AOT-compiled kernel objects (`.o` + `.h`
-pairs):
-
-### FC1 — Gather grouped GEMM + activation + FP4 requant (4 variants)
-
-| Variant | Activation | MMA N-tile |
-|---|---|---|
-| `nvfp4_moe_sm110_fc1_relu2_n128`  | ReLU²  | 128 |
-| `nvfp4_moe_sm110_fc1_relu2_n256`  | ReLU²  | 256 |
-| `nvfp4_moe_sm110_fc1_swiglu_n128` | SwiGLU | 128 |
-| `nvfp4_moe_sm110_fc1_swiglu_n256` | SwiGLU | 256 |
-
-### FC2 — Finalize with scatter-reduce (2 variants)
-
-| Variant | MMA N-tile |
-|---|---|
-| `nvfp4_moe_sm110_fc2_n128_fp16` | 128 |
-| `nvfp4_moe_sm110_fc2_n256_fp16` | 256 |
-
-FC2 outputs FP16 directly back into the token layout. The production runner
-launches `n128` unconditionally; `n256` is exported for follow-up benchmarking.
+The production runner dispatches N-tile 128. Separate symbols prevent linking
+an atomic-output artifact against a routed-partial output contract.
 
 ## Tensor Contract
 
-The AOT pack is specialized for the current Thor Qwen3 / Nemotron contract:
-`num_experts = 128` and `top_k = 8`. Hidden size and intermediate size remain
-runtime dimensions.
+The runner accepts `num_experts` in `{128, 256, 512}` and `1 <= top_k <= 32`.
+Hidden size and intermediate size are runtime dimensions. Input and output
+activations are FP16.
 
-- FC1 weights: `[E, N1, H / 2]` (N1 = `2 * I` for SwiGLU, `I` for ReLU²)
+- FC1 weights: `[E, N1, H / 2]` (N1 = `2 * I` for SwiGLU/GeGLU, `I` for ReLU²)
 - FC1 scales:  `[E, ceil(N1 / 128), ceil((H / 16) / 4), 32, 4, 4]`
 - FC2 weights: `[E, H, I / 2]`
 - FC2 scales:  `[E, ceil(H / 128), ceil((I / 16) / 4), 32, 4, 4]`
@@ -84,7 +68,7 @@ for the supported Docker and local-venv commands, dependency versions,
 cross-compilation, artifact layout, and CMake configuration.
 
 CMake auto-defines `CUTE_DSL_NVFP4_MOE_ENABLED`; the plugin uses this backend
-whenever `getSMVersion() == 110`.
+on SM100/101/103/110. CMake rejects an older artifact without routed-partial FC2.
 
 ## Standalone Kernel Compilation
 
@@ -121,7 +105,10 @@ python nvfp4_moe_cutedsl/export_fc2_kernel.py \
   --export_only
 ```
 
-`--activation` accepts `relu2` and `swiglu`; `--mma_tiler_n` accepts `128` and
+Add `--store-routed-partials` and use the corresponding `*_partials_fp16`
+symbol when exporting the ordered path.
+
+`--activation` accepts `relu2`, `swiglu`, and `geglu`; `--mma_tiler_n` accepts `128` and
 `256`; FC2's `--output_dtype` accepts `bf16` and `fp16` (the AOT pack only
 ships `fp16`).
 

@@ -25,6 +25,18 @@
         {
             "language": "english",
             "messages": [{"role": "assistant", "content": "The weather will stay sunny and warm all week, so we plan to walk along the river every evening after dinner."}]
+        },
+        {
+            "messages": [{"role": "assistant", "content": "The weather is sunny and warm."}]
+        },
+        {
+            "language": "english",
+            "instruct": "Speak in a whisper, very softly",
+            "messages": [{"role": "assistant", "content": "The weather is sunny and warm."}]
+        },
+        {
+            "speaker": "serena",
+            "messages": [{"role": "assistant", "content": "今儿天气真不错。"}]
         }
     ]
 }

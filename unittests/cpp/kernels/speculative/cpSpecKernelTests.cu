@@ -25,8 +25,10 @@
 #include <cuda_runtime.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -215,6 +217,130 @@ TEST(CpSpecKernels, SampleRowsDrawsFromTheGivenDistribution)
     }
 }
 
+// Given draft probability rows for three batches of two drafts each, and the tokens one packed draw picks
+// When the same rows and uniforms are drawn again two per group into rows of stride five, from column one onward
+// Then every token lands at its batch's row and draft column with the packed draw's value, and the columns no draft
+//      owns keep what they held
+TEST(CpSpecKernels, SampleRowsWritesEachGroupIntoItsOwnRow)
+{
+    cudaStream_t stream = nullptr;
+    constexpr int32_t groups = 3;
+    constexpr int32_t rowsPerGroup = 2;
+    constexpr int32_t rows = groups * rowsPerGroup;
+    constexpr int32_t groupStride = 5;
+    constexpr int32_t sentinel = -7;
+
+    auto probabilities = rt::Tensor({rows, kCodebookSize}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    auto uniforms = rt::Tensor({rows}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    auto packed = rt::Tensor({rows}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto wide = rt::Tensor({groups, groupStride}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto logits = rt::Tensor({rows, kCodebookSize}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    copyHostToDevice<float>(logits, randomLogits(rows, kCodebookSize, 2026U));
+    cpSpecTopKTopPProbs(logits, probabilities, rows, kCodebookSize, kCpTemperature, kCpTopK, kCpTopP, stream);
+    dsparkFillUniforms(uniforms, rows, /*philoxSeed=*/0xD1CEULL, /*philoxOffset=*/0ULL, stream);
+    copyHostToDevice<int32_t>(wide, std::vector<int32_t>(groups * groupStride, sentinel));
+
+    cpSpecSampleRows(probabilities, uniforms.dataPointer<float>(), packed, rows, kCodebookSize, stream);
+    rt::Tensor fromColumnOne(
+        wide.dataPointer<int32_t>() + 1, rt::Coords{groups * groupStride - 1}, rt::DeviceType::kGPU, DataType::kINT32);
+    cpSpecSampleRows(probabilities, uniforms.dataPointer<float>(), fromColumnOne, rows, kCodebookSize, stream,
+        rowsPerGroup, groupStride);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+
+    auto const packedHost = copyDeviceToHost<int32_t>(packed);
+    auto const wideHost = copyDeviceToHost<int32_t>(wide);
+    for (int32_t g = 0; g < groups; ++g)
+    {
+        for (int32_t column = 0; column < groupStride; ++column)
+        {
+            int32_t const draft = column - 1;
+            int32_t const expected
+                = draft >= 0 && draft < rowsPerGroup ? packedHost[g * rowsPerGroup + draft] : sentinel;
+            EXPECT_EQ(wideHost[g * groupStride + column], expected) << "group=" << g << " column=" << column;
+        }
+    }
+}
+
+// Given one round whose draft rows equal its target rows, so the verifier accepts whatever token it reads, and its
+//       draft tokens laid out in rows of stride five from column one onward, with junk in the columns between
+// When the verifier reads the tokens at that stride, and again packed at the proposal length
+// Then every batch commits exactly its drafted tokens in order, followed by the bonus code the packed layout commits
+TEST(CpSpecKernels, ProbabilisticAcceptReadsDraftTokensAtTheirOwnStride)
+{
+    cudaStream_t stream = nullptr;
+    constexpr int32_t batchSize = 8;
+    constexpr int32_t proposalLen = 3;
+    constexpr int32_t verifyLen = proposalLen + 1;
+    constexpr int32_t uniformStride = 2 * proposalLen + 1;
+    constexpr int32_t tokenStride = 5;
+    constexpr int32_t vocabSize = 64;
+    constexpr int32_t junk = vocabSize - 1;
+
+    auto targetLogits = rt::Tensor({batchSize * verifyLen, vocabSize}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    copyHostToDevice<float>(targetLogits, randomLogits(batchSize * verifyLen, vocabSize, 77U));
+    auto targetProbs = rt::Tensor({batchSize, verifyLen, vocabSize}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    cpSpecTopKTopPProbs(
+        targetLogits, targetProbs, batchSize * verifyLen, vocabSize, kCpTemperature, kCpTopK, kCpTopP, stream);
+
+    auto const targetHost = copyDeviceToHost<float>(targetProbs);
+    std::vector<float> draftHost(static_cast<size_t>(batchSize) * proposalLen * vocabSize);
+    std::vector<int32_t> packedHost(static_cast<size_t>(batchSize) * proposalLen);
+    std::vector<int32_t> wideHost(static_cast<size_t>(batchSize) * tokenStride, junk);
+    std::mt19937 rng(78U);
+    std::uniform_int_distribution<int32_t> tokenDist(0, junk - 1);
+    for (int32_t b = 0; b < batchSize; ++b)
+    {
+        for (int32_t t = 0; t < proposalLen; ++t)
+        {
+            std::copy_n(targetHost.begin() + (static_cast<size_t>(b) * verifyLen + t) * vocabSize, vocabSize,
+                draftHost.begin() + (static_cast<size_t>(b) * proposalLen + t) * vocabSize);
+            int32_t const token = tokenDist(rng);
+            packedHost[static_cast<size_t>(b) * proposalLen + t] = token;
+            wideHost[static_cast<size_t>(b) * tokenStride + 1 + t] = token;
+        }
+    }
+    auto draftProbs = rt::Tensor({batchSize, proposalLen, vocabSize}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    copyHostToDevice<float>(draftProbs, draftHost);
+    auto packedIds = rt::Tensor({batchSize, proposalLen}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto wideIds = rt::Tensor({batchSize, tokenStride}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto proposalLengths = rt::Tensor({batchSize}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto acceptUniforms = rt::Tensor({batchSize, uniformStride}, rt::DeviceType::kGPU, DataType::kFLOAT);
+    copyHostToDevice<int32_t>(packedIds, packedHost);
+    copyHostToDevice<int32_t>(wideIds, wideHost);
+    copyHostToDevice<int32_t>(proposalLengths, std::vector<int32_t>(batchSize, proposalLen));
+    dsparkFillUniforms(acceptUniforms, batchSize * uniformStride, /*philoxSeed=*/0x51ED270BULL, 5ULL, stream);
+
+    auto packedAccepted = rt::Tensor({batchSize, verifyLen}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto packedLength = rt::Tensor({batchSize}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto wideAccepted = rt::Tensor({batchSize, verifyLen}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto wideLength = rt::Tensor({batchSize}, rt::DeviceType::kGPU, DataType::kINT32);
+    cpSpecProbabilisticAccept(targetProbs, draftProbs, packedIds, proposalLengths, acceptUniforms.dataPointer<float>(),
+        packedAccepted, packedLength, batchSize, proposalLen, proposalLen, proposalLen, vocabSize, stream);
+    rt::Tensor fromColumnOne(wideIds.dataPointer<int32_t>() + 1, rt::Coords{batchSize * tokenStride - 1},
+        rt::DeviceType::kGPU, DataType::kINT32);
+    cpSpecProbabilisticAccept(targetProbs, draftProbs, fromColumnOne, proposalLengths,
+        acceptUniforms.dataPointer<float>(), wideAccepted, wideLength, batchSize, proposalLen, tokenStride, proposalLen,
+        vocabSize, stream);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+
+    auto const packedLengthHost = copyDeviceToHost<int32_t>(packedLength);
+    auto const wideLengthHost = copyDeviceToHost<int32_t>(wideLength);
+    auto const packedAcceptedHost = copyDeviceToHost<int32_t>(packedAccepted);
+    auto const wideAcceptedHost = copyDeviceToHost<int32_t>(wideAccepted);
+    for (int32_t b = 0; b < batchSize; ++b)
+    {
+        EXPECT_EQ(packedLengthHost[b], verifyLen) << "batch=" << b;
+        EXPECT_EQ(wideLengthHost[b], verifyLen) << "batch=" << b;
+        for (int32_t t = 0; t < proposalLen; ++t)
+        {
+            EXPECT_EQ(wideAcceptedHost[b * verifyLen + t], packedHost[static_cast<size_t>(b) * proposalLen + t])
+                << "batch=" << b << " pos=" << t;
+        }
+        EXPECT_EQ(wideAcceptedHost[b * verifyLen + proposalLen], packedAcceptedHost[b * verifyLen + proposalLen])
+            << "batch=" << b;
+    }
+}
+
 TEST(CpSpecKernels, ProbabilisticAcceptMatchesDSparkVerdicts)
 {
     cudaStream_t stream = nullptr;
@@ -270,7 +396,7 @@ TEST(CpSpecKernels, ProbabilisticAcceptMatchesDSparkVerdicts)
     dsparkProbabilisticAccept(targetProbs, draftProbs, draftIds, proposalLengths, acceptUniforms, refIds, refLen,
         batchSize, proposalLen, proposalLen, vocabSize, stream);
     cpSpecProbabilisticAccept(targetProbs, draftProbs, draftIds, proposalLengths, acceptUniforms.dataPointer<float>(),
-        actIds, actLen, batchSize, proposalLen, proposalLen, vocabSize, stream);
+        actIds, actLen, batchSize, proposalLen, proposalLen, proposalLen, vocabSize, stream);
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
     auto const refLenHost = copyDeviceToHost<int32_t>(refLen);
@@ -498,7 +624,7 @@ MockRound runMockRound(int32_t batchSize, int32_t verifyLen, int32_t vocabSize, 
     }
 
     cpSpecProbabilisticAccept(targetProbs, draftProbs, draftIds, proposalLengths, acceptUniforms.dataPointer<float>(),
-        acceptedIds, acceptLength, batchSize, proposalLen, proposalLen, vocabSize, stream);
+        acceptedIds, acceptLength, batchSize, proposalLen, proposalLen, proposalLen, vocabSize, stream);
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
     return MockRound{copyDeviceToHost<int32_t>(acceptLength), copyDeviceToHost<int32_t>(acceptedIds),
@@ -546,4 +672,461 @@ TEST(CpSpecKernels, MockRoundAcceptsEveryDraftWhenTargetEqualsDraft)
                 << "batch=" << b << " pos=" << i;
         }
     }
+}
+
+//! The host bookkeeping the speculative rounds ran before their state moved to the device: the reference the begin
+//! and commit kernels must reproduce byte for byte.
+namespace
+{
+
+constexpr int32_t kRoundCodebook = 16;
+constexpr int32_t kRoundCpHidden = 32;
+constexpr int32_t kRoundTalkerHidden = 48;
+constexpr int32_t kIntSentinel = -9;
+
+struct HostRoundState
+{
+    std::vector<int32_t> committed;
+    std::vector<int32_t> baseLengths;
+    std::vector<int32_t> frameCodes;    //!< [batch, numCodes]
+    std::vector<int32_t> verifyCodeIds; //!< [batch, window]
+    std::vector<half> ctx;              //!< [batch, cpHidden]
+    std::vector<half> codecHiddens;     //!< [batch, numCodes + 1, talkerHidden]
+};
+
+struct HostRoundPlanes
+{
+    std::vector<int32_t> draftHidden;
+    std::vector<int32_t> draftHead;
+    std::vector<int32_t> verifyHidden;
+    std::vector<int32_t> verifyHead;
+    std::vector<int32_t> verifyTable;
+    std::vector<int32_t> proposals;
+    std::vector<int32_t> positions;
+    std::vector<int32_t> queryStarts;
+    std::vector<int32_t> queryLengths;
+    std::vector<int32_t> pastLengths;
+    std::vector<int32_t> attentionLengths;
+    std::vector<int64_t> logitsRows;
+};
+
+HostRoundPlanes referenceRoundPlanes(HostRoundState const& state, int32_t n, int32_t numCodes)
+{
+    HostRoundPlanes planes;
+    int32_t const batch = static_cast<int32_t>(state.committed.size());
+    int32_t const seqLen = n + 1;
+    for (int32_t b = 0; b < batch; ++b)
+    {
+        int32_t const m = state.committed[b];
+        for (int32_t t = 0; t < n; ++t)
+        {
+            planes.draftHidden.push_back(b);
+            planes.draftHead.push_back(std::clamp(m + t, 0, numCodes - 1));
+        }
+        for (int32_t i = 0; i < seqLen; ++i)
+        {
+            planes.verifyHidden.push_back(b * seqLen + i);
+            planes.verifyHead.push_back(std::clamp(m + i, 0, numCodes - 1));
+            planes.verifyTable.push_back(std::clamp(m - 1 + i, 0, numCodes - 1));
+            planes.positions.push_back(state.baseLengths[b] + i);
+        }
+        planes.proposals.push_back(std::max(0, std::min(n, numCodes - m - 1)));
+        planes.queryStarts.push_back(b * seqLen);
+        planes.queryLengths.push_back(seqLen);
+        planes.pastLengths.push_back(state.baseLengths[b]);
+        planes.attentionLengths.push_back(state.baseLengths[b] + seqLen);
+        planes.logitsRows.push_back(b * seqLen + seqLen - 1);
+    }
+    planes.queryStarts.push_back(batch * seqLen);
+    return planes;
+}
+
+void copyHalfRow(
+    std::vector<half>& target, size_t targetRow, std::vector<half> const& source, size_t sourceRow, int32_t width)
+{
+    std::copy_n(source.begin() + sourceRow * width, width, target.begin() + targetRow * width);
+}
+
+void referenceCommit(HostRoundState& state, std::vector<int32_t> const& acceptLength,
+    std::vector<int32_t> const& acceptedIds, std::vector<half> const& verifyHidden,
+    std::vector<std::vector<half>> const& tables, int32_t n, int32_t window, int32_t numCodes)
+{
+    int32_t const batch = static_cast<int32_t>(state.committed.size());
+    int32_t const seqLen = n + 1;
+    for (int32_t b = 0; b < batch; ++b)
+    {
+        int32_t const m = state.committed[b];
+        int32_t const accepted = n == 0 ? 1 : acceptLength[b];
+        int32_t const usable = std::min(accepted, numCodes - m);
+        for (int32_t i = 0; i < usable; ++i)
+        {
+            int32_t const code = acceptedIds[b * seqLen + i];
+            state.frameCodes[b * numCodes + m + i] = code;
+            int32_t const position = m + 1 + i;
+            if (position <= numCodes - 1)
+            {
+                copyHalfRow(state.codecHiddens, static_cast<size_t>(b) * (numCodes + 1) + position,
+                    tables[position - 1], code, kRoundTalkerHidden);
+            }
+        }
+        if (usable > 0)
+        {
+            state.baseLengths[b] += usable;
+            state.verifyCodeIds[b * window] = acceptedIds[b * seqLen + usable - 1];
+            copyHalfRow(state.ctx, b, verifyHidden, static_cast<size_t>(b) * seqLen + usable - 1, kRoundCpHidden);
+        }
+        state.committed[b] = m + usable;
+    }
+}
+
+std::vector<half> randomHalves(size_t count, std::mt19937& rng)
+{
+    std::uniform_real_distribution<float> dist(-1.0F, 1.0F);
+    std::vector<half> values(count);
+    for (auto& value : values)
+    {
+        value = __float2half(dist(rng));
+    }
+    return values;
+}
+
+bool sameHalves(std::vector<half> const& a, std::vector<half> const& b)
+{
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(half)) == 0;
+}
+
+//! Device buffers of one frame's rounds, every one sentinel-filled before the frame starts.
+struct DeviceRounds
+{
+    DeviceRounds(int32_t batch, int32_t window, int32_t numCodes)
+        : status({1}, rt::DeviceType::kGPU, DataType::kINT32)
+        , committed({batch}, rt::DeviceType::kGPU, DataType::kINT32)
+        , baseLengths({batch}, rt::DeviceType::kGPU, DataType::kINT32)
+        , frameCodes({batch, numCodes}, rt::DeviceType::kGPU, DataType::kINT32)
+        , verifyCodeIds({batch, window}, rt::DeviceType::kGPU, DataType::kINT32)
+        , ctx({batch, kRoundCpHidden}, rt::DeviceType::kGPU, DataType::kHALF)
+        , codecHiddens({batch, numCodes + 1, kRoundTalkerHidden}, rt::DeviceType::kGPU, DataType::kHALF)
+    {
+        for (auto* plane : {&draftHidden, &draftHead, &verifyHidden, &verifyHead, &verifyTable, &positions})
+        {
+            *plane = rt::Tensor({batch * window}, rt::DeviceType::kGPU, DataType::kINT32);
+            copyHostToDevice<int32_t>(*plane, std::vector<int32_t>(batch * window, kIntSentinel));
+        }
+        for (auto* plane : {&proposals, &queryLengths, &pastLengths, &attentionLengths})
+        {
+            *plane = rt::Tensor({batch}, rt::DeviceType::kGPU, DataType::kINT32);
+            copyHostToDevice<int32_t>(*plane, std::vector<int32_t>(batch, kIntSentinel));
+        }
+        queryStarts = rt::Tensor({batch + 1}, rt::DeviceType::kGPU, DataType::kINT32);
+        copyHostToDevice<int32_t>(queryStarts, std::vector<int32_t>(batch + 1, kIntSentinel));
+        logitsRows = rt::Tensor({batch}, rt::DeviceType::kGPU, DataType::kINT64);
+        copyHostToDevice<int64_t>(logitsRows, std::vector<int64_t>(batch, kIntSentinel));
+    }
+
+    rt::Tensor status;
+    rt::Tensor committed;
+    rt::Tensor baseLengths;
+    rt::Tensor frameCodes;
+    rt::Tensor verifyCodeIds;
+    rt::Tensor ctx;
+    rt::Tensor codecHiddens;
+    rt::Tensor draftHidden;
+    rt::Tensor draftHead;
+    rt::Tensor verifyHidden;
+    rt::Tensor verifyHead;
+    rt::Tensor verifyTable;
+    rt::Tensor proposals;
+    rt::Tensor positions;
+    rt::Tensor queryStarts;
+    rt::Tensor queryLengths;
+    rt::Tensor pastLengths;
+    rt::Tensor attentionLengths;
+    rt::Tensor logitsRows;
+};
+
+//! Compare the device state with the reference; returns how many arrays differ.
+int32_t compareState(DeviceRounds& device, HostRoundState const& host)
+{
+    int32_t differing = 0;
+    differing += copyDeviceToHost<int32_t>(device.committed) != host.committed;
+    differing += copyDeviceToHost<int32_t>(device.baseLengths) != host.baseLengths;
+    differing += copyDeviceToHost<int32_t>(device.frameCodes) != host.frameCodes;
+    differing += copyDeviceToHost<int32_t>(device.verifyCodeIds) != host.verifyCodeIds;
+    differing += !sameHalves(copyDeviceToHost<half>(device.ctx), host.ctx);
+    differing += !sameHalves(copyDeviceToHost<half>(device.codecHiddens), host.codecHiddens);
+    differing += copyDeviceToHost<int32_t>(device.status)[0] != 0;
+    return differing;
+}
+
+//! Compare the round planes' written prefixes with the reference; returns how many planes differ.
+int32_t comparePlanes(DeviceRounds& device, HostRoundPlanes const& host)
+{
+    auto prefixDiffers = [](rt::Tensor const& tensor, auto const& expected) {
+        using Value = typename std::decay_t<decltype(expected)>::value_type;
+        auto const actual = copyDeviceToHost<Value>(tensor);
+        return !std::equal(expected.begin(), expected.end(), actual.begin());
+    };
+    int32_t differing = 0;
+    differing += prefixDiffers(device.draftHidden, host.draftHidden);
+    differing += prefixDiffers(device.draftHead, host.draftHead);
+    differing += prefixDiffers(device.verifyHidden, host.verifyHidden);
+    differing += prefixDiffers(device.verifyHead, host.verifyHead);
+    differing += prefixDiffers(device.verifyTable, host.verifyTable);
+    differing += prefixDiffers(device.proposals, host.proposals);
+    differing += prefixDiffers(device.positions, host.positions);
+    differing += prefixDiffers(device.queryStarts, host.queryStarts);
+    differing += prefixDiffers(device.queryLengths, host.queryLengths);
+    differing += prefixDiffers(device.pastLengths, host.pastLengths);
+    differing += prefixDiffers(device.attentionLengths, host.attentionLengths);
+    differing += prefixDiffers(device.logitsRows, host.logitsRows);
+    return differing;
+}
+
+} // namespace
+
+// Given random codec tables, prefill hidden rows and code_1 values, and rounds whose accept lengths, codes and verify
+//       hidden rows are random, so rows finish their frames in different rounds and the last rounds draft nothing
+// When a frame runs through the begin-frame, code_1, begin-round and commit kernels for cohorts of 1..4 rows, verify
+//      windows of 2, 3, 4 and 8, and 15- and 31-code frames
+// Then after every kernel the selectors, proposals, verify metadata, committed counts, base lengths, codes, verify
+//      rows, contexts and codec-hidden windows equal what the host bookkeeping they replace computes
+TEST(CpSpecKernels, RoundStateKernelsMatchTheHostBookkeeping)
+{
+    cudaStream_t stream = nullptr;
+    int32_t draftlessRounds = 0;
+    int32_t roundsAfterARowFinished = 0;
+    for (int32_t numCodes : {15, 31})
+    {
+        for (int32_t window : {2, 3, 4, 8})
+        {
+            for (int32_t batch = 1; batch <= 4; ++batch)
+            {
+                std::mt19937 rng(static_cast<uint32_t>(numCodes * 1000 + window * 10 + batch));
+                std::uniform_int_distribution<int32_t> codeDist(0, kRoundCodebook - 1);
+
+                std::vector<std::vector<half>> tables;
+                std::vector<rt::Tensor> deviceTables;
+                std::vector<half const*> tablePointers;
+                for (int32_t g = 0; g < numCodes; ++g)
+                {
+                    tables.push_back(randomHalves(static_cast<size_t>(kRoundCodebook) * kRoundTalkerHidden, rng));
+                    deviceTables.emplace_back(
+                        rt::Coords{kRoundCodebook, kRoundTalkerHidden}, rt::DeviceType::kGPU, DataType::kHALF);
+                    copyHostToDevice<half>(deviceTables.back(), tables.back());
+                    tablePointers.push_back(static_cast<half const*>(deviceTables.back().rawPointer()));
+                }
+                auto tablePointerArray = rt::Tensor(
+                    {static_cast<int64_t>(numCodes * sizeof(half const*))}, rt::DeviceType::kGPU, DataType::kINT8);
+                CUDA_CHECK(cudaMemcpy(tablePointerArray.rawPointer(), tablePointers.data(),
+                    numCodes * sizeof(half const*), cudaMemcpyHostToDevice));
+
+                auto const prefillHost = randomHalves(static_cast<size_t>(batch) * 2 * kRoundCpHidden, rng);
+                std::vector<int32_t> codeOneHost(batch);
+                for (auto& code : codeOneHost)
+                {
+                    code = codeDist(rng);
+                }
+                auto prefill = rt::Tensor({batch * 2, kRoundCpHidden}, rt::DeviceType::kGPU, DataType::kHALF);
+                auto codeOne = rt::Tensor({batch}, rt::DeviceType::kGPU, DataType::kINT32);
+                copyHostToDevice<half>(prefill, prefillHost);
+                copyHostToDevice<int32_t>(codeOne, codeOneHost);
+
+                DeviceRounds device(batch, window, numCodes);
+                HostRoundState host;
+                host.committed.assign(batch, kIntSentinel);
+                host.baseLengths.assign(batch, kIntSentinel);
+                host.frameCodes.assign(static_cast<size_t>(batch) * numCodes, kIntSentinel);
+                host.verifyCodeIds.assign(static_cast<size_t>(batch) * window, kIntSentinel);
+                host.ctx.assign(static_cast<size_t>(batch) * kRoundCpHidden, __float2half(5.0F));
+                host.codecHiddens.assign(
+                    static_cast<size_t>(batch) * (numCodes + 1) * kRoundTalkerHidden, __float2half(5.0F));
+                copyHostToDevice<int32_t>(device.status, std::vector<int32_t>{kIntSentinel});
+                copyHostToDevice<int32_t>(device.committed, host.committed);
+                copyHostToDevice<int32_t>(device.baseLengths, host.baseLengths);
+                copyHostToDevice<int32_t>(device.frameCodes, host.frameCodes);
+                copyHostToDevice<int32_t>(device.verifyCodeIds, host.verifyCodeIds);
+                copyHostToDevice<half>(device.ctx, host.ctx);
+                copyHostToDevice<half>(device.codecHiddens, host.codecHiddens);
+
+                CpSpecFrameState const state{device.status.dataPointer<int32_t>(),
+                    device.committed.dataPointer<int32_t>(), device.baseLengths.dataPointer<int32_t>(),
+                    device.frameCodes.dataPointer<int32_t>(), device.verifyCodeIds.dataPointer<int32_t>(),
+                    static_cast<half*>(device.ctx.rawPointer()), static_cast<half*>(device.codecHiddens.rawPointer()),
+                    static_cast<half const* const*>(tablePointerArray.rawPointer()), window, kRoundCpHidden,
+                    kRoundTalkerHidden, numCodes};
+                CpSpecRoundPlanes const planes{device.draftHidden.dataPointer<int32_t>(),
+                    device.draftHead.dataPointer<int32_t>(), device.verifyHidden.dataPointer<int32_t>(),
+                    device.verifyHead.dataPointer<int32_t>(), device.verifyTable.dataPointer<int32_t>(),
+                    device.proposals.dataPointer<int32_t>(), device.positions.dataPointer<int32_t>(),
+                    device.queryStarts.dataPointer<int32_t>(), device.queryLengths.dataPointer<int32_t>(),
+                    device.pastLengths.dataPointer<int32_t>(), device.attentionLengths.dataPointer<int32_t>(),
+                    device.logitsRows.dataPointer<int64_t>()};
+
+                cpSpecBeginFrame(state, static_cast<half const*>(prefill.rawPointer()), batch, stream);
+                CUDA_CHECK(cudaStreamSynchronize(stream));
+                host.committed.assign(batch, 1);
+                host.baseLengths.assign(batch, 2);
+                for (int32_t b = 0; b < batch; ++b)
+                {
+                    copyHalfRow(host.ctx, b, prefillHost, static_cast<size_t>(b) * 2 + 1, kRoundCpHidden);
+                }
+                ASSERT_EQ(compareState(device, host), 0)
+                    << "after begin-frame; codes=" << numCodes << " window=" << window << " batch=" << batch;
+
+                cpSpecCommitCodeOne(state, codeOne.dataPointer<int32_t>(), batch, stream);
+                CUDA_CHECK(cudaStreamSynchronize(stream));
+                for (int32_t b = 0; b < batch; ++b)
+                {
+                    host.frameCodes[static_cast<size_t>(b) * numCodes] = codeOneHost[b];
+                    host.verifyCodeIds[static_cast<size_t>(b) * window] = codeOneHost[b];
+                    copyHalfRow(host.codecHiddens, static_cast<size_t>(b) * (numCodes + 1) + 1, tables[0],
+                        codeOneHost[b], kRoundTalkerHidden);
+                }
+                ASSERT_EQ(compareState(device, host), 0)
+                    << "after code_1; codes=" << numCodes << " window=" << window << " batch=" << batch;
+
+                for (int32_t round = 0; *std::min_element(host.committed.begin(), host.committed.end()) < numCodes;
+                    ++round)
+                {
+                    int32_t maxRemaining = 0;
+                    for (int32_t m : host.committed)
+                    {
+                        maxRemaining = std::max(maxRemaining, numCodes - m);
+                    }
+                    int32_t const n = std::max(0, std::min(window - 1, maxRemaining - 1));
+                    int32_t const seqLen = n + 1;
+                    draftlessRounds += n == 0;
+                    roundsAfterARowFinished
+                        += *std::max_element(host.committed.begin(), host.committed.end()) == numCodes;
+
+                    cpSpecBeginRound(state, planes, n, batch, stream);
+                    CUDA_CHECK(cudaStreamSynchronize(stream));
+                    ASSERT_EQ(comparePlanes(device, referenceRoundPlanes(host, n, numCodes)), 0)
+                        << "begin-round " << round << "; codes=" << numCodes << " window=" << window
+                        << " batch=" << batch;
+
+                    // A round without drafts must not read its accept lengths, so they hold junk here.
+                    std::uniform_int_distribution<int32_t> acceptDist(1, seqLen);
+                    std::vector<int32_t> acceptLengthHost(batch);
+                    for (auto& accepted : acceptLengthHost)
+                    {
+                        accepted = n == 0 ? seqLen + 3 : acceptDist(rng);
+                    }
+                    std::vector<int32_t> acceptedHost(static_cast<size_t>(batch) * seqLen);
+                    for (auto& code : acceptedHost)
+                    {
+                        code = codeDist(rng);
+                    }
+                    auto const verifyHiddenHost
+                        = randomHalves(static_cast<size_t>(batch) * seqLen * kRoundCpHidden, rng);
+                    auto acceptLength = rt::Tensor({batch}, rt::DeviceType::kGPU, DataType::kINT32);
+                    auto accepted = rt::Tensor({batch, seqLen}, rt::DeviceType::kGPU, DataType::kINT32);
+                    auto verifyHidden
+                        = rt::Tensor({batch * seqLen, kRoundCpHidden}, rt::DeviceType::kGPU, DataType::kHALF);
+                    copyHostToDevice<int32_t>(acceptLength, acceptLengthHost);
+                    copyHostToDevice<int32_t>(accepted, acceptedHost);
+                    copyHostToDevice<half>(verifyHidden, verifyHiddenHost);
+
+                    cpSpecCommitRound(state, acceptLength.dataPointer<int32_t>(), accepted.dataPointer<int32_t>(),
+                        static_cast<half const*>(verifyHidden.rawPointer()), n, batch, stream);
+                    CUDA_CHECK(cudaStreamSynchronize(stream));
+                    referenceCommit(
+                        host, acceptLengthHost, acceptedHost, verifyHiddenHost, tables, n, window, numCodes);
+                    ASSERT_EQ(compareState(device, host), 0)
+                        << "commit " << round << "; codes=" << numCodes << " window=" << window << " batch=" << batch;
+                }
+            }
+        }
+    }
+    // Without these the clamps and the kept-prefix cut would go untested.
+    EXPECT_GT(draftlessRounds, 0);
+    EXPECT_GT(roundsAfterARowFinished, 0);
+}
+
+// Given a cohort of three rows past code_1, one round of two drafts, and an accept length one past the window for
+//       the middle row
+// When the round is committed
+// Then the status reports the out-of-range length and the middle row keeps its state, while the others commit
+TEST(CpSpecKernels, RoundCommitFlagsAnAcceptLengthPastTheWindow)
+{
+    cudaStream_t stream = nullptr;
+    constexpr int32_t batch = 3;
+    constexpr int32_t window = 3;
+    constexpr int32_t numCodes = 15;
+    constexpr int32_t n = 2;
+    constexpr int32_t seqLen = n + 1;
+    std::mt19937 rng(31U);
+
+    std::vector<std::vector<half>> tables;
+    std::vector<rt::Tensor> deviceTables;
+    std::vector<half const*> tablePointers;
+    for (int32_t g = 0; g < numCodes; ++g)
+    {
+        tables.push_back(randomHalves(static_cast<size_t>(kRoundCodebook) * kRoundTalkerHidden, rng));
+        deviceTables.emplace_back(
+            rt::Coords{kRoundCodebook, kRoundTalkerHidden}, rt::DeviceType::kGPU, DataType::kHALF);
+        copyHostToDevice<half>(deviceTables.back(), tables.back());
+        tablePointers.push_back(static_cast<half const*>(deviceTables.back().rawPointer()));
+    }
+    auto tablePointerArray
+        = rt::Tensor({static_cast<int64_t>(numCodes * sizeof(half const*))}, rt::DeviceType::kGPU, DataType::kINT8);
+    CUDA_CHECK(cudaMemcpy(
+        tablePointerArray.rawPointer(), tablePointers.data(), numCodes * sizeof(half const*), cudaMemcpyHostToDevice));
+
+    DeviceRounds device(batch, window, numCodes);
+    HostRoundState host;
+    host.committed.assign(batch, 1);
+    host.baseLengths.assign(batch, 2);
+    host.frameCodes.assign(static_cast<size_t>(batch) * numCodes, kIntSentinel);
+    host.verifyCodeIds.assign(static_cast<size_t>(batch) * window, kIntSentinel);
+    host.ctx = randomHalves(static_cast<size_t>(batch) * kRoundCpHidden, rng);
+    host.codecHiddens.assign(static_cast<size_t>(batch) * (numCodes + 1) * kRoundTalkerHidden, __float2half(5.0F));
+    copyHostToDevice<int32_t>(device.status, std::vector<int32_t>{0});
+    copyHostToDevice<int32_t>(device.committed, host.committed);
+    copyHostToDevice<int32_t>(device.baseLengths, host.baseLengths);
+    copyHostToDevice<int32_t>(device.frameCodes, host.frameCodes);
+    copyHostToDevice<int32_t>(device.verifyCodeIds, host.verifyCodeIds);
+    copyHostToDevice<half>(device.ctx, host.ctx);
+    copyHostToDevice<half>(device.codecHiddens, host.codecHiddens);
+    CpSpecFrameState const state{device.status.dataPointer<int32_t>(), device.committed.dataPointer<int32_t>(),
+        device.baseLengths.dataPointer<int32_t>(), device.frameCodes.dataPointer<int32_t>(),
+        device.verifyCodeIds.dataPointer<int32_t>(), static_cast<half*>(device.ctx.rawPointer()),
+        static_cast<half*>(device.codecHiddens.rawPointer()),
+        static_cast<half const* const*>(tablePointerArray.rawPointer()), window, kRoundCpHidden, kRoundTalkerHidden,
+        numCodes};
+
+    std::vector<int32_t> const acceptLengthHost{2, seqLen + 1, seqLen};
+    std::vector<int32_t> acceptedHost(static_cast<size_t>(batch) * seqLen);
+    std::uniform_int_distribution<int32_t> codeDist(0, kRoundCodebook - 1);
+    for (auto& code : acceptedHost)
+    {
+        code = codeDist(rng);
+    }
+    auto const verifyHiddenHost = randomHalves(static_cast<size_t>(batch) * seqLen * kRoundCpHidden, rng);
+    auto acceptLength = rt::Tensor({batch}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto accepted = rt::Tensor({batch, seqLen}, rt::DeviceType::kGPU, DataType::kINT32);
+    auto verifyHidden = rt::Tensor({batch * seqLen, kRoundCpHidden}, rt::DeviceType::kGPU, DataType::kHALF);
+    copyHostToDevice<int32_t>(acceptLength, acceptLengthHost);
+    copyHostToDevice<int32_t>(accepted, acceptedHost);
+    copyHostToDevice<half>(verifyHidden, verifyHiddenHost);
+
+    cpSpecCommitRound(state, acceptLength.dataPointer<int32_t>(), accepted.dataPointer<int32_t>(),
+        static_cast<half const*>(verifyHidden.rawPointer()), n, batch, stream);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+
+    // The reference commits the two in-range rows and leaves the middle one as it was.
+    HostRoundState expected = host;
+    HostRoundState middleKept = host;
+    referenceCommit(expected, acceptLengthHost, acceptedHost, verifyHiddenHost, tables, n, window, numCodes);
+    expected.committed[1] = middleKept.committed[1];
+    expected.baseLengths[1] = middleKept.baseLengths[1];
+    std::copy_n(middleKept.frameCodes.begin() + numCodes, numCodes, expected.frameCodes.begin() + numCodes);
+    expected.verifyCodeIds[window] = middleKept.verifyCodeIds[window];
+    std::copy_n(middleKept.ctx.begin() + kRoundCpHidden, kRoundCpHidden, expected.ctx.begin() + kRoundCpHidden);
+    size_t const window1 = static_cast<size_t>(numCodes + 1) * kRoundTalkerHidden;
+    std::copy_n(middleKept.codecHiddens.begin() + window1, window1, expected.codecHiddens.begin() + window1);
+
+    EXPECT_EQ(copyDeviceToHost<int32_t>(device.status)[0], kCpSpecAcceptLengthOutOfRange);
+    copyHostToDevice<int32_t>(device.status, std::vector<int32_t>{0});
+    EXPECT_EQ(compareState(device, expected), 0);
 }

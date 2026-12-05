@@ -95,14 +95,19 @@ public:
     //! \param checkpointDir Original model checkpoint used for runtime weights
     //! \param stream CUDA stream for operations
     //! \param kvCacheConfig KV cache layout from the LLM (from KVCacheManager::Config())
+    //! \param enableActionCudaGraph Enable initialization-time denoising graph capture for TP=1.
     //! \throws std::runtime_error If engine loading, configuration parsing, or allocation fails.
     //!
     //! config.json must include rope_theta and num_hidden_layers (decoder layer count)
     Alpamayo1ActionRunner(std::string const& engineDir, std::string const& checkpointDir, cudaStream_t stream,
         KVCacheManager::Config const& kvCacheConfig, int32_t tensorParallelSize, int32_t tensorParallelRank,
-        std::vector<std::array<float, 2>> kvCacheScales);
+        std::vector<std::array<float, 2>> kvCacheScales, bool enableActionCudaGraph = true);
 
-    ~Alpamayo1ActionRunner() noexcept = default;
+    ~Alpamayo1ActionRunner() noexcept;
+
+    //! Prepare graphs for supported batch sizes after context memory and LLM KV pools are ready.
+    //! Recoverable capture failures keep the affected batch on eager execution.
+    void initializeCudaGraphs(cudaStream_t stream, HybridCacheManager const& kvcache);
 
     //! \brief Get the required context memory size for this engine
     //! \return Required context memory size in bytes
@@ -163,6 +168,13 @@ public:
         tokenizer::Tokenizer const* tokenizer);
 
 private:
+    bool enqueueDenoiseLoop(nvinfer1::IExecutionContext& context, cudaStream_t stream, int32_t activeBatchSize);
+    void captureDenoiseGraph(cudaStream_t stream, int32_t activeBatchSize);
+    cudaError_t releaseDenoiseGraphs() noexcept;
+    void updatePagedMetadata(cudaStream_t stream, int32_t activeBatchSize, int32_t const* lengthsHost);
+    void bindDenoiseInputs(nvinfer1::IExecutionContext& context, HybridCacheManager const& kvcache,
+        int32_t activeBatchSize, rt::Tensor const& lengthsDevice, rt::Tensor const& pageTable);
+
     // Number of denoising steps run by the diffusion head
     static constexpr int32_t kNumDenoiseSteps = 10;
 
@@ -176,10 +188,11 @@ private:
 
     //! \brief Set TensorRT input shapes for the current active batch (dynamic batch / seq_length).
     //! \param activeBatchSize Number of active sequences
-    void setPagedInputShapes(int32_t activeBatchSize, HybridCacheManager const& kvcache);
+    void setPagedInputShapes(
+        nvinfer1::IExecutionContext& context, int32_t activeBatchSize, HybridCacheManager const& kvcache);
 
     //! Shape the dense action inputs used for TP>1.
-    void setDenseInputShapes(int32_t activeBatchSize);
+    void setDenseInputShapes(nvinfer1::IExecutionContext& context, int32_t activeBatchSize);
 
     //! Gather and dequantize TP KV shards into rank-zero dense action caches.
     bool gatherDenseKV(cudaStream_t stream, HybridCacheManager const& kvcache, ActionKvBatchView const& batch);
@@ -200,6 +213,23 @@ private:
     std::unique_ptr<nvinfer1::ICudaEngine> mEngine{nullptr};
     std::unique_ptr<nvinfer1::IExecutionContext> mContext{nullptr};
     std::unique_ptr<ExternalWeightManager> mExternalWeights{nullptr};
+
+    bool mActionGraphEnabled{false};
+    struct DenoiseGraph
+    {
+        AuxStreamSet auxStreams;
+        // Captured context shapes and bindings must stay immutable across batch-size changes.
+        std::unique_ptr<nvinfer1::IExecutionContext> context;
+        cudaGraph_t graph{nullptr};
+        cudaGraphExec_t exec{nullptr};
+    };
+    void* mContextMemory{nullptr};
+    int64_t mContextMemoryBytes{0};
+    std::vector<DenoiseGraph> mDenoiseGraphs;
+    cudaStream_t mActionGraphStream{nullptr};
+    rt::Tensor mActionGraphKVLengths;
+    rt::Tensor mActionGraphPageTable;
+    std::vector<void const*> mActionGraphKVAddresses;
 
     rt::Tensor mNoiseTrajectoryDevice;
     rt::Tensor mNoiseTrajectoryHost;

@@ -26,6 +26,7 @@ from ...ops.ragged import RaggedDecoderInputs, add_ragged_decoder_inputs
 from .. import registry as model_registry
 from . import modeling_gemma4_layers as layers
 from . import modeling_gemma4_text
+from .configuration import bounded_kv_capacities
 
 
 class Gemma4AssistantMaskedEmbedder(Module):
@@ -96,12 +97,11 @@ class Gemma4AssistantForCausalLM(NetworkModule):
 
     @classmethod
     def from_config(cls, ctx):
+        own_lm_head = True
         try:
             ctx.weights.causal_lm_head_prefix()
         except KeyError:
-            pass
-        else:
-            return cls(ctx)
+            own_lm_head = False
 
         args = ctx.args
         target_cfg = core_config.DeviceConfig.from_pretrained(
@@ -121,10 +121,23 @@ class Gemma4AssistantForCausalLM(NetworkModule):
             checkpoint_source="target",
             tie_word_embeddings=target_cfg.tie_word_embeddings)
         try:
-            target_context = ctx.with_checkpoint(target_cfg, target_weights)
-            projection = layers.Linear(target_context,
-                                       target_weights.causal_lm_head_prefix())
-            model = cls(ctx, lm_head=Gemma4AssistantLMHead(ctx, projection))
+            lm_head = None
+            if not own_lm_head:
+                target_context = ctx.with_checkpoint(target_cfg,
+                                                     target_weights)
+                projection = layers.Linear(
+                    target_context, target_weights.causal_lm_head_prefix())
+                lm_head = Gemma4AssistantLMHead(ctx, projection)
+            model = cls(ctx, lm_head=lm_head)
+            for entry in ctx.cfg.kv_sharing_map:
+                donor = entry["target_layer"]
+                model.layers[
+                    entry["assistant_layer"]].attention.target_scales = (
+                        target_weights.donor_qkv_scales(
+                            f"model.layers.{donor}.self_attn",
+                            k_equals_v=target_cfg.attention_k_eq_v
+                            and target_cfg.attention_type(donor)
+                            == "full_attention"))
         except Exception:
             target_weights.close()
             raise
@@ -179,6 +192,11 @@ class Gemma4AssistantForCausalLM(NetworkModule):
         io.update(
             add_ragged_decoder_inputs(self.add_input,
                                       include_logits_indices=False).as_dict())
+        if any(bounded_kv_capacities(cfg, self.ctx.args)):
+            io["swa_kv_page_table"] = self.add_input("swa_kv_page_table",
+                                                     trt.int32, (-1, 2, -1))
+            io["swa_kv_cache_mode"] = self.add_input("swa_kv_cache_mode",
+                                                     trt.int32, (-1, ))
         return io
 
     def forward(self, **io):
@@ -206,12 +224,19 @@ class Gemma4AssistantSharedKVAttention(modeling_gemma4_text.Gemma4TextAttention
                                        ):
     """Q-only attention over the target cache."""
 
+    def __init__(self, ctx, prefix: str, layer_index: int) -> None:
+        super().__init__(ctx, prefix, layer_index)
+        self.target_scales = None
+
     def forward(self, hidden_states, target_cache, ragged, rope):
         cfg = self.cfg
         query = self.q_proj(hidden_states)
         query = query.reshape((0, cfg.num_attention_heads, self.head_dim))
         query = self.q_norm(query, 3)
         query = query.reshape((0, cfg.num_attention_heads * self.head_dim))
+        if self.target_scales is None:
+            raise ValueError(
+                "Gemma4 assistant requires target donor KV scales")
         attention, _ = F.attention(
             query,
             target_cache,
@@ -225,6 +250,10 @@ class Gemma4AssistantSharedKVAttention(modeling_gemma4_text.Gemma4TextAttention
             enable_fp8_kv_cache=cfg.kv_cache_quant == "fp8",
             attention_scale=cfg.attention_scaling,
             enable_kv_shared=True,
+            qkv_scales=self.target_scales,
+            bounded_kv_inputs=(ragged.swa_kv_page_table,
+                               ragged.swa_kv_cache_mode)
+            if self.use_swa_pool else None,
         )
         attention = attention.reshape(
             (0, cfg.num_attention_heads * self.head_dim))

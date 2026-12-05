@@ -80,9 +80,6 @@ void outputSpecDecodeGenerationProfile(std::ostream& output,
 //! Output multimodal processing summary to ostream
 void outputMultimodalProfile(std::ostream& output, trt_edgellm::metrics::MultimodalMetrics const& multimodalMetrics);
 
-//! Output Talker audio generation metrics summary to ostream
-void outputTalkerProfile(std::ostream& output, trt_edgellm::metrics::MultimodalMetrics const& talkerMetrics);
-
 //! Output memory usage summary to ostream
 void outputMemoryProfile(std::ostream& output, MemoryMonitor const& memoryMonitor);
 
@@ -104,18 +101,6 @@ void addJsonSpecDecodeGenerationSummary(nlohmann::json& summary,
 //! Add JSON for multimodal processing to existing json object
 void addJsonMultimodalSummary(
     nlohmann::json& summary, trt_edgellm::metrics::MultimodalMetrics const& multimodalMetrics);
-
-//! Add JSON for Talker audio generation to existing json object (legacy, backward compat)
-void addJsonTalkerSummary(nlohmann::json& summary, trt_edgellm::metrics::MultimodalMetrics const& talkerMetrics);
-
-//! Extend talker_generation stage in stages[] with Omni latency/metadata (TTFA, RTF, audio frames, etc.)
-//! Must be called AFTER addJsonTimingStages.
-void addJsonOmniStageExtensions(nlohmann::json& summary, trt_edgellm::metrics::OmniTalkerMetrics const& talkerMetrics,
-    trt_edgellm::metrics::OmniLatencyMetrics const& latencyMetrics);
-
-//! Output audio latency summary to ostream
-void outputOmniProfile(std::ostream& output, trt_edgellm::metrics::OmniTalkerMetrics const& talkerMetrics,
-    trt_edgellm::metrics::OmniLatencyMetrics const& latencyMetrics);
 
 //! Add JSON for all timing stages to existing json object
 void addJsonTimingStages(nlohmann::json& summary);

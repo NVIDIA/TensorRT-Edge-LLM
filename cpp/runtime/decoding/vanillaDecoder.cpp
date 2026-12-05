@@ -28,6 +28,7 @@
 #include "runtime/decoding/decoderUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/decoding/requestStableRng.h"
 #include "sampler/sampling.h"
 
@@ -311,6 +312,10 @@ bool VanillaDecoder::sampleAndAppend(DecodingInferenceContext& context, bool chu
         applyLogitBias(mRuntime.logitBias, mRuntime.base.pipelineIO.outputLogits, context, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        applyPenalties(mRuntime.penalty, mRuntime.base.pipelineIO.outputLogits, context, context.stream);
+    }
 
     if (context.hasGuidedDecoding)
     {

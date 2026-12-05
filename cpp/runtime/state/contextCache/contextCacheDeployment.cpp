@@ -31,15 +31,32 @@ namespace
 
 void validateStateContract(LLMEngineConfig const& config, char const* label)
 {
-    int32_t const attentionCount = static_cast<int32_t>(
-        std::count(config.layerTypes.begin(), config.layerTypes.end(), HybridCacheManager::LayerType::kAttention));
-    int32_t const recurrentCount = static_cast<int32_t>(config.layerTypes.size()) - attentionCount;
-    ELLM_CHECK(static_cast<int32_t>(config.layerTypes.size()) == config.numAttentionLayers + config.numLinearAttnLayers,
-        std::string(label) + " layer_types must describe every stateful attention/recurrent layer.");
+    int32_t attentionCount = 0;
+    int32_t recurrentCount = 0;
+    int32_t convCount = 0;
+    for (LayerSpec const& spec : config.layers)
+    {
+        if (spec.isAttention())
+        {
+            ++attentionCount;
+        }
+        else if (spec.isRecurrent())
+        {
+            ++recurrentCount;
+        }
+        else if (spec.findState(StateKind::kConv) != nullptr)
+        {
+            ++convCount;
+        }
+    }
+    int32_t const statefulCount = attentionCount + recurrentCount + convCount;
+    ELLM_CHECK(statefulCount == config.numAttentionLayers + config.numLinearAttnLayers + config.numConvOnlyLayers,
+        std::string(label) + " layers must describe every stateful layer.");
+    ELLM_CHECK(convCount == config.numConvOnlyLayers, "Standalone conv layer count does not match the layer table");
     ELLM_CHECK(attentionCount == config.numAttentionLayers,
-        std::string(label) + " attention layer count does not match layer_types.");
+        std::string(label) + " attention layer count does not match the layer table.");
     ELLM_CHECK(recurrentCount == config.numLinearAttnLayers,
-        std::string(label) + " recurrent layer count does not match layer_types.");
+        std::string(label) + " recurrent layer count does not match the layer table.");
     ELLM_CHECK(static_cast<int32_t>(config.kvLayerConfigs.size()) == config.numAttentionLayers,
         std::string(label) + " kv_layer_configs must describe every attention layer.");
     ELLM_CHECK(config.kvSharingDonors.empty()
@@ -89,7 +106,7 @@ void validateStateContract(LLMEngineConfig const& config, char const* label)
 
 ContextCacheModelStateKind classifyBaseState(LLMEngineConfig const& config)
 {
-    if (config.numLinearAttnLayers == 0)
+    if (config.numLinearAttnLayers == 0 && config.numConvOnlyLayers == 0)
     {
         return ContextCacheModelStateKind::kAttentionOnly;
     }
@@ -106,8 +123,9 @@ std::optional<SwaCacheConfig> getSwaCacheConfig(LLMEngineConfig const& config)
     {
         return std::nullopt;
     }
-    ELLM_CHECK(config.kvCacheDtype == trt_edgellm::DataType::kHALF,
-        "Bounded SWA context reuse currently supports FP16 KV cache only.");
+    ELLM_CHECK(
+        config.kvCacheDtype == trt_edgellm::DataType::kHALF || config.kvCacheDtype == trt_edgellm::DataType::kFP8,
+        "Bounded SWA context reuse requires FP16 or FP8 KV cache.");
     std::optional<int32_t> windowSize;
     for (KVLayerConfig const& layer : config.kvLayerConfigs)
     {
@@ -120,7 +138,10 @@ std::optional<SwaCacheConfig> getSwaCacheConfig(LLMEngineConfig const& config)
         windowSize = layer.kvCacheCapacity;
     }
     ELLM_CHECK(windowSize.has_value(), "Bounded SWA mode has no reduced-capacity layer.");
-    return SwaCacheConfig{*windowSize, kSWA_REPLACEMENT_PAGES};
+    int32_t const appendTokens = config.isSpecDecodeBase ? config.maxSpecVerifyTokens : 1;
+    return SwaCacheConfig{*windowSize,
+        static_cast<int32_t>((static_cast<int64_t>(appendTokens) + kTOKENS_PER_PAGE - 1) / kTOKENS_PER_PAGE),
+        config.isSpecDecodeBase ? appendTokens : 0};
 }
 
 void validateSpecDeploymentTuple(DeploymentConfig const& deployment)
@@ -156,7 +177,8 @@ ContextCacheDeploymentProfile validateContextCacheDeployment(DeploymentConfig co
         ELLM_CHECK(
             !deployment.base.isSpecDecodeBase && !deployment.draft.has_value() && !deployment.specConfig.has_value(),
             "Vanilla context-cache deployment requires an llm-role base and no draft/speculative configuration.");
-        ELLM_CHECK(deployment.base.numAttentionLayers > 0 || deployment.base.numLinearAttnLayers > 0,
+        ELLM_CHECK(deployment.base.numAttentionLayers > 0 || deployment.base.numLinearAttnLayers > 0
+                || deployment.base.numConvOnlyLayers > 0,
             "Context-cache deployment has no stateful layers.");
         std::optional<SwaCacheConfig> const swaConfig = getSwaCacheConfig(deployment.base);
         ELLM_CHECK(
@@ -197,7 +219,8 @@ ContextCacheDeploymentProfile validateContextCacheDeployment(DeploymentConfig co
             "Shared-target-KV speculative context reuse requires a read-only assistant with no independent KV cache.");
     }
 
-    return ContextCacheDeploymentProfile{ContextCacheModelStateKind::kAttentionOnly, *contract, std::nullopt};
+    return ContextCacheDeploymentProfile{
+        ContextCacheModelStateKind::kAttentionOnly, *contract, getSwaCacheConfig(deployment.base)};
 }
 
 } // namespace trt_edgellm::rt

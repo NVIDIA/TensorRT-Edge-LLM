@@ -51,6 +51,43 @@ std::vector<int32_t> makeTokens(int32_t count)
     return tokens;
 }
 
+LayerSpec makeAttentionLayerSpec(int32_t absIdx, KVLayerConfig const& kv)
+{
+    LayerSpec spec;
+    spec.absLayerIdx = absIdx;
+    spec.kv = kv;
+    return spec;
+}
+
+LayerSpec makeRecurrentLayerSpec(int32_t absIdx, LLMEngineConfig const& config)
+{
+    LayerSpec spec;
+    spec.absLayerIdx = absIdx;
+    spec.states.push_back(StateSpec{StateKind::kMamba2, absIdx,
+        Coords{config.recurrentStateNumHeads, config.recurrentStateHeadDim, config.recurrentStateSize},
+        config.recurrentStateDtype});
+    spec.states.push_back(
+        StateSpec{StateKind::kConv, absIdx, Coords{config.convDim, config.convKernel}, config.convStateDtype});
+    return spec;
+}
+
+std::vector<bool> compactLayerIsAttention(LLMEngineConfig const& config)
+{
+    std::vector<bool> flags;
+    for (LayerSpec const& spec : config.layers)
+    {
+        if (spec.isAttention())
+        {
+            flags.push_back(true);
+        }
+        else if (!spec.states.empty())
+        {
+            flags.push_back(false);
+        }
+    }
+    return flags;
+}
+
 LLMEngineConfig makeHybridEngineConfig()
 {
     LLMEngineConfig config;
@@ -69,7 +106,6 @@ LLMEngineConfig makeHybridEngineConfig()
     ELLM_CHECK(minimumActivePages <= kMAX_KV_POOL_PAGES, "Test KV pool page count must fit int32.");
     config.kvPoolPages = static_cast<int32_t>(minimumActivePages);
     config.kvCacheDtype = DataType::kHALF;
-    config.layerTypes = {HybridCacheManager::LayerType::kAttention, HybridCacheManager::LayerType::kMamba};
     config.kvLayerConfigs = {KVLayerConfig{config.numKVHeads, config.headDim}};
     config.recurrentStateNumHeads = 2;
     config.recurrentStateHeadDim = 3;
@@ -78,6 +114,7 @@ LLMEngineConfig makeHybridEngineConfig()
     config.convKernel = 6;
     config.recurrentStateDtype = DataType::kHALF;
     config.convStateDtype = DataType::kHALF;
+    config.layers = {makeAttentionLayerSpec(0, config.kvLayerConfigs[0]), makeRecurrentLayerSpec(1, config)};
     return config;
 }
 
@@ -90,8 +127,8 @@ LLMEngineConfig makePureRecurrentEngineConfig()
     config.numKVHeads = 0;
     config.headDim = 0;
     config.rotaryDim = 0;
-    config.layerTypes = {HybridCacheManager::LayerType::kMamba};
     config.kvLayerConfigs.clear();
+    config.layers = {makeRecurrentLayerSpec(0, config)};
     return config;
 }
 
@@ -99,11 +136,11 @@ HybridCacheManager::Config makeCacheConfig(LLMEngineConfig const& engine)
 {
     KVCacheManager::Config kvConfig{engine.numAttentionLayers, engine.maxSupportedBatchSize, engine.maxKVCacheCapacity,
         engine.kvLayerConfigs, engine.kvCacheDtype, engine.kvPoolPages};
-    MambaCacheManager::Config mambaConfig{engine.numLinearAttnLayers, engine.maxSupportedBatchSize,
+    RecurrentCommitPolicy::Config recurrentConfig{engine.numLinearAttnLayers, engine.maxSupportedBatchSize,
         engine.recurrentStateNumHeads, engine.recurrentStateHeadDim, engine.recurrentStateSize, engine.convDim,
         engine.convKernel, 0, engine.recurrentStateDtype, engine.convStateDtype};
-    return HybridCacheManager::Config{
-        engine.layerTypes, std::move(kvConfig), std::move(mambaConfig), engine.maxSupportedBatchSize};
+    return HybridCacheManager::Config{compactLayerIsAttention(engine), /*.layerIsRecurrent=*/{}, std::move(kvConfig),
+        std::move(recurrentConfig), engine.maxSupportedBatchSize};
 }
 
 class ContextCacheHybridCoordinatorTests : public ::testing::Test
@@ -174,26 +211,39 @@ protected:
         return std::move(*result.admission);
     }
 
+    //! Absolute layer index of the sole recurrent layer in the active engine config.
+    int32_t recurrentAbsLayerIdx() const
+    {
+        for (LayerSpec const& spec : mEngine.layers)
+        {
+            if (spec.isRecurrent())
+            {
+                return spec.absLayerIdx;
+            }
+        }
+        return 0;
+    }
+
     void seedRecurrent(uint8_t recurrentPattern, uint8_t convPattern, int32_t batchSlot = 0)
     {
-        MambaCacheManager& mamba = mCache->getMambaCacheManager();
-        MambaCacheManager::Config const& config = mamba.getConfig();
+        int32_t const absIdx = recurrentAbsLayerIdx();
+        RecurrentCommitPolicy::Config const& config = mCache->getConfig().recurrentConfig;
         size_t const recurrentBytes = static_cast<size_t>(config.recurrentStateNumHeads * config.recurrentStateHeadDim
                                           * config.recurrentStateSize)
             * sizeof(half);
         size_t const convBytes = static_cast<size_t>(config.convDim * config.convKernel) * sizeof(half);
-        CUDA_CHECK(cudaMemsetAsync(static_cast<uint8_t*>(mamba.getRecurrentState(0).rawPointer())
+        CUDA_CHECK(cudaMemsetAsync(static_cast<uint8_t*>(mCache->getRecurrentState(absIdx).rawPointer())
                 + static_cast<size_t>(batchSlot) * recurrentBytes,
             recurrentPattern, recurrentBytes, mStream));
-        CUDA_CHECK(cudaMemsetAsync(
-            static_cast<uint8_t*>(mamba.getConvState(0).rawPointer()) + static_cast<size_t>(batchSlot) * convBytes,
+        CUDA_CHECK(cudaMemsetAsync(static_cast<uint8_t*>(mCache->getConvState(absIdx).rawPointer())
+                + static_cast<size_t>(batchSlot) * convBytes,
             convPattern, convBytes, mStream));
     }
 
     void expectRecurrent(uint8_t recurrentPattern, uint8_t convPattern, int32_t batchSlot = 0)
     {
-        MambaCacheManager& mamba = mCache->getMambaCacheManager();
-        MambaCacheManager::Config const& config = mamba.getConfig();
+        int32_t const absIdx = recurrentAbsLayerIdx();
+        RecurrentCommitPolicy::Config const& config = mCache->getConfig().recurrentConfig;
         size_t const recurrentBytes = static_cast<size_t>(config.recurrentStateNumHeads * config.recurrentStateHeadDim
                                           * config.recurrentStateSize)
             * sizeof(half);
@@ -201,12 +251,12 @@ protected:
         std::vector<uint8_t> recurrent(recurrentBytes);
         std::vector<uint8_t> conv(convBytes);
         ASSERT_EQ(cudaMemcpy(recurrent.data(),
-                      static_cast<uint8_t const*>(mamba.getRecurrentState(0).rawPointer())
+                      static_cast<uint8_t const*>(mCache->getRecurrentState(absIdx).rawPointer())
                           + static_cast<size_t>(batchSlot) * recurrentBytes,
                       recurrentBytes, cudaMemcpyDeviceToHost),
             cudaSuccess);
         ASSERT_EQ(cudaMemcpy(conv.data(),
-                      static_cast<uint8_t const*>(mamba.getConvState(0).rawPointer())
+                      static_cast<uint8_t const*>(mCache->getConvState(absIdx).rawPointer())
                           + static_cast<size_t>(batchSlot) * convBytes,
                       convBytes, cudaMemcpyDeviceToHost),
             cudaSuccess);

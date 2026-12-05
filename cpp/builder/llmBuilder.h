@@ -224,7 +224,9 @@ struct LLMBuilderConfig
                 "builder SWA page sizing requires positive int32 maxBatchSize and "
                 "non-negative int32 numSwaPages");
         }
-        int64_t const minimumPages = rt::computeMinimumSwaPoolPages(maxBatchSize, slidingWindowCapacity);
+        int64_t const verifySpan = specBase || specDraft ? maxSpecVerifyTokens : 1;
+        int64_t const minimumPages = rt::computeMinimumSwaPoolPages(
+            maxBatchSize, slidingWindowCapacity, verifySpan, specBase || specDraft ? verifySpan : 0);
         ELLM_CHECK(minimumPages <= std::numeric_limits<int32_t>::max(),
             "LLMBuilderConfig: minimum SWA page budget exceeds int32 range.");
         if (numSwaPages != 0 && numSwaPages < minimumPages)
@@ -272,7 +274,7 @@ struct LLMBuilderConfig
             json["num_swa_pages"] = numSwaPages;
         }
         // Only include speculative-decoding limits for the engine role that owns them.
-        if (specBase)
+        if (specBase || (specDraft && numSwaPages > 0))
         {
             json["max_spec_verify_tokens"] = maxSpecVerifyTokens;
         }
@@ -570,8 +572,7 @@ private:
     bool setupDeepstackProfiles(nvinfer1::IOptimizationProfile& contextProfile,
         nvinfer1::IOptimizationProfile& generationProfile, nvinfer1::INetworkDefinition const& network);
 
-    //! Set up optimization profiles for lm_head_weight input (CodePredictor models).
-    //! CodePredictor has 15 different lm_heads for RVQ layers, and the weight is dynamically bound at runtime.
+    //! Set up optimization profiles for the lm_head_weight input, an LM head the runtime binds.
     //! @param contextProfile Optimization profile for context processing
     //! @param generationProfile Optimization profile for generation processing
     //! @param network TensorRT network definition for input analysis
@@ -694,6 +695,7 @@ private:
     int32_t mTargetModelOutputHiddenDim{0};        //!< Target output hidden dimension
     int32_t mNumDeepstackFeatures{0};              //!< Number of deepstack features (for Qwen3VL)
     // TODO: Use better mechanism to organize model configuration.
+    int32_t mNumConvOnlyLayers{0};      //!< Standalone conv layers
     int32_t mNumLinearAttnLayers{0};    //!< Number of recurrent layers (Mamba/GDN/linear-attention)
     int32_t mRecurrentStateNumHeads{0}; //!< Number of recurrent state heads
     int32_t mRecurrentStateHeadDim{0};  //!< Recurrent state head dimension

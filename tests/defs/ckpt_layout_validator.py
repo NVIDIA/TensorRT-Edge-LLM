@@ -156,10 +156,10 @@ def _bucket(mod: str) -> str:
     if ".embed_tokens." in padded:
         return "embed"
     # Norm: HF naming (``input_layernorm`` / ``post_attention_layernorm`` /
-    # ``rms_norm``) plus the bare top-level ``norm`` that Eagle3 / some
-    # drafts use for the final RMSNorm.
+    # ``rms_norm`` / ``q_norm``) plus the bare top-level ``norm`` that Eagle3 /
+    # some drafts use for the final RMSNorm.
     if (any(tag in mod for tag in ("layernorm", "rms_norm")) or mod == "norm"
-            or mod.endswith(".norm")):
+            or mod.endswith((".norm", "_norm"))):
         return "norm"
     if any(f".{p}." in padded for p in _VL_LLM_ROOTS):
         return "body"

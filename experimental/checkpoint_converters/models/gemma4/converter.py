@@ -21,6 +21,7 @@ from argparse import Namespace
 from ...converter import CheckpointConverter
 from ...schema import ConversionReport, ConversionRequest
 from ...writer import HFCheckpointWriter
+from . import tokenizer as tokenizer_module
 from .flax_adapter import Gemma4FlaxAdapter
 from .schema import Gemma4ConversionRequest
 from .source import Gemma4OrbaxCheckpointReader
@@ -46,16 +47,19 @@ class Gemma4CheckpointConverter(CheckpointConverter):
             raise TypeError(
                 "Gemma4 converter requires Gemma4ConversionRequest")
         request.validate()
+        tokenizer = tokenizer_module.validate_tokenizer_assets(
+            request.tokenizer_path)
         source_tree = Gemma4OrbaxCheckpointReader(
             revision=request.gemma_revision).restore(
                 request.checkpoint_path, request.restore_concurrent_gb)
-        adapter = Gemma4FlaxAdapter(variant=VARIANTS[request.variant_name])
+        adapter = Gemma4FlaxAdapter.from_checkpoint(
+            source_tree, VARIANTS[request.variant_name], tokenizer)
         plan = adapter.plan(source_tree)
         config = adapter.build_config()
         writer = HFCheckpointWriter(
             output_path=request.output_path,
             max_checkpoint_file_bytes=request.max_checkpoint_file_bytes,
             policy=Gemma4CheckpointWritePolicy(
-                variant_name=request.variant_name),
+                variant_name=request.variant_name, tokenizer=tokenizer),
         )
         return writer.write(request.tokenizer_path, source_tree, plan, config)

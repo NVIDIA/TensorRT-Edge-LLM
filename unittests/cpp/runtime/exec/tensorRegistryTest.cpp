@@ -38,9 +38,9 @@ TEST(TensorRegistryTest, ResolveShapeAllFixed)
         /*.skipSoftmaxDecodeScaleLen=*/0, /*.swaKVCacheModeLen=*/0, /*.queryOffsetLen=*/0,
         /*.contextSequenceCount=*/0};
     auto resolved = reg.resolveShape(specs[0].shape, dims);
-    EXPECT_EQ(resolved.nbDims, 2);
-    EXPECT_EQ(resolved.d[0], 4);
-    EXPECT_EQ(resolved.d[1], 32000);
+    EXPECT_EQ(resolved.getNumDims(), 2);
+    EXPECT_EQ(resolved[0], 4);
+    EXPECT_EQ(resolved[1], 32000);
 }
 
 TEST(TensorRegistryTest, ResolveShapeWithSymbolicDims)
@@ -56,10 +56,10 @@ TEST(TensorRegistryTest, ResolveShapeWithSymbolicDims)
         /*.contextSequenceCount=*/0};
     auto specs = reg.allExpandedSpecs();
     auto resolved = reg.resolveShape(specs[0].shape, dims);
-    EXPECT_EQ(resolved.nbDims, 3);
-    EXPECT_EQ(resolved.d[0], 4);
-    EXPECT_EQ(resolved.d[1], 128);
-    EXPECT_EQ(resolved.d[2], 4096);
+    EXPECT_EQ(resolved.getNumDims(), 3);
+    EXPECT_EQ(resolved[0], 4);
+    EXPECT_EQ(resolved[1], 128);
+    EXPECT_EQ(resolved[2], 4096);
 }
 
 TEST(TensorRegistryTest, PerLayerExpansion)

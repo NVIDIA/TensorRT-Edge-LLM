@@ -25,8 +25,10 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -1272,6 +1274,8 @@ struct XQATreeAttentionBenchConfig
     float peakTflops{0.0F};
     bool contiguousQuerySwa{false};
     bool attentionSink{false};
+    bool boundedKvCache{false};
+    bool scramblePages{false};
 };
 
 int32_t getBenchEnvInt(char const* name, int32_t defaultValue)
@@ -1313,6 +1317,8 @@ XQATreeAttentionBenchConfig getBenchConfigFromEnv()
     config.peakTflops = getBenchEnvFloat("XQA_BENCH_PEAK_TFLOPS", config.peakTflops);
     config.contiguousQuerySwa = getBenchEnvBool("XQA_BENCH_CONTIGUOUS_QUERY_SWA", config.contiguousQuerySwa);
     config.attentionSink = getBenchEnvBool("XQA_BENCH_ATTENTION_SINK", config.attentionSink);
+    config.boundedKvCache = getBenchEnvBool("XQA_BENCH_BOUNDED_KV_CACHE", false);
+    config.scramblePages = getBenchEnvBool("XQA_BENCH_SCRAMBLE_PAGES", false);
     return config;
 }
 
@@ -1402,17 +1408,23 @@ std::vector<half> makeBenchKvHost(XQATreeAttentionBenchShape const& shape)
     return kvHost;
 }
 
-std::vector<int32_t> makeBenchPagedKvPageList(XQATreeAttentionBenchShape const& shape, int32_t tokensPerPage)
+std::vector<int32_t> makeBenchPagedKvPageList(XQATreeAttentionBenchShape const& shape, int32_t tokensPerPage,
+    bool boundedKvCache = false, bool scramblePages = false)
 {
-    int32_t const maxNbPagesPerSeq = shape.kvSequenceLength / tokensPerPage;
-    std::vector<int32_t> pageList(static_cast<size_t>(shape.batchSize) * 2 * maxNbPagesPerSeq);
+    int32_t const maxNbPagesPerSeq = divUp(shape.kvSequenceLength, tokensPerPage);
+    int32_t const history = shape.kvSequenceLength - shape.qSequenceLength;
+    int32_t const firstPage = boundedKvCache ? std::max(0, history - shape.slidingWindowSize + 1) / tokensPerPage : 0;
+    int32_t const residentPages = maxNbPagesPerSeq - firstPage;
+    std::vector<int32_t> pageList(static_cast<size_t>(shape.batchSize) * 2 * maxNbPagesPerSeq, -1);
     for (int32_t batchIdx = 0; batchIdx < shape.batchSize; ++batchIdx)
     {
-        for (int32_t page = 0; page < maxNbPagesPerSeq; ++page)
+        for (int32_t page = firstPage; page < maxNbPagesPerSeq; ++page)
         {
             size_t const batchBase = static_cast<size_t>(batchIdx) * 2 * maxNbPagesPerSeq;
-            pageList[batchBase + page] = static_cast<int32_t>(batchBase + page);
-            pageList[batchBase + maxNbPagesPerSeq + page] = static_cast<int32_t>(batchBase + maxNbPagesPerSeq + page);
+            int32_t const physicalPage
+                = batchIdx * 2 * residentPages + (scramblePages ? maxNbPagesPerSeq - page - 1 : page - firstPage);
+            pageList[batchBase + page] = physicalPage;
+            pageList[batchBase + maxNbPagesPerSeq + page] = physicalPage + residentPages;
         }
     }
     return pageList;
@@ -1422,8 +1434,8 @@ template <typename KVType>
 std::vector<KVType> makeBenchPagedKvHost(XQATreeAttentionBenchShape const& shape,
     std::vector<KVType> const& compactKvHost, int32_t tokensPerPage, std::vector<int32_t> const& pageList)
 {
-    int32_t const maxNbPagesPerSeq = shape.kvSequenceLength / tokensPerPage;
-    int32_t const nbPoolPages = shape.batchSize * 2 * maxNbPagesPerSeq;
+    int32_t const maxNbPagesPerSeq = divUp(shape.kvSequenceLength, tokensPerPage);
+    int32_t const nbPoolPages = *std::max_element(pageList.begin(), pageList.end()) + 1;
     std::vector<KVType> pagedKvHost(
         static_cast<size_t>(nbPoolPages) * shape.numKVHeads * tokensPerPage * shape.headSize);
     size_t const kvStride = static_cast<size_t>(shape.numKVHeads) * shape.kvSequenceLength * shape.headSize;
@@ -1440,6 +1452,10 @@ std::vector<KVType> makeBenchPagedKvHost(XQATreeAttentionBenchShape const& shape
                 size_t const pageListBase = static_cast<size_t>(batchIdx) * 2 * maxNbPagesPerSeq;
                 int32_t const kPageIdx = pageList[pageListBase + page];
                 int32_t const vPageIdx = pageList[pageListBase + maxNbPagesPerSeq + page];
+                if (kPageIdx < 0 || vPageIdx < 0)
+                {
+                    continue;
+                }
                 for (int32_t d = 0; d < shape.headSize; ++d)
                 {
                     size_t const compactOffset
@@ -1557,7 +1573,10 @@ void runXQATreeAttentionBenchmark(trt_edgellm::DataType kvDataType, char const* 
     XQATreeAttentionBenchConfig const config = getBenchConfigFromEnv();
     XQATreeAttentionBenchShape const shape = getBenchShapeFromEnv();
     bool const usePagedKVCache = tokensPerPage > 0;
-    if (usePagedKVCache)
+    check::check(!config.boundedKvCache
+            || (usePagedKVCache && shape.slidingWindowSize > 0 && shape.kvSequenceLength >= shape.qSequenceLength),
+        "Bounded XQA benchmark requires paged SWA and a KV length covering the query width.");
+    if (usePagedKVCache && !config.boundedKvCache)
     {
         ASSERT_EQ(shape.kvSequenceLength % tokensPerPage, 0);
     }
@@ -1584,8 +1603,11 @@ void runXQATreeAttentionBenchmark(trt_edgellm::DataType kvDataType, char const* 
 
     std::vector<int32_t> const sequenceLengths(shape.batchSize, shape.kvSequenceLength);
     std::vector<int32_t> const packedMask = makeCausalPackedTreeMask(shape.batchSize, shape.qSequenceLength);
-    std::vector<int32_t> const pageList
-        = usePagedKVCache ? makeBenchPagedKvPageList(shape, tokensPerPage) : std::vector<int32_t>{};
+    std::vector<int32_t> const pageList = usePagedKVCache
+        ? makeBenchPagedKvPageList(shape, tokensPerPage, config.boundedKvCache, config.scramblePages)
+        : std::vector<int32_t>{};
+    int32_t const logicalCapacity
+        = usePagedKVCache ? divUp(shape.kvSequenceLength, tokensPerPage) * tokensPerPage : shape.kvSequenceLength;
     std::vector<float> const attentionSinksHost(shape.numQHeads, 0.0F);
     thrust::device_vector<float> attentionSinksDevice(attentionSinksHost);
     size_t const outputElems
@@ -1636,7 +1658,7 @@ void runXQATreeAttentionBenchmark(trt_edgellm::DataType kvDataType, char const* 
         params.qInputPtr = thrust::raw_pointer_cast(buffer.q.data());
         params.kvCache.data = thrust::raw_pointer_cast(buffer.kv.data());
         params.kvCache.sequence_lengths = thrust::raw_pointer_cast(buffer.sequenceLengths.data());
-        params.kvCache.capacity = shape.kvSequenceLength;
+        params.kvCache.capacity = logicalCapacity;
         if (usePagedKVCache)
         {
             params.kvCache.pageList = thrust::raw_pointer_cast(buffer.pageList.data());
@@ -1717,7 +1739,8 @@ void runXQATreeAttentionBenchmark(trt_edgellm::DataType kvDataType, char const* 
     benchmarkOutput << "Variant: " << (config.contiguousQuerySwa ? "contiguous_query_swa" : "legacy_request_tail")
                     << " attention_sink=" << config.attentionSink << "\n";
     benchmarkOutput << "KV cache: " << (usePagedKVCache ? "paged" : "contiguous")
-                    << " tokens_per_page=" << tokensPerPage << "\n";
+                    << " tokens_per_page=" << tokensPerPage << " bounded=" << config.boundedKvCache
+                    << " scramble_pages=" << config.scramblePages << "\n";
     benchmarkOutput << "Warmup: " << config.warmup << " iterations: " << config.iterations
                     << " buffers: " << config.buffers << "\n";
     benchmarkOutput << "Buffer policy: round-robin independent Q/KV/output/mask buffers\n";
@@ -2130,62 +2153,126 @@ TEST(XQATreeAttentionDecodingTest, PaddingConsistencyTest)
     TestXQAPaddingConsistency(1, 32, 8, 128, 256, 5, 7);
 }
 
-void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguousQuerySwa = false)
+template <typename CacheT = half>
+void runPaddedTreePhysicalKvExtentTest(
+    int32_t slidingWindowSize, bool contiguousQuerySwa = false, bool poisonPadding = false, int32_t tokensPerPage = 0)
 {
     initializeCudaContextForXQATest();
     constexpr int32_t kBatchSize{2};
     constexpr int32_t kNumQHeads{32};
     constexpr int32_t kNumKVHeads{8};
     constexpr int32_t kHeadSize{128};
-    constexpr int32_t kQueryWidth{8};
-    constexpr int32_t kCapacity{32};
-    std::array<int32_t, kBatchSize> const validCounts{7, 3};
-    std::array<int32_t, kBatchSize> const pastLengths{5, 12};
+    int32_t const queryWidth = poisonPadding ? 24 : 8;
+    int32_t const capacity = poisonPadding ? 512 : 32;
+    std::array<int32_t, kBatchSize> const validCounts
+        = poisonPadding ? std::array<int32_t, kBatchSize>{3, 14} : std::array<int32_t, kBatchSize>{7, 3};
+    std::array<int32_t, kBatchSize> const pastLengths
+        = poisonPadding ? std::array<int32_t, kBatchSize>{250, 245} : std::array<int32_t, kBatchSize>{5, 12};
 
     int32_t smVersion = getSMVersion();
     applyThorSMRenumberWAR(smVersion);
-    ASSERT_TRUE(trt_edgellm::canCompileXQAKernel(
-        kNumQHeads, kNumKVHeads, kHeadSize, smVersion, DataType::kHALF, DataType::kHALF));
-    ASSERT_TRUE(trt_edgellm::loadXQAJitKernelForTest(smVersion, DataType::kHALF, DataType::kHALF, kHeadSize, kNumQHeads,
+    constexpr DataType kCACHE_TYPE = std::is_same_v<CacheT, half> ? DataType::kHALF : DataType::kFP8;
+    if (kCACHE_TYPE == DataType::kFP8 && smVersion < 89)
+    {
+        GTEST_SKIP() << "FP8 KV cache requires SM89 or newer";
+    }
+    ASSERT_TRUE(
+        trt_edgellm::canCompileXQAKernel(kNumQHeads, kNumKVHeads, kHeadSize, smVersion, DataType::kHALF, kCACHE_TYPE));
+    ASSERT_TRUE(trt_edgellm::loadXQAJitKernelForTest(smVersion, DataType::kHALF, kCACHE_TYPE, kHeadSize, kNumQHeads,
         kNumKVHeads, /*slidingWindow=*/slidingWindowSize > 0, /*specDecode=*/true, /*tokensPerPage=*/0,
         contiguousQuerySwa));
 
+    if (tokensPerPage > 0)
+    {
+        ASSERT_TRUE(trt_edgellm::loadXQAJitKernelForTest(smVersion, DataType::kHALF, kCACHE_TYPE, kHeadSize, kNumQHeads,
+            kNumKVHeads, /*slidingWindow=*/slidingWindowSize > 0, /*specDecode=*/true, tokensPerPage,
+            contiguousQuerySwa));
+    }
+
     size_t const qRowElems = static_cast<size_t>(kNumQHeads) * kHeadSize;
-    size_t const kvBatchElems = static_cast<size_t>(2) * kNumKVHeads * kCapacity * kHeadSize;
-    std::vector<half> qPadded(static_cast<size_t>(kBatchSize) * kQueryWidth * qRowElems, __float2half(0.F));
-    std::vector<half> kvHost(static_cast<size_t>(kBatchSize) * kvBatchElems, __float2half(313.F));
+    size_t const kvBatchElems = static_cast<size_t>(2) * kNumKVHeads * capacity * kHeadSize;
+    half const padding = __float2half(std::numeric_limits<float>::quiet_NaN());
+    std::vector<half> qPadded(
+        static_cast<size_t>(kBatchSize) * queryWidth * qRowElems, poisonPadding ? padding : __float2half(0.F));
+    std::vector<CacheT> kvHost(static_cast<size_t>(kBatchSize) * kvBatchElems,
+        CacheT(poisonPadding ? std::numeric_limits<float>::quiet_NaN() : 313.F));
     std::vector<int32_t> logicalSequenceLengths(kBatchSize);
     std::vector<int32_t> physicalSequenceLengths(kBatchSize);
-    std::vector<int32_t> paddedMasks(static_cast<size_t>(kBatchSize) * kQueryWidth, 1);
+    std::vector<int32_t> paddedMasks(static_cast<size_t>(kBatchSize) * queryWidth, 1);
     for (int32_t batchIdx = 0; batchIdx < kBatchSize; ++batchIdx)
     {
         logicalSequenceLengths[batchIdx] = pastLengths[batchIdx] + validCounts[batchIdx];
-        physicalSequenceLengths[batchIdx] = pastLengths[batchIdx] + kQueryWidth;
-        auto qBegin = qPadded.begin() + static_cast<size_t>(batchIdx) * kQueryWidth * qRowElems;
-        std::vector<half> qLive(static_cast<size_t>(validCounts[batchIdx]) * qRowElems);
-        uniformFloatInitialization(qLive);
+        physicalSequenceLengths[batchIdx] = pastLengths[batchIdx] + queryWidth;
+        auto qBegin = qPadded.begin() + static_cast<size_t>(batchIdx) * queryWidth * qRowElems;
+        std::vector<half> qLive(static_cast<size_t>(validCounts[batchIdx]) * qRowElems, __float2half(0.F));
+        if (!poisonPadding)
+        {
+            uniformFloatInitialization(qLive);
+        }
         std::copy(qLive.begin(), qLive.end(), qBegin);
         auto kvBegin = kvHost.begin() + static_cast<size_t>(batchIdx) * kvBatchElems;
         for (int32_t plane = 0; plane < 2; ++plane)
         {
-            auto planeBegin = kvBegin + static_cast<size_t>(plane) * kNumKVHeads * kCapacity * kHeadSize;
+            auto planeBegin = kvBegin + static_cast<size_t>(plane) * kNumKVHeads * capacity * kHeadSize;
             for (int32_t head = 0; head < kNumKVHeads; ++head)
             {
-                std::vector<half> kvLive(static_cast<size_t>(physicalSequenceLengths[batchIdx]) * kHeadSize);
-                uniformFloatInitialization(kvLive);
-                std::copy(kvLive.begin(), kvLive.end(), planeBegin + static_cast<size_t>(head) * kCapacity * kHeadSize);
+                int32_t const liveLength
+                    = poisonPadding ? logicalSequenceLengths[batchIdx] : physicalSequenceLengths[batchIdx];
+                std::vector<CacheT> kvLive(static_cast<size_t>(liveLength) * kHeadSize, CacheT(0.5F));
+                if (poisonPadding)
+                {
+                    if (plane == 1)
+                    {
+                        std::fill_n(kvLive.end() - kHeadSize, kHeadSize, CacheT(64.F));
+                    }
+                }
+                else
+                {
+                    uniformFloatInitialization(kvLive);
+                }
+                std::copy(kvLive.begin(), kvLive.end(), planeBegin + static_cast<size_t>(head) * capacity * kHeadSize);
             }
         }
         for (int32_t tokenIdx = 0; tokenIdx < validCounts[batchIdx]; ++tokenIdx)
         {
-            paddedMasks[batchIdx * kQueryWidth + tokenIdx] = (1 << (tokenIdx + 1)) - 1;
+            paddedMasks[batchIdx * queryWidth + tokenIdx] = (1 << (tokenIdx + 1)) - 1;
+        }
+    }
+
+    std::vector<CacheT> kvInput = kvHost;
+    int32_t const maxPages = tokensPerPage > 0 ? capacity / tokensPerPage : 0;
+    std::vector<int32_t> pageList(kBatchSize * 2 * maxPages);
+    for (size_t page = 0; page < pageList.size(); ++page)
+    {
+        pageList[page] = static_cast<int32_t>(page);
+    }
+    if (tokensPerPage > 0)
+    {
+        for (int32_t batchIdx = 0; batchIdx < kBatchSize; ++batchIdx)
+        {
+            for (int32_t plane = 0; plane < 2; ++plane)
+            {
+                for (int32_t tokenIdx = 0; tokenIdx < capacity; ++tokenIdx)
+                {
+                    int32_t const page = pageList[(batchIdx * 2 + plane) * maxPages + tokenIdx / tokensPerPage];
+                    for (int32_t head = 0; head < kNumKVHeads; ++head)
+                    {
+                        size_t const src = static_cast<size_t>(batchIdx) * kvBatchElems
+                            + ((static_cast<size_t>(plane) * kNumKVHeads + head) * capacity + tokenIdx) * kHeadSize;
+                        size_t const dst = getPagedKVPoolOffset(
+                            page, kNumKVHeads, tokensPerPage, kHeadSize, head, tokenIdx % tokensPerPage, 0);
+                        std::copy_n(kvHost.begin() + src, kHeadSize, kvInput.begin() + dst);
+                    }
+                }
+            }
         }
     }
 
     thrust::device_vector<half> qPaddedDevice(qPadded);
-    thrust::device_vector<half> kvDevice(kvHost);
+    thrust::device_vector<CacheT> kvDevice(kvInput);
+    thrust::device_vector<int32_t> pageListDevice(pageList);
     thrust::device_vector<half> paddedOutput(
-        static_cast<size_t>(kBatchSize) * kQueryWidth * qRowElems, __float2half(0.F));
+        static_cast<size_t>(kBatchSize) * queryWidth * qRowElems, __float2half(0.F));
     thrust::device_vector<int32_t> logicalSequenceLengthsDevice(logicalSequenceLengths);
     thrust::device_vector<int32_t> physicalSequenceLengthsDevice(physicalSequenceLengths);
     thrust::device_vector<int32_t> validCountsDevice(validCounts.begin(), validCounts.end());
@@ -2196,13 +2283,18 @@ void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguou
     Defer destroyStream{[&stream]() { CUDA_CHECK(cudaStreamDestroy(stream)); }};
 
     trt_edgellm::DecoderXQARunner paddedRunner(
-        DataType::kHALF, DataType::kHALF, kBatchSize, kNumQHeads, kNumKVHeads, kHeadSize, smVersion);
+        DataType::kHALF, kCACHE_TYPE, kBatchSize, kNumQHeads, kNumKVHeads, kHeadSize, smVersion);
     auto paddedParams = paddedRunner.initXQAParams();
-    paddedParams.qSeqLen = kQueryWidth;
+    paddedParams.qSeqLen = queryWidth;
     paddedParams.qInputPtr = thrust::raw_pointer_cast(qPaddedDevice.data());
     paddedParams.kvCache.data = thrust::raw_pointer_cast(kvDevice.data());
     paddedParams.kvCache.sequence_lengths = thrust::raw_pointer_cast(physicalSequenceLengthsDevice.data());
-    paddedParams.kvCache.capacity = kCapacity;
+    paddedParams.kvCache.capacity = capacity;
+    if (tokensPerPage > 0)
+    {
+        paddedParams.kvCache.tokensPerPage = static_cast<uint32_t>(tokensPerPage);
+        paddedParams.kvCache.pageList = thrust::raw_pointer_cast(pageListDevice.data());
+    }
     paddedParams.output = thrust::raw_pointer_cast(paddedOutput.data());
     paddedParams.treeAttnMask = thrust::raw_pointer_cast(paddedMasksDevice.data());
     paddedParams.qSeqLens = thrust::raw_pointer_cast(validCountsDevice.data());
@@ -2214,22 +2306,20 @@ void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguou
     CUDA_CHECK(cudaGetLastError());
 
     thrust::host_vector<half> paddedOutputHost(paddedOutput);
-    thrust::host_vector<half> kvAfter(kvDevice);
-    ASSERT_EQ(kvAfter.size(), kvHost.size());
-    for (size_t elem = 0; elem < kvHost.size(); ++elem)
-    {
-        EXPECT_EQ(__half2float(kvAfter[elem]), __half2float(kvHost[elem]));
-    }
+    thrust::host_vector<CacheT> kvAfter(kvDevice);
+    ASSERT_EQ(kvAfter.size(), kvInput.size());
+    EXPECT_EQ(
+        std::memcmp(thrust::raw_pointer_cast(kvAfter.data()), kvInput.data(), kvInput.size() * sizeof(CacheT)), 0);
 
     std::vector<int32_t> qCuSeqLens{0, validCounts[0], validCounts[0] + validCounts[1]};
     std::vector<half> qCompact(static_cast<size_t>(qCuSeqLens.back()) * qRowElems);
     std::vector<int32_t> compactMasks(qCuSeqLens.back());
     for (int32_t batchIdx = 0; batchIdx < kBatchSize; ++batchIdx)
     {
-        std::copy_n(qPadded.begin() + static_cast<size_t>(batchIdx) * kQueryWidth * qRowElems,
+        std::copy_n(qPadded.begin() + static_cast<size_t>(batchIdx) * queryWidth * qRowElems,
             static_cast<size_t>(validCounts[batchIdx]) * qRowElems,
             qCompact.begin() + static_cast<size_t>(qCuSeqLens[batchIdx]) * qRowElems);
-        std::copy_n(paddedMasks.begin() + batchIdx * kQueryWidth, validCounts[batchIdx],
+        std::copy_n(paddedMasks.begin() + batchIdx * queryWidth, validCounts[batchIdx],
             compactMasks.begin() + qCuSeqLens[batchIdx]);
     }
     thrust::device_vector<half> qCompactDevice(qCompact);
@@ -2237,7 +2327,7 @@ void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguou
     thrust::device_vector<int32_t> compactMasksDevice(compactMasks);
     thrust::device_vector<int32_t> qCuSeqLensDevice(qCuSeqLens);
     auto compactParams = paddedRunner.initXQAParams();
-    compactParams.qSeqLen = kQueryWidth;
+    compactParams.qSeqLen = queryWidth;
     compactParams.qInputPtr = thrust::raw_pointer_cast(qCompactDevice.data());
     compactParams.kvCache = paddedParams.kvCache;
     compactParams.kvCache.sequence_lengths = thrust::raw_pointer_cast(logicalSequenceLengthsDevice.data());
@@ -2256,9 +2346,9 @@ void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguou
     {
         int32_t const valid = validCounts[batchIdx];
         std::vector<half> qReference(static_cast<size_t>(valid) * qRowElems);
-        std::copy_n(qPadded.begin() + static_cast<size_t>(batchIdx) * kQueryWidth * qRowElems, qReference.size(),
+        std::copy_n(qPadded.begin() + static_cast<size_t>(batchIdx) * queryWidth * qRowElems, qReference.size(),
             qReference.begin());
-        std::vector<half> kvReference(kvHost.begin() + static_cast<size_t>(batchIdx) * kvBatchElems,
+        std::vector<CacheT> kvReference(kvHost.begin() + static_cast<size_t>(batchIdx) * kvBatchElems,
             kvHost.begin() + static_cast<size_t>(batchIdx + 1) * kvBatchElems);
         std::vector<int32_t> referenceMasks(valid);
         for (int32_t tokenIdx = 0; tokenIdx < valid; ++tokenIdx)
@@ -2266,19 +2356,19 @@ void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguou
             referenceMasks[tokenIdx] = (1 << (tokenIdx + 1)) - 1;
         }
         thrust::device_vector<half> qReferenceDevice(qReference);
-        thrust::device_vector<half> kvReferenceDevice(kvReference);
+        thrust::device_vector<CacheT> kvReferenceDevice(kvReference);
         thrust::device_vector<half> referenceOutput(qReference.size(), __float2half(0.F));
         thrust::device_vector<int32_t> referenceLengthDevice(1, logicalSequenceLengths[batchIdx]);
         thrust::device_vector<int32_t> referenceMasksDevice(referenceMasks);
 
         trt_edgellm::DecoderXQARunner referenceRunner(
-            DataType::kHALF, DataType::kHALF, 1, kNumQHeads, kNumKVHeads, kHeadSize, smVersion);
+            DataType::kHALF, kCACHE_TYPE, 1, kNumQHeads, kNumKVHeads, kHeadSize, smVersion);
         auto referenceParams = referenceRunner.initXQAParams();
         referenceParams.qSeqLen = valid;
         referenceParams.qInputPtr = thrust::raw_pointer_cast(qReferenceDevice.data());
         referenceParams.kvCache.data = thrust::raw_pointer_cast(kvReferenceDevice.data());
         referenceParams.kvCache.sequence_lengths = thrust::raw_pointer_cast(referenceLengthDevice.data());
-        referenceParams.kvCache.capacity = kCapacity;
+        referenceParams.kvCache.capacity = capacity;
         referenceParams.output = thrust::raw_pointer_cast(referenceOutput.data());
         referenceParams.treeAttnMask = thrust::raw_pointer_cast(referenceMasksDevice.data());
         referenceParams.slidingWinSize = slidingWindowSize;
@@ -2289,9 +2379,24 @@ void runPaddedTreePhysicalKvExtentTest(int32_t slidingWindowSize, bool contiguou
         CUDA_CHECK(cudaGetLastError());
 
         thrust::host_vector<half> referenceOutputHost(referenceOutput);
-        size_t const paddedBatchOffset = static_cast<size_t>(batchIdx) * kQueryWidth * qRowElems;
+        size_t const paddedBatchOffset = static_cast<size_t>(batchIdx) * queryWidth * qRowElems;
         for (size_t elem = 0; elem < referenceOutputHost.size(); ++elem)
         {
+            ASSERT_TRUE(std::isfinite(__half2float(paddedOutputHost[paddedBatchOffset + elem])))
+                << "nonfinite valid output for batch " << batchIdx << " element " << elem;
+            if (poisonPadding)
+            {
+                // Zero Q makes visible keys equiprobable; only the last live V differs.
+                int32_t const tokenIdx = static_cast<int32_t>(elem / qRowElems);
+                int32_t const keyEnd = pastLengths[batchIdx] + tokenIdx + 1;
+                int32_t const windowEnd = contiguousQuerySwa ? keyEnd : logicalSequenceLengths[batchIdx];
+                int32_t const keyBegin = slidingWindowSize > 0 ? std::max(0, windowEnd - slidingWindowSize) : 0;
+                float const expected = tokenIdx == valid - 1 ? 0.5F + 63.5F / (keyEnd - keyBegin) : 0.5F;
+                ASSERT_TRUE(isclose(paddedOutputHost[paddedBatchOffset + elem], __float2half(expected), 1e-2, 1e-2))
+                    << "valid output differs from the live-key mean for batch " << batchIdx << " element " << elem
+                    << ": actual=" << __half2float(paddedOutputHost[paddedBatchOffset + elem])
+                    << " expected=" << expected;
+            }
             EXPECT_TRUE(isclose(paddedOutputHost[paddedBatchOffset + elem], referenceOutputHost[elem], 1e-2, 1e-2))
                 << "valid output mismatch for batch " << batchIdx << " element " << elem;
             size_t const compactBatchOffset = static_cast<size_t>(qCuSeqLens[batchIdx]) * qRowElems;
@@ -2315,3 +2420,76 @@ TEST(XQATreeAttentionDecodingTest, PaddedTreeUsesPhysicalKvExtentWithContiguousQ
 {
     runPaddedTreePhysicalKvExtentTest(/*slidingWindowSize=*/8, /*contiguousQuerySwa=*/true);
 }
+
+TEST(XQATreeAttentionDecodingTest, NanPaddingDoesNotContaminateValidOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest(/*slidingWindowSize=*/0, /*contiguousQuerySwa=*/false, /*poisonPadding=*/true);
+}
+
+TEST(XQATreeAttentionDecodingTest, NanPaddingDoesNotContaminateSlidingWindowOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When sliding-window attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest(/*slidingWindowSize=*/32, /*contiguousQuerySwa=*/false, /*poisonPadding=*/true);
+}
+
+TEST(XQATreeAttentionDecodingTest, NanPaddingDoesNotContaminateContiguousQueryOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When contiguous-query sliding-window attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest(/*slidingWindowSize=*/32, /*contiguousQuerySwa=*/true, /*poisonPadding=*/true);
+}
+
+TEST(XQATreeAttentionDecodingTest, NanPaddingDoesNotContaminatePagedOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When paged attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest(
+        /*slidingWindowSize=*/0, /*contiguousQuerySwa=*/false, /*poisonPadding=*/true, /*tokensPerPage=*/128);
+}
+
+#if SUPPORTS_FP8
+
+TEST(XQATreeAttentionDecodingFP8Test, NanPaddingDoesNotContaminateValidOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest<__nv_fp8_e4m3>(
+        /*slidingWindowSize=*/0, /*contiguousQuerySwa=*/false, /*poisonPadding=*/true);
+}
+
+TEST(XQATreeAttentionDecodingFP8Test, NanPaddingDoesNotContaminateSlidingWindowOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When sliding-window attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest<__nv_fp8_e4m3>(
+        /*slidingWindowSize=*/32, /*contiguousQuerySwa=*/false, /*poisonPadding=*/true);
+}
+
+TEST(XQATreeAttentionDecodingFP8Test, NanPaddingDoesNotContaminateContiguousQueryOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When contiguous-query sliding-window attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest<__nv_fp8_e4m3>(
+        /*slidingWindowSize=*/32, /*contiguousQuerySwa=*/true, /*poisonPadding=*/true);
+}
+
+TEST(XQATreeAttentionDecodingFP8Test, NanPaddingDoesNotContaminatePagedOutputsOrKv)
+{
+    // Given a speculative tree with unused rows containing NaNs,
+    // When paged attention runs,
+    // Then padding must not contaminate valid outputs or valid KV-cache data.
+    runPaddedTreePhysicalKvExtentTest<__nv_fp8_e4m3>(
+        /*slidingWindowSize=*/0, /*contiguousQuerySwa=*/false, /*poisonPadding=*/true, /*tokensPerPage=*/128);
+}
+
+#endif

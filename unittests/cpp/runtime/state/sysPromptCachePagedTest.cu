@@ -95,12 +95,12 @@ rt::HybridCacheManager::Config makeUniformAttnConfig(
     int32_t numLayers, int32_t maxBatch, int32_t maxSeq, int32_t numKVHeads, int32_t headDim)
 {
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(numLayers, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(numLayers, true);
     std::vector<rt::KVLayerConfig> layers(numLayers, rt::KVLayerConfig{numKVHeads, headDim});
     cfg.kvConfig = rt::KVCacheManager::Config{numLayers, maxBatch, maxSeq, layers, DataType::kHALF};
-    cfg.mambaConfig = rt::MambaCacheManager::Config{};
-    cfg.mambaConfig.numRecurrentLayers = 0;
-    cfg.mambaConfig.maxBatchSize = maxBatch;
+    cfg.recurrentConfig = rt::RecurrentCommitPolicy::Config{};
+    cfg.recurrentConfig.numRecurrentLayers = 0;
+    cfg.recurrentConfig.maxBatchSize = maxBatch;
     cfg.maxBatchSize = maxBatch;
     return cfg;
 }

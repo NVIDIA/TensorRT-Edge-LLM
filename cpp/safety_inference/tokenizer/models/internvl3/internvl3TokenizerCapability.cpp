@@ -35,8 +35,6 @@ constexpr char kIMAGE_CONTEXT[]{"<IMG_CONTEXT>"};
 constexpr char kIMAGE_END[]{"</img>"};
 constexpr char kCHAT_START[]{"<|im_start|>"};
 constexpr char kCHAT_END[]{"<|im_end|>"};
-constexpr std::string_view kDEFAULT_SYSTEM{
-    u8"你是书生·万象，英文名是InternVL，是由上海人工智能实验室、清华大学及多家合作单位联合开发的多模态大语言模型。"};
 
 SafetyStatus invalid(char const* message) noexcept
 {
@@ -306,16 +304,7 @@ SafetyStatus InternVL3TokenizerCapability::appendInitialSystem(
         first = 1;
         return appendSystem(request.messages.front());
     }
-    auto status = appendText("<|im_start|>system\n");
-    if (status.okStatus())
-    {
-        status = appendText(kDEFAULT_SYSTEM);
-    }
-    if (status.okStatus())
-    {
-        status = appendText("<|im_end|>\n");
-    }
-    return status;
+    return SafetyStatus::ok();
 }
 
 SafetyStatus InternVL3TokenizerCapability::appendConversation(

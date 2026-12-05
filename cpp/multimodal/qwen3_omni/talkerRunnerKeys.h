@@ -44,6 +44,8 @@ inline constexpr char const* kSamplingInput = "sampling";
 inline constexpr char const* kSpeakerCodesInput = "speaker_codes";
 inline constexpr char const* kStyleInput = "style";
 inline constexpr char const* kRefAudioInput = "ref_audio";
+//! Text a request gives the talker to say, in place of a backbone's reply.
+inline constexpr char const* kSpeechInput = "speech";
 
 // Keys of the sampling input.
 inline constexpr char const* kTalkerTemperatureKey = "talker_temperature";

@@ -168,7 +168,33 @@ bool extractMLPWeights(std::vector<rt::Tensor>& tensors, rt::Tensor& fc1Weight, 
     return true;
 }
 
+char const* layoutName(TalkerRunner::PrefillBuilder layout) noexcept
+{
+    switch (layout)
+    {
+    case TalkerRunner::PrefillBuilder::kSegments: return "segments";
+    case TalkerRunner::PrefillBuilder::kChunked: return "chunked";
+    case TalkerRunner::PrefillBuilder::kTts: return "tts";
+    }
+    return "unknown";
+}
+
 } // namespace
+
+bool TalkerRunner::readsStyleField(PrefillBuilder layout, std::string_view field) noexcept
+{
+    switch (layout)
+    {
+    case PrefillBuilder::kChunked:
+        return field == "system_instruct" || field == "system_instruct_ids" || field == "assistant_instruct"
+            || field == "talker_language";
+    case PrefillBuilder::kTts:
+        return field == "instruct" || field == "instruct_ids" || field == "ref_text" || field == "ref_text_ids"
+            || field == "language";
+    case PrefillBuilder::kSegments: return false;
+    }
+    return false;
+}
 
 std::string TalkerRunner::lowered(std::string value)
 {
@@ -211,6 +237,7 @@ TalkerRunner::TalkerRunner(multiStage::StageInitContext const& init)
     // Read off the wiring rather than a config flag, which could disagree with it: a talker
     // with nothing feeding its hidden port has no backbone, so it must render text itself.
     mSpeechOnly = init.config->findInput(kHiddenInput) == nullptr;
+    mSpeaksGivenText = init.config->findInput(kSpeechInput) != nullptr;
 
     mCodePredictorDir = resolveSubdir(mArtifactDir, config, kCodePredictorArtifactKey);
     ELLM_CHECK(!mCodePredictorDir.empty(),
@@ -241,6 +268,7 @@ TalkerRunner::TalkerRunner(multiStage::StageInitContext const& init)
     mSamplingConfig.cpTemperature = config.value("cp_temperature", 0.0F);
     mSamplingConfig.cpTopK = config.value("cp_top_k", 0);
     mSamplingConfig.cpTopP = config.value("cp_top_p", 0.0F);
+    mIncremental = config.value("incremental", false);
     applySampling(nlohmann::json::object());
 }
 
@@ -317,6 +345,41 @@ void TalkerRunner::applyStyle(nlohmann::json const& style, multiStage::PortValue
     }
 }
 
+void TalkerRunner::warnUnreadStyleFields(nlohmann::json const& style)
+{
+    // Dropping a field silently would pass for a voice, accent or instruction regression. A
+    // document-wide field reaches every request, so each one is reported once per stage.
+    for (auto const& [field, value] : style.items())
+    {
+        bool const unset = value.is_null() || (value.is_string() && value.get_ref<std::string const&>().empty())
+            || (value.is_array() && value.empty());
+        bool const autoLanguage = (field == "language" || field == "talker_language") && value.is_string()
+            && lowered(value.get<std::string>()) == "auto";
+        if (unset || autoLanguage)
+        {
+            continue;
+        }
+        auto const known = std::find(kStyleFields.begin(), kStyleFields.end(), field);
+        if (known == kStyleFields.end())
+        {
+            if (!mWarnedUnknownStyleField)
+            {
+                mWarnedUnknownStyleField = true;
+                LOG_WARNING("stage '%s': style field '%s' ignored; no prefill layout reads it", mStageId.c_str(),
+                    field.c_str());
+            }
+            continue;
+        }
+        auto& warned = mWarnedStyleFields[static_cast<size_t>(known - kStyleFields.begin())];
+        if (!warned && !readsStyleField(mPrefillBuilder, field))
+        {
+            warned = true;
+            LOG_WARNING("stage '%s': style field '%s' ignored; the %s prefill layout does not read it",
+                mStageId.c_str(), field.c_str(), layoutName(mPrefillBuilder));
+        }
+    }
+}
+
 TalkerRunner::~TalkerRunner()
 {
 #if defined(CUTE_DSL_GEMM_ENABLED)
@@ -327,6 +390,16 @@ TalkerRunner::~TalkerRunner()
 // ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
+
+std::vector<int32_t> TalkerRunner::assistantTurnIds(std::string const& text) const
+{
+    std::vector<int32_t> ids;
+    for (auto const rank : mTokenizer->encode("<|im_start|>assistant\n" + text))
+    {
+        ids.push_back(static_cast<int32_t>(rank));
+    }
+    return ids;
+}
 
 std::vector<int32_t> TalkerRunner::renderConversation(std::string const& envelope) const
 {
@@ -458,7 +531,7 @@ void TalkerRunner::preallocate()
         }
         return tokenizer;
     };
-    if (mSpeechOnly)
+    if (mSpeechOnly || mSpeaksGivenText)
     {
         for (auto const& dir : {mBackboneDir, mArtifactDir})
         {
@@ -482,31 +555,28 @@ void TalkerRunner::preallocate()
     }
 
     // Every layout writes tts_pad/bos/eos rows; all but tts also find chat-template tokens in the stream, and the
-    // segments layout its media placeholders. The rendering tokenizer answers if one was loaded; otherwise one is
-    // loaded for the lookup only, since setting mTokenizer would also start rendering text inputs.
+    // segments layout its media placeholders. The tokenizer that answers stays to encode plain-text style fields;
+    // text inputs render only with a chat template beside it, which only a speech-only talker loads.
     {
-        std::unique_ptr<tokenizer::Tokenizer> lookup;
-        tokenizer::Tokenizer const* source = mTokenizer.get();
         for (auto const& dir : {mBackboneDir, mArtifactDir})
         {
-            if (source != nullptr)
+            if (mTokenizer != nullptr)
             {
                 break;
             }
-            lookup = loadTokenizer(dir);
-            source = lookup.get();
+            mTokenizer = loadTokenizer(dir);
         }
-        ELLM_CHECK(source != nullptr,
+        ELLM_CHECK(mTokenizer != nullptr,
             "stage '" + mStageId + "': the talker needs tokenizer.json in '" + mBackboneDir + "' or '" + mArtifactDir
                 + "' to look up its special tokens");
-        if (mSpeechOnly && mTokenizer == nullptr)
+        if ((mSpeechOnly || mSpeaksGivenText) && mChatTemplate == nullptr)
         {
             LOG_WARNING(
                 "stage '%s': no chat template beside a tokenizer in '%s' or '%s'; only pre-tokenized requests "
                 "can be served",
                 mStageId.c_str(), mBackboneDir.c_str(), mArtifactDir.c_str());
         }
-        mTokenIds = resolveTalkerTokenIds(*source, /*withChatTemplate=*/mPrefillBuilder != PrefillBuilder::kTts,
+        mTokenIds = resolveTalkerTokenIds(*mTokenizer, /*withChatTemplate=*/mPrefillBuilder != PrefillBuilder::kTts,
             /*withMediaPads=*/mPrefillBuilder == PrefillBuilder::kSegments);
         LOG_INFO(
             "Talker token ids: tts pad/bos/eos %d/%d/%d, im_start %d, im_end %d, system %d, user %d, assistant %d, "
@@ -573,6 +643,9 @@ void TalkerRunner::preallocate()
             static_cast<size_t>(mTalkerLLMConfig.maxKVCacheCapacity) * static_cast<size_t>(mNumCodesPerFrame), 0);
         row.seenTokens.assign(static_cast<size_t>(mTalkerConfig.talkerVocabSize), 0);
     }
+    mCodesValues.assign(static_cast<size_t>(mMaxBatch),
+        multiStage::PortValue{
+            nullptr, {0, mNumCodesPerFrame}, multiStage::PortKind::kCodec, static_cast<int32_t>(sizeof(int32_t))});
     mLive.reserve(static_cast<size_t>(mMaxBatch));
     mPrefillMembers.reserve(static_cast<size_t>(mMaxBatch));
     mFrameCodes.assign(static_cast<size_t>(mMaxBatch), std::vector<int32_t>(static_cast<size_t>(mNumCodesPerFrame), 0));
@@ -584,6 +657,19 @@ void TalkerRunner::preallocate()
     mTalkerStepPastLengths.assign(static_cast<size_t>(mMaxBatch), 0);
     mTextTokenIds.reserve(static_cast<size_t>(mMaxSeq));
     mChunkStream.remainingTextTokens.reserve(static_cast<size_t>(mMaxSeq));
+    if (readsIncrementally())
+    {
+        TalkerTextFeed::Config feed;
+        feed.layout = usesChunkedText() ? TalkerTextFeed::Layout::kChunked : TalkerTextFeed::Layout::kSegments;
+        feed.imStartId = mTokenIds.imStart;
+        feed.assistantRoleId = mTokenIds.assistantRole;
+        // Only the chunked text ends at im_end; segments decisions never read it.
+        feed.imEndId = usesChunkedText() ? mTokenIds.imEnd : -1;
+        // The trailing rows a member's mTrailingRows slice holds ahead of tts_eos, as in buildSegmentsPrefill().
+        feed.trailingCapacity = usesChunkedText() ? 0 : static_cast<int32_t>(mTrailingTextHidden.getShape()[0]) - 1;
+        feed.chunkTokens = kTextInChunkN;
+        mTextFeeds.assign(static_cast<size_t>(mMaxBatch), TalkerTextFeed(feed));
+    }
 
     // Ordering: the code predictor borrows the embedding tables and the codec-hidden buffer,
     // and its graph capture runs after the talker's own, so it goes last.
@@ -833,15 +919,15 @@ bool TalkerRunner::initializeTalkerEngine(std::string const& engineDir, std::str
         talkerWeights->load(engineDir, configPath, mStream, checkpointDir);
         mTalkerExec = rt::EngineExecutor::createForLLM(enginePath, mTalkerLLMConfig, std::nullopt, nullptr,
             rt::EngineRefitOptions{talkerWeights->takeRefitWeights(), mStream});
-        rt::validateAgainstEngine(mTalkerLLMConfig, *mTalkerExec, "omni_talker");
+        mTalkerExec->certify(mTalkerLLMConfig, "omni_talker");
 
         // Talker exports differ in what hidden_states carries: some emit the whole sequence,
         // others gather the last token inside the graph and emit a single row. The prefill
         // buffer must follow whichever the engine declares, or the last-row read lands on
         // memory the engine never wrote.
         {
-            auto const hiddenDims = mTalkerExec->getEngine().getTensorShape(binding_names::kOutputHiddenStates);
-            mTalkerHiddenIsGathered = (hiddenDims.nbDims == 3 && hiddenDims.d[1] == 1);
+            std::optional<rt::Coords> const hiddenDims = mTalkerExec->declaredShape(binding_names::kOutputHiddenStates);
+            mTalkerHiddenIsGathered = hiddenDims.has_value() && hiddenDims->getNumDims() == 3 && (*hiddenDims)[1] == 1;
             LOG_INFO("Talker hidden_states is %s", mTalkerHiddenIsGathered ? "gathered (one row)" : "full-sequence");
         }
         std::unordered_map<std::string, std::string> emptyLoraMap;
@@ -948,8 +1034,7 @@ bool TalkerRunner::allocateBuffers()
 
         mTalkerHiddenStatesBuffer = rt::Tensor({maxBatch, talkerHiddenSeqDim(maxPrefillLen), talkerHiddenSize},
             rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "mTalkerHiddenStatesBuffer");
-        mTalkerLastHidden = rt::Tensor(
-            {maxBatch, talkerHiddenSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "mTalkerLastHidden");
+        mTalkerLastRows.assign(static_cast<size_t>(maxBatch), nullptr);
         mResidualEmbedBuffer = rt::Tensor({maxBatch, 1, talkerHiddenSize}, rt::DeviceType::kGPU,
             trt_edgellm::DataType::kHALF, "mResidualEmbedBuffer");
         mCodecHiddensBuffer = rt::Tensor({maxBatch, mNumCodesPerFrame, talkerHiddenSize}, rt::DeviceType::kGPU,
@@ -1249,7 +1334,7 @@ void TalkerRunner::captureDecodeGraphs(cudaStream_t stream)
 
     // Not short-circuited: the code predictor's graphs are worth having even when the
     // talker's capture failed, and they fall back independently.
-    bool const predictorCaptured = mCodePredictor.captureDecodeGraphs(stream);
+    bool const predictorCaptured = mCodePredictor.captureGraphs(stream);
     captured = captured && predictorCaptured;
     if (!captured)
     {
@@ -1295,6 +1380,17 @@ int32_t TalkerRunner::lookupSpeakerId(std::string const& speakerName) const
         }
     }
     return -1;
+}
+
+std::vector<std::string> TalkerRunner::speakerNames() const
+{
+    std::vector<std::string> names;
+    names.reserve(mSpeakerIdMap.size());
+    for (auto const& entry : mSpeakerIdMap)
+    {
+        names.push_back(entry.first);
+    }
+    return names;
 }
 
 int32_t TalkerRunner::getSpeakerIdByName(std::string const& speakerName) const
@@ -1405,6 +1501,8 @@ bool TalkerRunner::admit(multiStage::StageExecContext const& ctx, std::string& r
         return false;
     }
 
+    row.speaksGivenText = ctx.in != nullptr && ctx.in->find(kSpeechInput) != nullptr;
+
     // The chunked layout feeds text by repeated KV-reset re-prefills at a per-member frame
     // boundary, which a shared cache cannot serve for several members at once.
     if (usesChunkedText() && ctx.slot->batchSlot > 0)
@@ -1420,7 +1518,36 @@ bool TalkerRunner::admit(multiStage::StageExecContext const& ctx, std::string& r
 
 void TalkerRunner::prepare(multiStage::StageExecContext& ctx)
 {
-    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::prepare", nvtx_colors::PURPLE);
+    if (!readsIncrementally(rowFor(ctx)))
+    {
+        // A backbone's reply still being written would be prefilled as far as it got and spoken cut short.
+        auto const* text = !mSpeechOnly && ctx.in != nullptr ? ctx.in->find(kTextInput) : nullptr;
+        ELLM_CHECK(text == nullptr || text->complete,
+            "stage '" + mStageId
+                + "': reads the reply whole, but the backbone is still writing it; set 'incremental' on this stage");
+        assemblePrefill(ctx);
+        return;
+    }
+    // The reply may still be growing, so its prefill is assembled in stepCohort() once the reply
+    // holds the tokens it reads. Only the prompt is needed here.
+    auto& row = rowFor(ctx);
+    ELLM_CHECK(row.ready, "talker prepare() ran without a successful admit()");
+    ELLM_CHECK(ctx.in != nullptr, "talker prepare() without input bindings");
+    row.prepared = false;
+    row.finished = false;
+    auto const* prompt = ctx.in->find(kPromptInput);
+    ELLM_CHECK(prompt != nullptr && prompt->data != nullptr && !prompt->shape.empty()
+            && prompt->elementBytes == static_cast<int32_t>(sizeof(int32_t)),
+        "stage '" + mStageId + "': an incremental talker reads the backbone's prompt ids on '" + kPromptInput + "'");
+    ELLM_CHECK(mTextFeeds[static_cast<size_t>(ctx.slot->batchSlot)].start(
+                   static_cast<int32_t const*>(prompt->data), prompt->shape.back()),
+        "stage '" + mStageId + "': the prompt does not end in an assistant turn, so no reply can be streamed into it");
+    row.prepared = true;
+}
+
+void TalkerRunner::assemblePrefill(multiStage::StageExecContext& ctx)
+{
+    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::assemblePrefill", nvtx_colors::PURPLE);
     auto& row = rowFor(ctx);
     ELLM_CHECK(row.ready, "talker prepare() ran without a successful admit()");
     ELLM_CHECK(ctx.in != nullptr, "talker prepare() without input bindings");
@@ -1436,24 +1563,15 @@ void TalkerRunner::prepare(multiStage::StageExecContext& ctx)
     std::fill(row.seenTokens.begin(), row.seenTokens.end(), 0);
     resetChunkStream();
     takeSampling(row, multiStage::jsonInput(ctx.in, kSamplingInput));
-    applyStyle(multiStage::jsonInput(ctx.in, kStyleInput), ctx.in->find(kSpeakerCodesInput));
+    auto const style = multiStage::jsonInput(ctx.in, kStyleInput);
+    applyStyle(style, ctx.in->find(kSpeakerCodesInput));
+    warnUnreadStyleFields(style);
     // Only some layouts have rows for these; dropping them silently would pass for a voice or
     // accent regression.
     if (!mPromptSpeakerCodes.empty() && mPrefillBuilder != PrefillBuilder::kChunked)
     {
         LOG_WARNING(
             "stage '%s': speaker_codes ignored; only the chunked prefill layout clones from codes", mStageId.c_str());
-    }
-    if (mPrefillBuilder == PrefillBuilder::kSegments)
-    {
-        for (auto const* language : {&mRequestLanguage, &mRequestTalkerLanguage})
-        {
-            if (!language->empty() && lowered(*language) != "auto")
-            {
-                LOG_WARNING("stage '%s': language '%s' ignored; the segments prefill layout is language-free",
-                    mStageId.c_str(), language->c_str());
-            }
-        }
     }
 
     // The reference encoders want 24 kHz, not the 16 kHz the backbone's audio port carries.
@@ -1474,12 +1592,40 @@ void TalkerRunner::prepare(multiStage::StageExecContext& ctx)
     auto const* const embedsBinding = ctx.in->find(kEmbedsInput);
     mEmbedsView = embedsBinding != nullptr ? viewOf(*embedsBinding, kEmbedsInput) : rt::Tensor{};
 
+    // Text the request gives replaces the backbone's reply. A segments talker reads it as the reply to an
+    // empty prompt: that layout projects every text row from the embedding table, hidden states only its
+    // media placeholders.
+    auto const* const speech = ctx.in->find(kSpeechInput);
+    bool const speaksGivenText = speech != nullptr && speech->data != nullptr;
+    ELLM_CHECK(!speaksGivenText || (hiddenBinding == nullptr && ctx.in->find(kTextInput) == nullptr),
+        "stage '" + mStageId + "': a request speaks either the text it gives or the backbone's reply, not both");
+
     mTextTokenIds.clear();
     auto const render = [this](std::string const& text) { return renderConversation(text); };
-    appendIds(ctx.in->find(kPromptInput), kPromptInput, mTextTokenIds, render);
+    if (speaksGivenText && mPrefillBuilder == PrefillBuilder::kSegments)
+    {
+        ELLM_CHECK(speech->elementBytes == 1 && !speech->shape.empty(),
+            "stage '" + mStageId + "': input '" + kSpeechInput + "' must be UTF-8 text");
+        mTextTokenIds = assistantTurnIds(
+            std::string(static_cast<char const*>(speech->data), static_cast<size_t>(speech->shape.back())));
+    }
+    else
+    {
+        appendIds(speaksGivenText ? speech : ctx.in->find(kPromptInput), speaksGivenText ? kSpeechInput : kPromptInput,
+            mTextTokenIds, render);
+    }
     auto const promptTokenCount = mTextTokenIds.size();
     appendIds(ctx.in->find(kTextInput), kTextInput, mTextTokenIds);
-    ELLM_CHECK(!mTextTokenIds.empty(), "talker prepare() got an empty token sequence");
+    ELLM_CHECK(!mTextTokenIds.empty(),
+        "stage '" + mStageId + "': nothing to say; the request gives no text on '" + kSpeechInput
+            + "' and no backbone reply reached this stage");
+    // The segments prefill reads the first reply token; the rest arrive as trailing rows.
+    if (readsIncrementally(row) && !usesChunkedText())
+    {
+        ELLM_CHECK(mTextTokenIds.size() > promptTokenCount,
+            "stage '" + mStageId + "': the prefill was assembled before the first reply token arrived");
+        mTextTokenIds.resize(promptTokenCount + 1);
+    }
 
     // Where the assistant's own content begins, the split the segments and chunked builders
     // assemble around: the tapped hidden window's width with a backbone, else recovered by
@@ -1532,15 +1678,26 @@ void TalkerRunner::prepare(multiStage::StageExecContext& ctx)
     row.trailingView = rt::Tensor{};
     if (mPrefillBuilder == PrefillBuilder::kSegments)
     {
-        finalizeTrailing(mTrailingTextHidden, trailingCount, ctx.stream);
-        ++trailingCount;
-        // Out of the shared assembly scratch and into this member's own rows, before the next
-        // member's prepare() assembles over it.
         int64_t const trailingRows = mTrailingTextHidden.getShape()[0];
         auto* const trailingDst = static_cast<char*>(mTrailingRows.rawPointer())
             + static_cast<size_t>(slot) * static_cast<size_t>(trailingRows) * static_cast<size_t>(hiddenRow);
-        CUDA_CHECK(cudaMemcpyAsync(trailingDst, mTrailingTextHidden.rawPointer(),
-            static_cast<size_t>(trailingCount) * static_cast<size_t>(hiddenRow), cudaMemcpyDeviceToDevice, ctx.stream));
+        if (readsIncrementally(row))
+        {
+            // Filled as the reply grows; see extendTrailing().
+            trailingCount = 0;
+            row.trailingProjected = 0;
+            row.trailingSettled = false;
+        }
+        else
+        {
+            finalizeTrailing(mTrailingTextHidden, trailingCount, ctx.stream);
+            ++trailingCount;
+            // Out of the shared assembly scratch and into this member's own rows, before the next
+            // member's prepare() assembles over it.
+            CUDA_CHECK(cudaMemcpyAsync(trailingDst, mTrailingTextHidden.rawPointer(),
+                static_cast<size_t>(trailingCount) * static_cast<size_t>(hiddenRow), cudaMemcpyDeviceToDevice,
+                ctx.stream));
+        }
         row.trailingView = rt::Tensor(trailingDst, rt::Coords{static_cast<int64_t>(trailingCount), hiddenSize},
             rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
     }
@@ -1632,10 +1789,17 @@ void TalkerRunner::stepCohort(
         ELLM_CHECK(row.prepared, "talker step() ran without a successful prepare()");
         live.push_back(index);
     }
-    // After the prefill every unfinished member is handed over each round, so one missing here
-    // was cancelled or failed: its row stops producing rather than decoding on to EOS.
+    // The prefill fixes the cohort's members, and every unfinished one is handed over each round, so one
+    // missing here was cancelled or failed: its row stops producing rather than decoding on to EOS.
     if (mCohortPrefilled)
     {
+        for (auto const index : live)
+        {
+            auto const& slot = *members[index]->slot;
+            ELLM_CHECK(std::find(mCohortSlots.begin(), mCohortSlots.end(), slot.batchSlot) != mCohortSlots.end(),
+                "stage '" + mStageId + "': request " + std::to_string(slot.requestId)
+                    + " was first handed over after its cohort's prefill, which fixes a talker cohort's members");
+        }
         for (auto const slot : mCohortSlots)
         {
             bool handed = false;
@@ -1659,6 +1823,11 @@ void TalkerRunner::stepCohort(
     {
         ELLM_CHECK(members[index]->stream == stream, "talker cohort spans more than one stream");
     }
+    // A cohort shares one route, so its members either all read a backbone's reply or all say given text.
+    if (readsIncrementally(rowFor(*members[live.front()])) && !advanceIncremental(members, statuses, stream))
+    {
+        return;
+    }
     checkCohortSampling(members, live);
 
     // The prefill is one batched call over every member staged by prepare(), so it cannot run
@@ -1675,12 +1844,42 @@ void TalkerRunner::stepCohort(
         mCohortPrefilled = true;
     }
 
-    if (!decodeCohortFrame(stream))
+    // Feed the last frame back, then predict the next one: a frame is published before the talker decode
+    // that feeds it back, which for a streamed reply is the one that waits for the next reply token.
+    // A row's generation time runs to the end of the frame that finished it, so a row that finished before
+    // this frame is marked before it is timed, and one it finishes after.
+    bool ok = true;
+    markGenerationEnds();
+    {
+        TIME_STAGE(metrics::StageNames::kTALKER_GENERATION, stream);
+        if (!mFramePending)
+        {
+            ok = advanceTalker(stream);
+        }
+        bool const speaking = std::any_of(mCohortSlots.begin(), mCohortSlots.end(),
+            [this](int32_t slot) { return !mRows[static_cast<size_t>(slot)].finished; });
+        if (ok && speaking && !reprefillAwaited(mRows[static_cast<size_t>(mCohortSlots.front())]))
+        {
+            ok = predictFrame(stream);
+        }
+    }
+    markGenerationEnds();
+    if (!ok)
     {
         for (auto const index : live)
         {
-            LOG_ERROR("Talker request %llu failed at codec frame %d",
-                static_cast<unsigned long long>(members[index]->slot->requestId), rowFor(*members[index]).frames);
+            auto& member = *members[index];
+            // This step's talker decode ended it before the failure, with every frame it has published.
+            if (rowFor(member).finished)
+            {
+                bindCodes(member, /*complete=*/true);
+                statuses[index] = multiStage::StageStatus::kDone;
+                continue;
+            }
+            auto& row = rowFor(member);
+            row.failure = "the talker step failed at codec frame " + std::to_string(row.frames);
+            LOG_ERROR("Talker request %llu: %s", static_cast<unsigned long long>(member.slot->requestId),
+                row.failure.c_str());
             statuses[index] = multiStage::StageStatus::kFailed;
         }
         return;
@@ -1699,6 +1898,264 @@ void TalkerRunner::stepCohort(
     {
         mCodePredictor.logAndResetSpecStats();
     }
+}
+
+int64_t TalkerRunner::inputDemand(multiStage::RequestSlot const& slot, std::string const& input) const
+{
+    if (input != kTextInput || !readsIncrementally())
+    {
+        return -1;
+    }
+    auto const& row = rowFor(slot);
+    if (row.finished)
+    {
+        return -1;
+    }
+    if (usesChunkedText())
+    {
+        // The prefill reads one chunk and re-prefill k the k + 1th; once the text is all in, nothing more.
+        if (mCohortPrefilled && !mChunkStream.active)
+        {
+            return -1;
+        }
+        return mCohortPrefilled ? static_cast<int64_t>(kTextInChunkN) * (mChunkStream.calls + 2) : kTextInChunkN;
+    }
+    // The prefill reads reply token 0; feeding frame f back reads token f + 1.
+    return mCohortPrefilled ? static_cast<int64_t>(row.frames) + 1 : 1;
+}
+
+std::string TalkerRunner::failureReason(multiStage::RequestSlot const& slot) const
+{
+    return rowFor(slot).failure;
+}
+
+bool TalkerRunner::advanceIncremental(std::vector<multiStage::StageExecContext*> const& members,
+    std::vector<multiStage::StageStatus>& statuses, cudaStream_t stream)
+{
+    auto& live = mLive;
+    for (size_t i = 0; i < live.size();)
+    {
+        auto const index = live[i];
+        auto& member = *members[index];
+        auto& feed = mTextFeeds[static_cast<size_t>(member.slot->batchSlot)];
+        auto const* text = member.in->find(kTextInput);
+        ELLM_CHECK(text != nullptr && text->elementBytes == static_cast<int32_t>(sizeof(int32_t)),
+            "stage '" + mStageId + "': an incremental talker reads reply token ids on '" + kTextInput + "'");
+        feed.observe(
+            static_cast<int32_t const*>(text->data), text->shape.empty() ? 0 : text->shape.back(), text->complete);
+        // A reply that opened another turn would be split into segments here; a streamed one cannot be.
+        bool const diverged = feed.diverged();
+        bool const empty = !mCohortPrefilled && feed.emptyReply();
+        if (!diverged && !empty)
+        {
+            ++i;
+            continue;
+        }
+        if (diverged)
+        {
+            rowFor(member).failure = "the reply opened another chat turn, which a streamed talker cannot follow";
+            LOG_ERROR("Talker request %llu: %s", static_cast<unsigned long long>(member.slot->requestId),
+                rowFor(member).failure.c_str());
+        }
+        rowFor(member).finished = true;
+        bindCodes(member, /*complete=*/true);
+        statuses[index] = diverged ? multiStage::StageStatus::kFailed : multiStage::StageStatus::kDone;
+        live.erase(live.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    if (live.empty())
+    {
+        return false;
+    }
+    auto const blockAll = [&]() {
+        for (auto const index : live)
+        {
+            statuses[index] = multiStage::StageStatus::kBlocked;
+        }
+        return false;
+    };
+
+    if (!mCohortPrefilled)
+    {
+        for (auto const index : live)
+        {
+            if (!mTextFeeds[static_cast<size_t>(members[index]->slot->batchSlot)].prefillReady())
+            {
+                return blockAll();
+            }
+        }
+        // What prepare() assembles on a whole reply, so a member whose request it rejects fails alone.
+        mPrefillMembers.clear();
+        for (size_t i = 0; i < live.size();)
+        {
+            auto const index = live[i];
+            try
+            {
+                assemblePrefill(*members[index]);
+            }
+            catch (std::exception const& error)
+            {
+                LOG_ERROR("Talker request %llu: %s", static_cast<unsigned long long>(members[index]->slot->requestId),
+                    error.what());
+                rowFor(*members[index]).failure = error.what();
+                rowFor(*members[index]).finished = true;
+                bindCodes(*members[index], /*complete=*/true);
+                statuses[index] = multiStage::StageStatus::kFailed;
+                live.erase(live.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            mPrefillMembers.push_back(members[index]);
+            ++i;
+        }
+        if (live.empty())
+        {
+            return false;
+        }
+        checkCohortSampling(members, live);
+        prefillCohort(mPrefillMembers);
+        mCohortPrefilled = true;
+    }
+    if (usesChunkedText())
+    {
+        // Chunked feeding serves one member.
+        auto& member = *members[live.front()];
+        auto& row = rowFor(member);
+        extendChunkText(member);
+        if (!reprefillAwaited(row))
+        {
+            return true;
+        }
+        // The last step ended a call whose next chunk had not arrived; no frame is predicted until it has.
+        Reprefill const reprefilled = maybeReprefillChunk(stream);
+        if (reprefilled == Reprefill::kNotDue)
+        {
+            return blockAll();
+        }
+        if (reprefilled == Reprefill::kFailed)
+        {
+            row.failure = "the chunked re-prefill failed after frame " + std::to_string(row.frames - 1);
+            LOG_ERROR("Talker request %llu: %s",
+                static_cast<unsigned long long>(members[live.front()]->slot->requestId), row.failure.c_str());
+            statuses[live.front()] = multiStage::StageStatus::kFailed;
+            return false;
+        }
+        if (reprefilled == Reprefill::kInputFull)
+        {
+            endAtInputLimit(row);
+            return true;
+        }
+        afterReprefill(row);
+        return true;
+    }
+
+    // Only feeding a frame back reads text; the prefill's own step just predicts frame 0.
+    if (mFramePending)
+    {
+        return true;
+    }
+    // Decided before anything is uploaded: a blocked step skips the frame's closing sync, and a
+    // pinned row is reused only after one.
+    for (auto const index : live)
+    {
+        auto const& row = rowFor(*members[index]);
+        if (!row.finished
+            && !mTextFeeds[static_cast<size_t>(members[index]->slot->batchSlot)].decodeReady(row.frames - 1))
+        {
+            return blockAll();
+        }
+    }
+    for (auto const index : live)
+    {
+        extendTrailing(*members[index], stream);
+    }
+    return true;
+}
+
+void TalkerRunner::extendChunkText(multiStage::StageExecContext const& ctx)
+{
+    auto const& feed = mTextFeeds[static_cast<size_t>(ctx.slot->batchSlot)];
+    // The limit prepare() puts on a whole reply; the queue was reserved for no more.
+    ELLM_CHECK(feed.textTokens() <= static_cast<int64_t>(mMaxSeq),
+        "stage '" + mStageId + "': streamed reply of " + std::to_string(feed.textTokens()) + " tokens exceeds max_seq "
+            + std::to_string(mMaxSeq));
+    auto const* reply = static_cast<int32_t const*>(ctx.in->find(kTextInput)->data);
+    auto& queued = mChunkStream.remainingTextTokens;
+    for (int64_t i = mChunkStream.firstChunkRows + static_cast<int64_t>(queued.size()); i < feed.textTokens(); ++i)
+    {
+        queued.push_back(reply[i]);
+    }
+}
+
+void TalkerRunner::afterReprefill(Row& row)
+{
+    // The freshly sampled first frame of the new call replaces the unconstrained one.
+    row.hitEos = (row.codecToken == mTalkerConfig.codecEosId);
+    row.finished = row.hitEos;
+    row.prefillSeqLen = mChunkStream.cumulativeSeqLen;
+}
+
+void TalkerRunner::endAtInputLimit(Row& row)
+{
+    // The utterance keeps the frames so far and ends as a length stop.
+    LOG_WARNING(
+        "The talker engine takes %ld input rows, too few to feed the rest of the reply; the utterance ends at frame %d",
+        static_cast<int64_t>(mTalkerLLMConfig.maxSupportedInputLength), row.frames);
+    row.maxFrames = row.frames;
+    row.finished = true;
+}
+
+void TalkerRunner::extendTrailing(multiStage::StageExecContext& ctx, cudaStream_t stream)
+{
+    auto& row = rowFor(ctx);
+    if (row.finished || row.trailingSettled)
+    {
+        return;
+    }
+    auto const slot = ctx.slot->batchSlot;
+    auto const& feed = mTextFeeds[static_cast<size_t>(slot)];
+    int64_t const hiddenSize = mTalkerConfig.talkerHiddenSize;
+    int64_t const thinkerHiddenSize = mTextEmbeddingTable.getShape()[1];
+    // Not trailingView's pointer: a view of zero rows carries none.
+    int64_t const sliceRows = mTrailingTextHidden.getShape()[0];
+    auto* const base
+        = static_cast<__half*>(mTrailingRows.rawPointer()) + static_cast<int64_t>(slot) * sliceRows * hiddenSize;
+
+    int32_t const available = feed.trailingRowsAvailable();
+    if (available > row.trailingProjected)
+    {
+        int32_t const count = available - row.trailingProjected;
+        // Trailing row k is reply token k + 1; the prefill took token 0.
+        auto const* reply = static_cast<int32_t const*>(ctx.in->find(kTextInput)->data);
+        ELLM_CHECK(mGpuTokenIdsBuffer.reshape({1, count}), "Tensor reshape failed");
+        uploadThroughPinned(reply + 1 + row.trailingProjected, count, mHostTokenIds, slot, mGpuTokenIdsBuffer, stream);
+        rt::Tensor embeds(mThinkerEmbedBuffer.rawPointer(), rt::Coords{1, count, thinkerHiddenSize},
+            rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+        kernel::embeddingLookup(mGpuTokenIdsBuffer, mTextEmbeddingTable, std::nullopt, embeds, stream);
+        // One row per projection, however many a tick delivered, so a row never depends on when
+        // the backbone published it.
+        rt::Tensor workspace(mMLPWorkspace.rawPointer(), rt::Coords{1, thinkerHiddenSize}, rt::DeviceType::kGPU,
+            trt_edgellm::DataType::kHALF);
+        for (int32_t k = 0; k < count; ++k)
+        {
+            rt::Tensor in(static_cast<__half*>(mThinkerEmbedBuffer.rawPointer()) + k * thinkerHiddenSize,
+                rt::Coords{1, thinkerHiddenSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+            rt::Tensor out(base + (row.trailingProjected + k) * hiddenSize, rt::Coords{1, hiddenSize},
+                rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+            kernel::invokeTalkerMLP(
+                in, mTextFC1Weight, mTextFC1Bias, mTextFC2Weight, mTextFC2Bias, out, workspace, stream);
+        }
+        row.trailingProjected = available;
+    }
+
+    if (auto const settled = feed.trailingCount(); settled.has_value() && row.trailingProjected == *settled)
+    {
+        rt::Tensor rows(base, rt::Coords{static_cast<int64_t>(*settled) + 1, hiddenSize}, rt::DeviceType::kGPU,
+            trt_edgellm::DataType::kHALF);
+        finalizeTrailing(rows, *settled, stream);
+        row.trailingSettled = true;
+    }
+    row.trailingView = rt::Tensor(base,
+        rt::Coords{static_cast<int64_t>(row.trailingProjected) + (row.trailingSettled ? 1 : 0), hiddenSize},
+        rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
 }
 
 void TalkerRunner::prefillCohort(std::vector<multiStage::StageExecContext*> const& members)
@@ -1808,11 +2265,11 @@ void TalkerRunner::prefillCohort(std::vector<multiStage::StageExecContext*> cons
         trackSeenToken(row, mCohortSlots[static_cast<size_t>(b)], row.codecToken,
             mTalkerSelectedIndices.dataPointer<int32_t>() + b, stream);
     }
+    mFramePending = true;
 
     if (getProfilingEnabled())
     {
-        auto const generationTiming = gTimer.getTimingData(metrics::StageNames::kTALKER_GENERATION);
-        float const mark = generationTiming ? generationTiming->getTotalGpuTimeMs() : 0.0F;
+        float const mark = generationTotalMs();
         for (auto const* member : members)
         {
             rowFor(*member).generationMsAtStart = mark;
@@ -1820,14 +2277,8 @@ void TalkerRunner::prefillCohort(std::vector<multiStage::StageExecContext*> cons
     }
 }
 
-bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
+int32_t TalkerRunner::cohortWidth() const noexcept
 {
-    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::decodeCohortFrame", nvtx_colors::PURPLE);
-    TIME_STAGE(metrics::StageNames::kTALKER_GENERATION, stream);
-
-    int32_t const codecEosId = mTalkerConfig.codecEosId;
-    int64_t const hiddenSize = mTalkerConfig.talkerHiddenSize;
-
     // Only the tail may leave. An engine row is also its KV state index and the cache manager
     // commits lengths over the first activeBatchSize resident slots, so dropping a row from
     // the middle would move every row after it onto a neighbour's cache. Dropping a finished
@@ -1837,7 +2288,22 @@ bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
     {
         --width;
     }
-    auto const batchSize = width;
+    return width;
+}
+
+bool TalkerRunner::reprefillAwaited(Row const& row) const noexcept
+{
+    // Without mFramePending the call's last frame is out but its lookahead decode has not run yet.
+    return mFramePending && mChunkStream.active && !row.finished
+        && row.frames - mChunkStream.firstFrameOfCallIdx >= mChunkStream.framesPerCall;
+}
+
+bool TalkerRunner::predictFrame(cudaStream_t stream)
+{
+    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::predictFrame", nvtx_colors::PURPLE);
+
+    int64_t const hiddenSize = mTalkerConfig.talkerHiddenSize;
+    auto const batchSize = cohortWidth();
 
     // Rows are one token wide from the second frame on, but the first one reads the prefill
     // window, so the extent has to survive the narrowing.
@@ -1845,11 +2311,6 @@ bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
     ELLM_CHECK(mTalkerHiddenStatesBuffer.reshape({batchSize, hiddenShape[1], hiddenSize}), "Tensor reshape failed");
 
     auto const& founder = mRows[static_cast<size_t>(mCohortSlots.front())];
-    float const temperature = (founder.temperature > 0) ? founder.temperature : kTalkerTemperature;
-    int32_t const topK = (founder.topK > 0) ? founder.topK : kTalkerTopK;
-    float const topP = (founder.topP > 0) ? founder.topP : kTalkerTopP;
-    SamplingParams const talkerSampling(batchSize, mTalkerConfig.talkerVocabSize, temperature, topK, topP);
-
     float const cpTemperature = (founder.cpTemperature > 0)
         ? founder.cpTemperature
         : (usesChunkedText() ? kCpTemperatureChunked : kCpTemperatureSegments);
@@ -1864,23 +2325,26 @@ bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
         codeZero[b] = mRows[static_cast<size_t>(mCohortSlots[static_cast<size_t>(b)])].codecToken;
     }
 
-    rt::Tensor lastHidden(mTalkerLastHidden.rawPointer(), rt::Coords{batchSize, hiddenSize}, rt::DeviceType::kGPU,
-        trt_edgellm::DataType::kHALF);
-    if (!extractTalkerLastHidden(mTalkerHiddenStatesBuffer, mQueryLengths, lastHidden, stream))
+    // The predictor reads each row's last hidden state where the talker left it. A prefill window is padded to its
+    // longest row, so a shorter row's last real token sits before the padded extent.
+    int64_t const window = hiddenShape[1];
+    ELLM_CHECK(window == 1 || mQueryLengths.size() >= static_cast<size_t>(batchSize),
+        "a padded talker window needs every row's length");
+    auto const* const hiddenBase = static_cast<__half const*>(mTalkerHiddenStatesBuffer.rawPointer());
+    for (int32_t b = 0; b < batchSize; ++b)
     {
-        LOG_ERROR("extractTalkerLastHidden failed");
-        return false;
+        int64_t const length = window > 1 ? mQueryLengths[static_cast<size_t>(b)] : 1;
+        ELLM_CHECK(length >= 1 && length <= window, "talker row length outside its hidden window");
+        mTalkerLastRows[static_cast<size_t>(b)] = hiddenBase + (b * window + length - 1) * hiddenSize;
     }
 
     ELLM_CHECK(mCodecHiddensBuffer.reshape({batchSize, mNumCodesPerFrame, hiddenSize}), "Tensor reshape failed");
-
-    mCodePredictor.resetKvCache(batchSize, stream);
 
     CodePredictor::FramePlan plan;
     plan.activeBatchSize = batchSize;
     plan.frameIdx = mCohortStep;
     plan.codeZero = &mCodeZero;
-    plan.talkerLastHidden = &lastHidden;
+    plan.talkerLastRows = mTalkerLastRows.data();
     plan.sampling = &cpSampling;
     if (!mCodePredictor.runFrame(plan, mFrameCodes, stream))
     {
@@ -1888,7 +2352,6 @@ bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
         return false;
     }
 
-    ELLM_CHECK(mResidualEmbedBuffer.reshape({batchSize, 1, hiddenSize}), "Tensor reshape failed");
     for (int32_t b = 0; b < batchSize; ++b)
     {
         auto& row = mRows[static_cast<size_t>(mCohortSlots[static_cast<size_t>(b)])];
@@ -1902,10 +2365,33 @@ bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
                 row.flatCodes.begin() + static_cast<size_t>(row.frames) * static_cast<size_t>(mNumCodesPerFrame));
             ++row.frames;
         }
+    }
+    mFramePending = false;
+    return true;
+}
 
+bool TalkerRunner::advanceTalker(cudaStream_t stream)
+{
+    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::advanceTalker", nvtx_colors::PURPLE);
+
+    int32_t const codecEosId = mTalkerConfig.codecEosId;
+    int64_t const hiddenSize = mTalkerConfig.talkerHiddenSize;
+    auto const batchSize = cohortWidth();
+
+    auto const& founder = mRows[static_cast<size_t>(mCohortSlots.front())];
+    float const temperature = (founder.temperature > 0) ? founder.temperature : kTalkerTemperature;
+    int32_t const topK = (founder.topK > 0) ? founder.topK : kTalkerTopK;
+    float const topP = (founder.topP > 0) ? founder.topP : kTalkerTopP;
+    SamplingParams const talkerSampling(batchSize, mTalkerConfig.talkerVocabSize, temperature, topK, topP);
+
+    ELLM_CHECK(mResidualEmbedBuffer.reshape({batchSize, 1, hiddenSize}), "Tensor reshape failed");
+    for (int32_t b = 0; b < batchSize; ++b)
+    {
+        auto const& row = mRows[static_cast<size_t>(mCohortSlots[static_cast<size_t>(b)])];
         auto residualRow = sliceOf(mResidualEmbedBuffer, b, rt::Coords{1, 1, hiddenSize});
         auto codecHiddensRow = sliceOf(mCodecHiddensBuffer, b, rt::Coords{1, mNumCodesPerFrame, hiddenSize});
-        if (!computeResidualConnection(row, codes, row.frames - 1, residualRow, codecHiddensRow, stream))
+        if (!computeResidualConnection(
+                row, mFrameCodes[static_cast<size_t>(b)], row.frames - 1, residualRow, codecHiddensRow, stream))
         {
             LOG_ERROR("Residual connection failed at frame %d", row.frames - 1);
             return false;
@@ -1990,22 +2476,14 @@ bool TalkerRunner::decodeCohortFrame(cudaStream_t stream)
         }
         if (reprefilled == Reprefill::kInputFull)
         {
-            // As in llm_inference, the utterance keeps the frames so far and ends as a length stop.
-            LOG_WARNING(
-                "The talker engine takes %ld input rows, too few to feed the rest of the reply; the "
-                "utterance ends at frame %d",
-                static_cast<int64_t>(mTalkerLLMConfig.maxSupportedInputLength), first.frames);
-            first.maxFrames = first.frames;
-            first.finished = true;
+            endAtInputLimit(first);
         }
         if (reprefilled == Reprefill::kDone)
         {
-            // The freshly sampled first frame of the new call replaces the unconstrained one.
-            first.hitEos = (first.codecToken == codecEosId);
-            first.finished = first.hitEos;
-            first.prefillSeqLen = mChunkStream.cumulativeSeqLen;
+            afterReprefill(first);
         }
     }
+    mFramePending = true;
     return true;
 }
 
@@ -2023,12 +2501,46 @@ void TalkerRunner::setFrameBudget(Row& row, int64_t assembledRows, int32_t frame
 void TalkerRunner::bindCodes(multiStage::StageExecContext& ctx, bool complete)
 {
     auto& row = rowFor(ctx);
-    multiStage::PortValue codes{row.flatCodes.data(), {row.frames, mNumCodesPerFrame}, multiStage::PortKind::kCodec,
-        static_cast<int32_t>(sizeof(int32_t))};
+    auto& codes = mCodesValues[static_cast<size_t>(ctx.slot->batchSlot)];
+    codes.data = row.flatCodes.data();
+    codes.shape.front() = row.frames;
     // The vocoder cannot tell a pause in generation from the end of the utterance, and
     // guessing either way costs it: latching done truncates, waiting forever hangs.
     codes.complete = complete;
     ctx.out->bind(kCodesPort, codes);
+}
+
+float TalkerRunner::generationTotalMs()
+{
+    auto const generationTiming = gTimer.getTimingData(metrics::StageNames::kTALKER_GENERATION);
+    return generationTiming ? generationTiming->getTotalGpuTimeMs() : 0.0F;
+}
+
+void TalkerRunner::markGenerationEnds()
+{
+    if (!getProfilingEnabled())
+    {
+        return;
+    }
+    // The timer is read only when a row needs it: reading it waits for every timed event.
+    bool const due = std::any_of(mCohortSlots.begin(), mCohortSlots.end(), [this](int32_t slot) {
+        auto const& row = mRows[static_cast<size_t>(slot)];
+        return row.finished && !row.generationEnded;
+    });
+    if (!due)
+    {
+        return;
+    }
+    float const mark = generationTotalMs();
+    for (auto const slot : mCohortSlots)
+    {
+        auto& row = mRows[static_cast<size_t>(slot)];
+        if (row.finished && !row.generationEnded)
+        {
+            row.generationMsAtEnd = mark;
+            row.generationEnded = true;
+        }
+    }
 }
 
 void TalkerRunner::finish(multiStage::StageExecContext& ctx, multiStage::FinishReason reason)
@@ -2043,12 +2555,10 @@ void TalkerRunner::finish(multiStage::StageExecContext& ctx, multiStage::FinishR
     auto& row = rowFor(ctx);
     if (getProfilingEnabled())
     {
-        auto const generationTiming = gTimer.getTimingData(metrics::StageNames::kTALKER_GENERATION);
-        float const generationTotalMs = generationTiming ? generationTiming->getTotalGpuTimeMs() : 0.0F;
-        // A total below the mark means the timer was reset since, so all of it is this member's.
-        float const generationMs = generationTotalMs >= row.generationMsAtStart
-            ? generationTotalMs - row.generationMsAtStart
-            : generationTotalMs;
+        // A row without a mark has had no timed frame since it ended, if it ended in a step at all.
+        float const end = row.generationEnded ? row.generationMsAtEnd : generationTotalMs();
+        // An end below the start means the timer was reset since, so all of it is this member's.
+        float const generationMs = end >= row.generationMsAtStart ? end - row.generationMsAtStart : end;
         row.audioDurationSeconds
             = static_cast<float>(row.frames * kAudioSamplesPerFrame) / static_cast<float>(kAudioSampleRate);
         row.realTimeFactor = (generationMs > 0.0F) ? (row.audioDurationSeconds / (generationMs / 1000.0F)) : 0.0F;
@@ -2067,7 +2577,7 @@ void TalkerRunner::finish(multiStage::StageExecContext& ctx, multiStage::FinishR
 nlohmann::json TalkerRunner::diagnostics(rt::multiStage::RequestSlot const& slot) const
 {
     auto const& row = rowFor(slot);
-    // Same spellings as llm_inference's exit_reason; "stopped" means the request was cancelled.
+    // "stopped" means the request ended before EOS or the frame cap, e.g. it was cancelled.
     char const* exitReason = "stopped";
     if (row.hitEos)
     {
@@ -2116,6 +2626,7 @@ void TalkerRunner::reset()
     mCohortSlots.clear();
     mCohortPrefilled = false;
     mCohortStep = 0;
+    mFramePending = false;
     mTextTokenIds.clear();
     resetChunkStream();
     mEmbedsView = rt::Tensor{};
@@ -2151,7 +2662,7 @@ bool TalkerRunner::executeTalkerPrefillStep(rt::Tensor const& inputEmbeds, std::
     cacheManager.resetForNewSequences(mHostReuseKVCacheLengths, stream);
 
     // Mamba SSM buffers are engine inputs and are not covered by resetForNewSequences.
-    cacheManager.getMambaCacheManager().clearStates(stream);
+    cacheManager.clearFixedStates(stream);
 
     ELLM_CHECK(static_cast<int64_t>(seqLens.size()) >= batchSize, "talker prefill is missing per-row lengths");
     ELLM_CHECK(mTalkerPipelineIO->hostContextLengths.reshape({batchSize}), "Tensor reshape failed");
@@ -2233,61 +2744,6 @@ bool TalkerRunner::executeTalkerDecodingStep(rt::Tensor const& inputEmbeds, std:
     return true;
 }
 
-bool TalkerRunner::extractTalkerLastHidden(rt::Tensor const& talkerHiddenStates, std::vector<int32_t> const& rowLengths,
-    rt::Tensor& outputLastHidden, cudaStream_t stream)
-{
-    auto const& shape = talkerHiddenStates.getShape();
-    if (shape.getNumDims() != 3)
-    {
-        LOG_ERROR("extractTalkerLastHidden expects [batch, seqLen, hidden], got %dD", shape.getNumDims());
-        return false;
-    }
-
-    int64_t const batchSize = shape[0];
-    int64_t const seqLen = shape[1];
-    int64_t const hiddenSize = shape[2];
-
-    // Owning tensors get reshaped; a non-owning view must already have the right shape.
-    if (!outputLastHidden.reshape({batchSize, hiddenSize}))
-    {
-        ELLM_CHECK((outputLastHidden.getShape() == rt::Coords{batchSize, hiddenSize}),
-            "extractTalkerLastHidden: non-owning output has wrong shape");
-    }
-
-    size_t const rowBytes = static_cast<size_t>(hiddenSize) * sizeof(__half);
-    auto const* const base = static_cast<char const*>(talkerHiddenStates.rawPointer());
-    auto* const out = static_cast<char*>(outputLastHidden.rawPointer());
-
-    // A prefill window is padded to its longest row, so a shorter row ends before the padded
-    // extent does; its last padded slot holds whatever the padding computed.
-    bool ragged = false;
-    if (seqLen > 1)
-    {
-        ELLM_CHECK(static_cast<int64_t>(rowLengths.size()) >= batchSize,
-            "extractTalkerLastHidden: a padded window needs every row's length");
-        for (int64_t b = 0; b < batchSize; ++b)
-        {
-            auto const length = rowLengths[static_cast<size_t>(b)];
-            ELLM_CHECK(length >= 1 && length <= seqLen, "extractTalkerLastHidden: row length outside the window");
-            ragged = ragged || length != seqLen;
-        }
-    }
-    if (ragged)
-    {
-        for (int64_t b = 0; b < batchSize; ++b)
-        {
-            auto const last = b * seqLen + rowLengths[static_cast<size_t>(b)] - 1;
-            CUDA_CHECK(cudaMemcpyAsync(out + static_cast<size_t>(b) * rowBytes,
-                base + static_cast<size_t>(last) * rowBytes, rowBytes, cudaMemcpyDeviceToDevice, stream));
-        }
-        return true;
-    }
-    CUDA_CHECK(cudaMemcpy2DAsync(out, rowBytes, base + static_cast<size_t>(seqLen - 1) * rowBytes,
-        static_cast<size_t>(seqLen) * rowBytes, rowBytes, static_cast<size_t>(batchSize), cudaMemcpyDeviceToDevice,
-        stream));
-    return true;
-}
-
 bool TalkerRunner::computeResidualConnection(Row const& row, std::vector<int32_t> const& codes, int32_t generationStep,
     rt::Tensor& outputResidual, rt::Tensor const& codecHiddens, cudaStream_t stream)
 {
@@ -2359,13 +2815,17 @@ multiStage::RunnerDecl talkerRunnerDeclaration()
     decl.kind = multiStage::StageKind::kAutoregressive;
     decl.ports = {{kCodesPort, multiStage::PortKind::kCodec}};
     decl.inputs = {kHiddenInput, kEmbedsInput, kTextInput, kPromptInput, kVoiceInput, kSamplingInput,
-        kSpeakerCodesInput, kStyleInput, kRefAudioInput};
+        kSpeakerCodesInput, kStyleInput, kRefAudioInput, kSpeechInput};
     decl.batches = true;
     decl.requiredConfigKeys = {"prefill_builder", kCodePredictorArtifactKey};
+    decl.configKeys = {"prefill_builder", kCodePredictorArtifactKey, kCodePredictorCheckpointKey, kCpSpecVerifySizeKey,
+        kCloneEncoderArtifactKey, "tokenizer_dir", "checkpoint", "speaker", "assistant_instruct", "language",
+        "talker_language", "report_codes", kMaxAudioLengthKey, "temperature", "top_k", "top_p", kRepetitionPenaltyKey,
+        kCpTemperatureKey, kCpTopKKey, kCpTopPKey, "incremental"};
     decl.samplingKeys = {kTalkerTemperatureKey, kTalkerTopKKey, kTalkerTopPKey, kRepetitionPenaltyKey,
         kCpTemperatureKey, kCpTopKKey, kCpTopPKey, kMaxAudioLengthKey};
     decl.styleFields = {"talker_language", "language", "assistant_instruct", "instruct", "system_instruct", "ref_text"};
-    // qwen3_tts_inference request files spell the code predictor's keys subtalker_*, and the voice speaker.
+    // TTS request files spell the code predictor's keys subtalker_*, and the voice speaker.
     decl.requestAliases = {{"subtalker_temperature", kCpTemperatureKey}, {"subtalker_top_k", kCpTopKKey},
         {"subtalker_top_p", kCpTopPKey}, {"speaker", kVoiceInput}, {"prompt_speaker_codes", kSpeakerCodesInput}};
     return decl;

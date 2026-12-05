@@ -14,6 +14,7 @@
 # limitations under the License.
 """Device detection and config for local/remote execution"""
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -152,7 +153,8 @@ def _get_compute_capability(remote_config=None, logger=None) -> Optional[int]:
             cap_lines = nvidia_smi_result['output'].strip().split('\n')
             max_compute_cap = 0
             for cap_str in cap_lines:
-                if cap_str.strip():
+                # Skip non-GPU rows such as the RTX Spark NPU ("[N/A]").
+                if re.fullmatch(r'\d+\.\d+', cap_str.strip()):
                     major, minor = cap_str.strip().split('.')
                     compute_cap = int(major) * 10 + int(minor)
                     max_compute_cap = max(max_compute_cap, compute_cap)

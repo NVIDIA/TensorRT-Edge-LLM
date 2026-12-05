@@ -17,6 +17,7 @@
 
 // DSpark speculative decoding assembled around two substitute engines.
 
+#include "penaltyReference.h"
 #include "specSessionSupport.h"
 #include "substituteEngine.h"
 
@@ -545,6 +546,34 @@ TEST_F(DSparkAssemblyTest, DraftBlockIsAnchorInclusiveWhenSampleFromAnchorIsUnse
     auto const request = makeGreedyRequest("a", kDSparkBlockSize);
     rt::LLMGenerationResponse response;
     ASSERT_TRUE(runtime.handleRequest(request, response, mStream));
+}
+
+// Given a base that peaks at one token on every row, a request with presence 2 and frequency 2, and a draft block
+//       proposing exactly the continuation those penalties give, so every draft repeats none of the tokens before it
+// When one round runs
+// Then the whole block is accepted in that round -- each verify row counted the drafts on its path, not only the
+//      committed output -- and the output is the host's penalized greedy decode
+TEST_F(DSparkAssemblyTest, PenalizesEachVerifyRowAlongItsDraftPath)
+{
+    PenaltyParams const params{2.0F, 2.0F, 1.0F};
+    auto const expected = penalizedGreedy(
+        promptTokenIds("a"), kDSparkBlockSize + 1, params, [](int32_t, int32_t) { return fakeLogitRow(kAgreedToken); });
+    auto baseEngine = makeEngine();
+    auto draftEngine = makeEngine();
+    ON_CALL(*baseEngine, execute(::testing::_)).WillByDefault(emit(agreedLogitsRows(kAgreedToken)));
+    // The block is anchor-inclusive: draft row j proposes position j + 1.
+    ON_CALL(*draftEngine, execute(::testing::_)).WillByDefault(emit({expected[1], expected[2], expected[3]}));
+    auto runtime = makeRuntime(makeArtifacts(std::move(baseEngine), std::move(draftEngine)));
+
+    auto request = makeGreedyRequest("a", kDSparkBlockSize + 1);
+    request.requests[0].presencePenalty = params.presence;
+    request.requests[0].frequencyPenalty = params.frequency;
+    rt::LLMGenerationResponse response;
+    ASSERT_TRUE(runtime.handleRequest(request, response, mStream));
+    ASSERT_EQ(response.outputIds.size(), 1U);
+    EXPECT_EQ(response.outputIds[0], expected);
+    ASSERT_EQ(response.specVerifyCounts.size(), 1U);
+    EXPECT_EQ(response.specVerifyCounts[0], 1) << "the penalized block must be accepted in one round";
 }
 
 } // namespace

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-#if defined(CUTE_DSL_SSD_SM12X_ENABLED)
+#if defined(CUTE_DSL_SSD_SM12X_ENABLED) || defined(CUTE_DSL_SSD_PACKED_ENABLED)
 
 #include "common/cudaUtils.h"
 #include "common/tensor.h"
@@ -74,7 +74,7 @@ TEST_P(PackedSsdRunnerTest, RaggedStatePoolAndGraphReplay)
     int32_t const sm = getSMVersion();
     if (!CuteDslSSDRunner::canImplementPackedStatePool(dim, dstate, sm))
     {
-        GTEST_SKIP() << "Packed SSD requires SM120/121 AOT modules";
+        GTEST_SKIP() << "Packed SSD requires matching AOT modules for this shape and device";
     }
     constexpr int32_t heads{4}, groups{2}, slots{9}, batch{7};
     int32_t const tokens = std::accumulate(lengths[0].begin(), lengths[0].end(), int32_t{0});
@@ -138,7 +138,7 @@ TEST_P(PackedSsdRunnerTest, RaggedStatePoolAndGraphReplay)
     params.stateIndices = device(indices.data(), indices.size() * sizeof(int32_t));
     params.state = device(initial.data(), stateSize * sizeof(half));
     params.output = device(nullptr, x.size() * sizeof(half));
-    params.workspaceSize = CuteDslSSDRunner::getPackedWorkspaceSize(tokens, heads);
+    params.workspaceSize = CuteDslSSDRunner::getPackedWorkspaceSize(batch, tokens, heads, dim, dstate, groups, sm);
     params.workspace = device(nullptr, params.workspaceSize);
     params.totalTokens = tokens;
     params.batch = batch;
@@ -227,10 +227,11 @@ TEST_P(PackedSsdRunnerTest, RaggedStatePoolAndGraphReplay)
                 ASSERT_EQ(std::memcmp(&actual[i], &initial[i], sizeof(half)), 0) << "inactive state " << i;
             }
         }
+        initial.assign(actual, actual + stateSize);
     }
 }
 
-INSTANTIATE_TEST_SUITE_P(Sm12x, PackedSsdRunnerTest,
+INSTANTIATE_TEST_SUITE_P(Packed, PackedSsdRunnerTest,
     testing::Combine(
         testing::Values(std::array<int32_t, 2>{64, 64}, std::array<int32_t, 2>{64, 128}, std::array<int32_t, 2>{80, 64},
             std::array<int32_t, 2>{80, 128}, std::array<int32_t, 2>{128, 64}, std::array<int32_t, 2>{128, 128}),
@@ -238,4 +239,4 @@ INSTANTIATE_TEST_SUITE_P(Sm12x, PackedSsdRunnerTest,
             PackedSsdLengths{{{0, 63, 64, 65, 511, 512, 513}, {513, 0, 511, 64, 63, 65, 512}}},
             PackedSsdLengths{{{0, 129, 1025, 4097, 8193, 0, 32769}, {32769, 0, 129, 8193, 0, 1025, 4097}}})));
 } // namespace
-#endif // CUTE_DSL_SSD_SM12X_ENABLED
+#endif // CUTE_DSL_SSD_SM12X_ENABLED || CUTE_DSL_SSD_PACKED_ENABLED

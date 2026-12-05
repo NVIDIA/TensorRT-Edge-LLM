@@ -37,13 +37,15 @@ from modelopt.torch.quantization.utils import is_quantized
 from safetensors.torch import load_file
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-from transformers import (AutoModel, AutoModelForCausalLM,
+from transformers import (AutoConfig, AutoModel, AutoModelForCausalLM,
                           AutoModelForImageTextToText,
                           AutoModelForTextToWaveform, AutoProcessor,
                           AutoTokenizer)
 
+from ..chat_template import provider_compat_dir
 from ..checkpoint.checkpoint_utils import _MOE_COUNT_KEYS, _MOE_SIZING_KEYS
 from ..checkpoint.component_prefixes import VISUAL_PREFIXES
+from ..checkpoint.model_types import canonical_config
 from ..config import _MTP_CONFIG_MODEL_TYPES
 from .datasets import (AudioDataset, ImageDataset, TextDataset, dataset_name,
                        resolve_dataset)
@@ -99,6 +101,20 @@ _ALPAMAYO_TRAJECTORY_TOKENS = {
     "history_end": "<|traj_history_end|>",
     "future_end": "<|traj_future_end|>",
 }
+
+# transformers 5.17 builds these tokenizers from the Hub's tokenizer_class
+# (Qwen2Tokenizer), whose pre-tokenizer regex drops \p{M}. Each value is a
+# tokenizer_type that 5.17 maps to Qwen3_5Tokenizer.
+# TODO: Remove once the pinned transformers is 5.18+, which builds them by
+# model type.
+_TOKENIZER_BY_MODEL_TYPE = {
+    "qwen3_5": "qwen3_5",
+    "qwen3_5_moe": "qwen3_5_moe",
+    "qwen3_5_moe_text": "qwen3_5_moe",
+    "qwen4_exp": "qwen4_exp",
+}
+
+_GEMMA4_E2B_TEXT_GEOMETRY = (1536, 35)  # Hidden size and decoder layer count.
 
 
 def _text_calib_dataloader(tokenizer,
@@ -160,6 +176,27 @@ def _is_qwen3_tts_model(model_dir: str) -> bool:
             return json.load(f).get("model_type") == "qwen3_tts"
     except (OSError, ValueError):
         return False
+
+
+def _is_dense_qwen4_exp_model(model_dir: str) -> bool:
+    """True if ``<model_dir>/config.json`` declares Qwen4-Exp without experts.
+
+    Reads the raw JSON because ``AutoConfig`` fills in 512 experts. A dense
+    checkpoint whose config.json transformers 5.19 re-saved carries that
+    default and is not handled here.
+    """
+    config_path = os.path.join(model_dir, "config.json")
+    if not os.path.exists(config_path):
+        return False
+    try:
+        with open(config_path) as f:
+            config = canonical_config(json.load(f))
+    except (OSError, ValueError):
+        return False
+    if config.get("model_type") not in ("qwen4_exp", "qwen4_exp_text"):
+        return False
+    text_config = config.get("text_config") or config
+    return not any(text_config.get(key) for key in _MOE_COUNT_KEYS)
 
 
 def _alpamayo_config(model_dir: str) -> Optional[dict[str, Any]]:
@@ -261,6 +298,33 @@ def _copy_phi4mm_processor_files(model_dir: str, output_dir: str) -> None:
             shutil.copy2(src, os.path.join(output_dir, name))
 
 
+def _keep_source_tokenizer_json(model_dir: str, output_dir: str) -> None:
+    """Copy the source tokenizer.json when the saved tokenizer wrote none.
+
+    The C++ tokenizer reads only tokenizer.json; a remote tokenizer class may
+    save just its own vocabulary file. A source without a root tokenizer.json
+    falls back to the one in its provider compatibility directory.
+    """
+    dst = os.path.join(output_dir, "tokenizer.json")
+    compat_dir = provider_compat_dir(model_dir)
+    sources = [os.path.join(model_dir, "tokenizer.json")]
+    if compat_dir is not None:
+        sources.append(str(compat_dir / "tokenizer.json"))
+    for src in sources:
+        if os.path.isfile(src) and not os.path.exists(dst):
+            shutil.copy2(src, dst)
+
+
+def _copy_provider_compat_dir(model_dir: str, output_dir: str) -> None:
+    """Carry the provider compatibility directory, whose chat template the
+    exporters read, into the quantized checkpoint."""
+    compat_dir = provider_compat_dir(model_dir)
+    if compat_dir is not None:
+        shutil.copytree(compat_dir,
+                        os.path.join(output_dir, compat_dir.name),
+                        dirs_exist_ok=True)
+
+
 def _multimodal_calib_dataloader(processor,
                                  image_dataset: ImageDataset,
                                  num_samples: int = 128,
@@ -339,6 +403,56 @@ def _multimodal_calib_dataloader(processor,
     return batches
 
 
+def _tokenizer_kwargs(model_dir: str) -> dict[str, str]:
+    """``tokenizer_type`` for AutoTokenizer / AutoProcessor, if overridden."""
+    from ..chat_template import _read_json
+
+    # Look up the checkpoint's own model_type, never its alias: a qwen4_moe
+    # checkpoint ships its own tokenizer class.
+    model_type = _read_json(Path(model_dir) / "config.json").get("model_type")
+    tokenizer_type = _TOKENIZER_BY_MODEL_TYPE.get(model_type)
+    return {"tokenizer_type": tokenizer_type} if tokenizer_type else {}
+
+
+def _aliased_config_kwargs(model_dir: str) -> dict[str, Any]:
+    """``config`` for ``from_pretrained`` when the checkpoint names its model
+    type by an alias the installed Transformers may not know."""
+    config_path = os.path.join(model_dir, "config.json")
+    if not os.path.isfile(config_path):
+        return {}
+    with open(config_path, encoding="utf-8") as f:
+        source = json.load(f)
+    renamed = canonical_config(source)
+    if renamed is source:
+        return {}
+    return {"config": AutoConfig.for_model(**renamed)}
+
+
+def _restore_source_model_types(model_dir: str, output_dir: str) -> None:
+    """Write the source model types back over the aliased names that
+    ``save_pretrained`` wrote, so the quantized checkpoint keeps the
+    published names."""
+    source_path = os.path.join(model_dir, "config.json")
+    output_path = os.path.join(output_dir, "config.json")
+    if not (os.path.isfile(source_path) and os.path.isfile(output_path)):
+        return
+    with open(source_path, encoding="utf-8") as f:
+        source = json.load(f)
+    if canonical_config(source) is source:
+        return
+    with open(output_path, encoding="utf-8") as f:
+        exported = json.load(f)
+    exported["model_type"] = source["model_type"]
+    for key in ("text_config", "vision_config"):
+        source_sub, exported_sub = source.get(key), exported.get(key)
+        if (isinstance(source_sub, dict) and isinstance(exported_sub, dict)
+                and "model_type" in source_sub):
+            exported_sub["model_type"] = source_sub["model_type"]
+    with open(output_path + ".tmp", "w", encoding="utf-8") as output:
+        json.dump(exported, output, indent=2)
+    os.replace(output_path + ".tmp", output_path)
+
+
 def _load_model(model_dir, dtype="fp16", device="cuda"):
     """Load model + tokenizer + optional processor via Auto* classes."""
     torch_dtype = torch.float16 if dtype == "fp16" else torch.bfloat16
@@ -350,14 +464,18 @@ def _load_model(model_dir, dtype="fp16", device="cuda"):
         tokenizer = _load_alpamayo_tokenizer(alpamayo_config)
         processor = None
     else:
+        tokenizer_kwargs = _tokenizer_kwargs(model_dir)
         tokenizer = AutoTokenizer.from_pretrained(model_dir,
-                                                  trust_remote_code=True)
+                                                  trust_remote_code=True,
+                                                  **tokenizer_kwargs)
+        # AutoProcessor builds its own tokenizer and saves it over this one.
         try:
             processor = AutoProcessor.from_pretrained(model_dir,
                                                       trust_remote_code=True,
                                                       min_pixels=128 * 28 * 28,
                                                       max_pixels=2048 * 32 *
-                                                      32)
+                                                      32,
+                                                      **tokenizer_kwargs)
         except Exception:
             processor = None
 
@@ -407,6 +525,11 @@ def _load_model(model_dir, dtype="fp16", device="cuda"):
         if _is_nemotron_h_model(model_dir):
             from .nemotron_h_patch import apply as _apply_nemotron_h_patch
             _apply_nemotron_h_patch()
+        # transformers builds Qwen4-Exp decoder layers as MoE only.
+        if _is_dense_qwen4_exp_model(model_dir):
+            from .qwen4_exp_dense_patch import \
+                apply as _apply_qwen4_exp_dense_patch
+            _apply_qwen4_exp_dense_patch()
 
         # Try ImageTextToText, then CausalLM, then the generic AutoModel.
         # ImageTextToText goes first because Qwen3.5 / Qwen3-VL register both
@@ -435,6 +558,7 @@ def _load_model(model_dir, dtype="fp16", device="cuda"):
                     torch_dtype=torch_dtype,
                     trust_remote_code=True,
                     low_cpu_mem_usage=True,
+                    **_aliased_config_kwargs(model_dir),
                 ).to(device)
                 gc.collect(
                 )  # release safetensor mmap handles after GPU transfer
@@ -777,6 +901,33 @@ def _restore_gemma4_attention_geometry(model_dir: str,
     os.replace(output_path + ".tmp", output_path)
 
 
+def _restore_dense_qwen4_exp_layer_types(model_dir: str,
+                                         output_dir: str) -> None:
+    """Write the source ``layer_types`` back for a dense Qwen4-Exp checkpoint.
+
+    ``save_pretrained`` renames the source ``full_attention`` layers to the
+    running transformers' QSA name (5.17 ``qwen_sparse_attention``, 5.18+
+    ``indexed_attention``), so the exported config would otherwise depend on
+    the transformers version that quantized it.
+    """
+    if not _is_dense_qwen4_exp_model(model_dir):
+        return
+    source_path = os.path.join(model_dir, "config.json")
+    output_path = os.path.join(output_dir, "config.json")
+    with open(source_path, encoding="utf-8") as source:
+        source_config = json.load(source)
+    source_text = source_config.get("text_config") or source_config
+    if "layer_types" not in source_text:
+        return
+    with open(output_path, encoding="utf-8") as output:
+        exported = json.load(output)
+    exported_text = exported.get("text_config") or exported
+    exported_text["layer_types"] = source_text["layer_types"]
+    with open(output_path + ".tmp", "w", encoding="utf-8") as output:
+        json.dump(exported, output, indent=2)
+    os.replace(output_path + ".tmp", output_path)
+
+
 def _drop_undeclared_moe_defaults(model_dir: str, output_dir: str) -> None:
     """Drop MoE sizing keys that ``save_pretrained`` filled from HF class defaults.
 
@@ -1012,20 +1163,47 @@ def _skip_fused_expert_amax_sync():
         _hf.sync_moe_expert_amax = _orig
 
 
-def _is_image_blind_calibration(model, quant_cfg: dict) -> bool:
+def _is_image_blind_calibration(model,
+                                quant_cfg: dict,
+                                model_dir: str = "",
+                                quantization: Optional[str] = None) -> bool:
     """Return True if a text-only calibration would miss image activations.
 
-    Needs a visual tower and an algorithm that *reshapes* weights against the
-    calibration distribution rather than only recording ranges. ``awq_lite``
-    searches per-channel pre_quant_scales, so text-only data optimizes the
-    image-token ranges away and the model degenerates on image input.
-    ``max`` (fp8, nvfp4) only records ranges and is modality-blind either way.
+    Needs a visual tower, and either:
+
+    * an algorithm that *reshapes* weights against the calibration data:
+      ``awq_lite`` searches per-channel pre_quant_scales, so text-only data
+      optimizes the image-token ranges away and the model degenerates on
+      image input; or
+    * FP8/NVFP4 on Gemma4 Unified (see
+      ``_needs_gemma4_unified_image_calibration``).
+
+    Otherwise ``max`` only records ranges and text calibration is enough.
     """
-    if not any(
-            any(p in name for p in VISUAL_PREFIXES)
-            for name, _ in model.named_modules()):
+    has_visual_tower = any(
+        any(p in name for p in VISUAL_PREFIXES)
+        for name, _ in model.named_modules())
+    if not has_visual_tower:
         return False
-    return quant_cfg.get("algorithm") not in (None, "max")
+    if quant_cfg.get("algorithm") not in (None, "max"):
+        return True
+    return _needs_gemma4_unified_image_calibration(model_dir, quantization)
+
+
+def _needs_gemma4_unified_image_calibration(
+        model_dir: str, quantization: Optional[str]) -> bool:
+    """Return True if FP8/NVFP4 quantizes a Gemma4 Unified backbone.
+
+    Its language-model activations for image tokens exceed the ranges seen on
+    text or audio (up to ~9x in the layer 4-10 MLPs). Calibrated without
+    images, the FP8/NVFP4 input quantizers clip them and the model merges
+    adjacent images. Runs that leave the weights unquantized
+    (``quantization=None``: KV-cache- or embedding-only) and MXFP8 keep their
+    text calibration.
+    """
+    if quantization not in ("fp8", "nvfp4") or not model_dir:
+        return False
+    return _is_gemma4_unified_model(model_dir)
 
 
 def _is_qat_rtn_checkpoint(model_dir: str) -> bool:
@@ -1058,6 +1236,52 @@ def _is_qat_rtn_checkpoint(model_dir: str) -> bool:
         if "quantization-aware training" in text and "q4_0" in text:
             return True
     return False
+
+
+def _weight_block_size(quant_cfg: dict) -> Optional[int]:
+    """Last-axis block size of the ``*weight_quantizer`` rule, or None."""
+    rules = quant_cfg["quant_cfg"]
+    if isinstance(rules, dict):
+        cfgs = [rules.get("*weight_quantizer") or {}]
+    else:
+        cfgs = [
+            rule.get("cfg") or {} for rule in rules
+            if rule.get("quantizer_name") == "*weight_quantizer"
+        ]
+    # ModelOpt applies rules last-match-wins.
+    for cfg in reversed(cfgs):
+        block_sizes = cfg.get("block_sizes") or {}
+        if -1 in block_sizes:
+            return int(block_sizes[-1])
+    return None
+
+
+def _int4_awq_excludes(model: torch.nn.Module,
+                       quant_cfg: dict) -> list[dict[str, Any]]:
+    """Keep FP16 every Linear the INT4 path cannot carry.
+
+    The cuteDSL GEMM repack needs N % 64 == 0 and K % 64 == 0 (e.g. GDN
+    in_proj_a / in_proj_b). ModelOpt calibrates a K that is not a multiple of
+    the weight block size against padded blocks but packs the export with
+    ``K // num_blocks`` columns per block, which mis-groups or indexes past the
+    scales (Qwen4-Exp hyper-connection ``input_mix_weight_up``, K=320).
+    """
+    block_size = _weight_block_size(quant_cfg)
+    excludes = []
+    for name, module in model.named_modules():
+        if not isinstance(module, torch.nn.Linear):
+            continue
+        n, k = module.out_features, module.in_features
+        if n % 64 == 0 and k % 64 == 0 and (block_size is None
+                                            or k % block_size == 0):
+            continue
+        excludes.append({
+            "quantizer_name": f"*{name}.weight_quantizer",
+            "enable": False,
+        })
+        print(f"[int4] skipping {name}: weight [{n}, {k}] is not 64-aligned "
+              f"or K is not a multiple of block {block_size} (kept fp16)")
+    return excludes
 
 
 def _is_gemma4_unified_model(model_dir: str) -> bool:
@@ -1200,6 +1424,40 @@ def _ngram_table_names(model):
     ]
 
 
+def _gemma4_fp16_ple_projection_name(model: torch.nn.Module,
+                                     opt_in: bool) -> Optional[str]:
+    text_config = model.config.get_text_config()
+    geometry = (text_config.hidden_size, text_config.num_hidden_layers)
+    if not opt_in and geometry != _GEMMA4_E2B_TEXT_GEOMETRY:
+        return None
+    if not getattr(text_config, "hidden_size_per_layer_input", 0):
+        if opt_in:
+            raise ValueError(
+                "--quantize-gemma4-ple-projection requires a model with a "
+                "shared PLE projection")
+        return None
+    names = [
+        name for name, module in model.named_modules()
+        if isinstance(module, torch.nn.Linear)
+        and name.rsplit(".", 1)[-1] == "per_layer_model_projection"
+    ]
+    if len(names) != 1:
+        raise ValueError(
+            "Gemma4 PLE is enabled but the shared projection could not be "
+            "uniquely resolved")
+    return None if opt_in else names[0]
+
+
+def _validate_gemma4_ple_projection_fp16(model: torch.nn.Module,
+                                         name: str) -> None:
+    projection = model.get_submodule(name)
+    for kind in ("weight", "input"):
+        quantizer = getattr(projection, f"{kind}_quantizer", None)
+        if quantizer is None or quantizer.is_enabled:
+            raise RuntimeError(
+                f"Expected the {name}.{kind}_quantizer to be disabled")
+
+
 def _embedding_quant_cfg(model, token_method, ple_method):
     """Select the requested tables in one late ModelOpt embedding override."""
     selected = {}
@@ -1328,6 +1586,7 @@ def quantize_and_export(
     num_samples: int = 512,
     fuse_gdn_qkvzba_scales: bool = False,
     quantize_gemma4_down_proj: bool = False,
+    quantize_gemma4_ple_projection: bool = False,
     keep_last_layer_fp16: bool = False,
 ) -> str:
     """Load a HuggingFace model, quantize it, and export a unified checkpoint.
@@ -1348,6 +1607,8 @@ def quantize_and_export(
 
     ``ple_embedding_quantization`` selects the per-layer table: Gemma4's packed
     PLE, or Qwen4-Exp's n-gram table saved as FP8 shards with one scalar scale.
+    ``quantize_gemma4_ple_projection`` includes the shared Gemma4 E2B PLE
+    linear in the backbone recipe. On E2B, it stays in FP16 by default.
 
     ``text_dataset`` / ``image_dataset`` / ``audio_dataset`` each accept a
     registered dataset name (str), a dataset generator function, or ``None``
@@ -1365,6 +1626,17 @@ def quantize_and_export(
     model_dir = _resolve_model_dir(model_dir)
     alpamayo_config = _alpamayo_config(model_dir)
     model_type = _get_model_type(model_dir)
+    if quantize_gemma4_ple_projection and (not model_type.startswith("gemma4")
+                                           or quantization is None):
+        raise ValueError(
+            "--quantize-gemma4-ple-projection requires a Gemma4 model and "
+            "--quantization")
+    if model_type == "internvl_chat":
+        from .models import internvl_chat
+        internvl_chat.validate_quantization(
+            quantization, lm_head_quantization, token_embedding_quantization,
+            ple_embedding_quantization, visual_quantization, cp_quantization,
+            visual_mha_quantization, kv_cache_quantization, audio_quantization)
 
     if (token_embedding_quantization is not None and
         (model_type in ("qwen3_omni", "qwen3_omni_moe")
@@ -1450,6 +1722,15 @@ def quantize_and_export(
         model, tokenizer, processor = _load_model(model_dir, dtype, device)
 
     base_already_quantized = is_quantized(model)
+    if quantize_gemma4_ple_projection and base_already_quantized:
+        raise ValueError(
+            "--quantize-gemma4-ple-projection requires an unquantized "
+            "source checkpoint")
+    fp16_ple_projection = None
+    if (not base_already_quantized and quantization is not None
+            and model_type.startswith("gemma4")):
+        fp16_ple_projection = _gemma4_fp16_ple_projection_name(
+            model, quantize_gemma4_ple_projection)
     if (token_embedding_quantization is not None or ple_embedding_quantization
             is not None) and base_already_quantized:
         raise ValueError(
@@ -1534,6 +1815,7 @@ def quantize_and_export(
             cp_quantization=cp_quantization,
             fuse_gdn_qkvzba_scales=fuse_gdn_qkvzba_scales,
             exclude_action=alpamayo_config is not None,
+            fp16_ple_projection=fp16_ple_projection,
             fp16_layer_index=(
                 model.config.get_text_config().num_hidden_layers -
                 1 if keep_last_layer_fp16 else None),
@@ -1552,47 +1834,23 @@ def quantize_and_export(
                 "instead of AWQ activation smoothing, because smoothing lowers "
                 "INT4 accuracy on weights that were already trained for "
                 "per-block round-to-nearest.")
-        # When INT4 is exported to the cuteDSL GEMM kernel's fragment layout, repack
-        # requires N%64==0 && K%64==0. Small hybrid/GDN projections (e.g. Qwen3.5
-        # in_proj_a / in_proj_b with out_features=16/32) cannot be repacked, so
-        # exclude any 64-misaligned Linear from int4 -- it stays fp16 and exports
-        # as a plain GEMM.
         if quantization == "int4_awq":
-            int4_excludes = []
-            for name, module in model.named_modules():
-                if isinstance(
-                        module,
-                        torch.nn.Linear) and (module.out_features % 64 != 0
-                                              or module.in_features % 64 != 0):
-                    int4_excludes.append({
-                        "quantizer_name": f"*{name}.weight_quantizer",
-                        "enable": False,
-                    })
-                    print(
-                        f"[int4] skipping {name}: weight [{module.out_features}, "
-                        f"{module.in_features}] not 64-aligned (kept fp16)")
-            append_quant_cfg_entries(quant_cfg, int4_excludes)
-        # Gemma4 text backbone: 4-bit down_proj cannot represent the clamped
-        # +/-2048 GeGLU intermediate and drops mmlu/mmmu below threshold; keep
-        # it fp16. Scoped by module name so the vision/audio towers keep their
-        # requested precision.
+            append_quant_cfg_entries(quant_cfg,
+                                     _int4_awq_excludes(model, quant_cfg))
         if (not quantize_gemma4_down_proj
                 and quantization in ("int4_awq", "nvfp4", "nvfp4_a16_gptq")
                 and model_type.startswith("gemma4")):
-            gemma4_excludes = []
-            for name, module in model.named_modules():
+            # 4-bit down_proj loses precision on the clamped GeGLU intermediate.
+            down_proj_names = [
+                name for name, module in model.named_modules()
                 if (isinstance(module, torch.nn.Linear)
-                        and name.endswith("down_proj") and "vision" not in name
-                        and "audio" not in name):
-                    gemma4_excludes.append({
-                        "quantizer_name": f"*{name}.weight_quantizer",
-                        "enable": False,
-                    })
-                    gemma4_excludes.append({
-                        "quantizer_name": f"*{name}.input_quantizer",
-                        "enable": False,
-                    })
-            append_quant_cfg_entries(quant_cfg, gemma4_excludes)
+                    and name.endswith("down_proj") and "vision" not in name
+                    and "audio" not in name)
+            ]
+            append_quant_cfg_entries(quant_cfg, [{
+                "quantizer_name": f"*{name}.{kind}_quantizer",
+                "enable": False,
+            } for name in down_proj_names for kind in ("weight", "input")])
         if (token_embedding_quantization is not None
                 or ple_embedding_quantization is not None):
             token_name, ple_names, entries = _embedding_quant_cfg(
@@ -1608,6 +1866,13 @@ def quantize_and_export(
 
         if kv_cache_quantization is not None and _is_phi4mm_model(model_dir):
             _pre_register_phi4mm_attention_for_kv_quant(model)
+
+        # Image calibration for a quantized visual tower, or for a backbone
+        # whose image-token activations text-only data would miss.
+        calibrate_on_images = (visual_quantization is not None
+                               or _is_image_blind_calibration(
+                                   model, quant_cfg, model_dir, quantization))
+
         if cp_quantization is not None and is_qwen3_next_omni(model):
             # Qwen3-Omni Next (dense + MoE share the class): the Talker fires
             # the CP inside its own generate loop, so calibration drives the
@@ -1689,27 +1954,6 @@ def quantize_and_export(
             mtq.quantize(model, quant_cfg, forward_loop=forward_loop)
             if lm_head_cfg:
                 mtq.quantize(model, lm_head_cfg, forward_loop=forward_loop)
-        elif (visual_quantization is None and audio_dataset is not None
-              and audio_quantization is None
-              and quantization in ("fp8", "nvfp4")
-              and _is_gemma4_unified_model(model_dir)):
-            # Gemma4 Unified feeds raw PCM into the language model, so the
-            # backbone quantizers see audio-token activations that text-only
-            # calibration under-estimates and clips. Calibrate on (audio, ASR
-            # instruction) prompts instead; with --visual_quantization the
-            # visual path below adds these batches to its image batches.
-            audio_ds = resolve_dataset(audio_dataset, "audio")
-            print(f"Audio calibration dataset (Gemma4 Unified): "
-                  f"{dataset_name(audio_ds)}")
-            processor = AutoProcessor.from_pretrained(model_dir,
-                                                      trust_remote_code=True)
-            audio_samples = min(num_samples, 128)
-            batches = _gemma4_audio_calib_batches(processor, audio_ds,
-                                                  audio_samples)
-            forward_loop = lambda m: _calibrate_multimodal(m, batches)
-            mtq.quantize(model, quant_cfg, forward_loop=forward_loop)
-            if lm_head_cfg:
-                mtq.quantize(model, lm_head_cfg, forward_loop=forward_loop)
         elif alpamayo_config is not None:
             if text_dataset is not None:
                 print("[WAR] --text_dataset is ignored for Alpamayo; the "
@@ -1725,8 +1969,11 @@ def quantize_and_export(
                 mtq.quantize(model, quant_cfg, forward_loop=forward_loop)
                 if lm_head_cfg:
                     mtq.quantize(model, lm_head_cfg, forward_loop=forward_loop)
-        elif (visual_quantization is not None
-              or _is_image_blind_calibration(model, quant_cfg)):
+        elif calibrate_on_images:
+            # Gemma4 Unified FP8/NVFP4 lands here too: the image batches below
+            # are extended with (audio, ASR instruction) batches when an audio
+            # dataset is given, so the backbone sees image, audio and text
+            # token activations.
             image_ds = resolve_dataset(image_dataset, "image")
             print(f"Image calibration dataset: {dataset_name(image_ds)}")
             # Multimodal calibration: feed (image, text) pairs through the
@@ -1735,8 +1982,10 @@ def quantize_and_export(
             if visual_quantization is None:
                 from .gemma4_patch import apply as _apply_gemma4_patch
                 _gemma4_patch_applied = _apply_gemma4_patch(model, model_type)
-            processor = AutoProcessor.from_pretrained(model_dir,
-                                                      trust_remote_code=True)
+            processor = AutoProcessor.from_pretrained(
+                model_dir,
+                trust_remote_code=True,
+                **_tokenizer_kwargs(model_dir))
             mm_samples = min(num_samples, 128)
             batches = _multimodal_calib_dataloader(
                 processor,
@@ -1774,6 +2023,8 @@ def quantize_and_export(
                 mtq.quantize(model, quant_cfg, forward_loop=forward_loop)
                 if lm_head_cfg:
                     mtq.quantize(model, lm_head_cfg, forward_loop=forward_loop)
+        if fp16_ple_projection is not None:
+            _validate_gemma4_ple_projection_fp16(model, fp16_ple_projection)
         if quantized_embedding_names:
             _validate_token_embedding_selection(model,
                                                 quantized_embedding_names)
@@ -1866,7 +2117,9 @@ def quantize_and_export(
                   f"{len(attention_q_scales)} attention layer(s).")
     _remove_stale_safetensors_index(output_dir)
     _restore_gemma4_attention_geometry(model_dir, output_dir)
+    _restore_dense_qwen4_exp_layer_types(model_dir, output_dir)
     _drop_undeclared_moe_defaults(model_dir, output_dir)
+    _restore_source_model_types(model_dir, output_dir)
     if mtp_quantized:
         from .models.mtp_draft import list_quantized_mtp_layers
         list_quantized_mtp_layers(output_dir, mtp_state_dict)
@@ -1876,6 +2129,8 @@ def quantize_and_export(
             _copy_phi4mm_processor_files(model_dir, output_dir)
         else:
             processor.save_pretrained(output_dir)
+    _keep_source_tokenizer_json(model_dir, output_dir)
+    _copy_provider_compat_dir(model_dir, output_dir)
 
     # Copy preprocessor / processor configs so downstream tools (tensorrt_edgellm's
     # tensorrt-edgellm-export, the C++ visual builder) can find image preprocessing

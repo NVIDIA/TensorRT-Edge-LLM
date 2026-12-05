@@ -32,6 +32,7 @@ namespace trt_edgellm
  */
 namespace binding_names
 {
+inline constexpr char const* kSpatialIndices = "spatial_indices";
 
 /*! @name Core LLM Input/Output Bindings
  * @{
@@ -113,6 +114,13 @@ inline constexpr char const* kSelfConditioningTemperature = "self_conditioning_t
  * Shape: [batch_size, vocab_size] or [select_tokens, vocab_size] (FLOAT32)
  */
 inline constexpr char const* kLogits = "logits";
+
+/*!
+ * @brief LM-head weight taken as an engine input rather than an initializer
+ *
+ * Shape: [vocab_size, hidden_size]
+ */
+inline constexpr char const* kLmHeadWeight = "lm_head_weight";
 
 /*!
  * @brief Output hidden states tensor - intermediate representations for speculative decoding
@@ -759,14 +767,6 @@ inline constexpr char const* kAudioOutput = "last_hidden_state";
  */
 
 /*!
- * @brief LM head weight tensor - dynamically bound weight for CodePredictor
- *
- * Shape: [vocab_size, hidden_size] (FLOAT16)
- * This is used for dynamic lm_head selection in CodePredictor (15 different heads for RVQ layers)
- */
-inline constexpr char const* kLmHeadWeight = "lm_head_weight";
-
-/*!
  * @brief Stacked CodePredictor lm_heads + device-selected head index
  *
  * lm_heads: [num_heads, vocab_size, hidden_size] (FLOAT16), lm_head_idx: [1] (INT32).
@@ -923,25 +923,6 @@ inline std::string formatNgramConvStateName(int32_t ngramLayerIdx, bool isPast =
 {
     return std::string(isPast ? kNgramConvStateTemplate : kPresentNgramConvStateTemplate) + "_"
         + std::to_string(ngramLayerIdx);
-}
-
-/*!
- * @brief Check if a binding name is a conv state tensor
- *
- * @param bindingName The tensor binding name to check
- * @return True if the binding is a conv state tensor
- */
-inline bool isConvStateBinding(std::string const& bindingName)
-{
-    // Both templates below are substrings of the n-gram injection's own state names, which belong
-    // to a different cache and must not be routed as recurrent-layer conv state.
-    if (bindingName.find(kIntermediateConvStateTemplate) != std::string::npos
-        || bindingName.find(kNgramConvStateTemplate) != std::string::npos)
-    {
-        return false;
-    }
-    return bindingName.find(kConvStateTemplate) != std::string::npos
-        || bindingName.find(kPresentConvStateTemplate) != std::string::npos;
 }
 
 /*!

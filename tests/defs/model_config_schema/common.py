@@ -74,3 +74,16 @@ def checkpoint_reference(reference: str) -> str:
 
 CheckpointReference = Annotated[NonemptyString,
                                 pydantic.AfterValidator(checkpoint_reference)]
+
+
+def provider_model_id(reference: str) -> str:
+    parts = reference.split("/")
+    if (SHARED_ROOT_PATTERN.match(reference) or len(parts) != 2
+            or any(part in ("", ".", "..") for part in parts)):
+        raise ValueError(
+            "must be a provider model ID in organization/model form")
+    return reference
+
+
+ProviderModelId = Annotated[NonemptyString,
+                            pydantic.AfterValidator(provider_model_id)]

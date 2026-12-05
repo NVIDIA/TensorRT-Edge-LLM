@@ -25,7 +25,8 @@ README when the workflow changes.
 
 1. Identify the behavior and the narrowest test that can fail for it.
 2. For model execution, add or update one deployment case under
-   `tests/model_configs/l0/<model-family>/<base-model>.yml`.
+   `tests/model_configs/l0/public/<model-family>/<base-model>.yml`. Use
+   `l0/private/<model-family>/<base-model>.yml` for internal-only cases.
 3. Collect the owning priority and inspect the generated node IDs and phases.
 4. Run only the case. Include the project-build node after C++, CUDA, or build
    system changes.

@@ -21,12 +21,15 @@
 #include "common/logger.h"
 
 #include <algorithm>
+#include <any>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iterator>
 #include <limits>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace trt_edgellm
 {
@@ -53,8 +56,8 @@ std::optional<SwaCacheConfig> validateSwaConfiguration(
     }
     ELLM_CHECK(swaConfig->windowSizeTokens > 0, "Context cache SWA window size must be positive");
     ELLM_CHECK(swaConfig->replacementPageCount > 0, "Context cache SWA replacement-page reservation must be positive");
-    int64_t const privatePages
-        = computeSwaPrivatePagesPerSlot(swaConfig->windowSizeTokens, pageSize, swaConfig->replacementPageCount);
+    int64_t const privatePages = computeSwaPrivatePagesPerSlot(
+        swaConfig->windowSizeTokens, pageSize, swaConfig->replacementPageCount, swaConfig->publicationLag);
     ELLM_CHECK(privatePages <= std::numeric_limits<int32_t>::max(),
         "Context cache SWA private-page reservation exceeds int32 range");
     ELLM_CHECK(
@@ -96,7 +99,8 @@ SwaWindowState makeEmptySwaWindowState(int32_t pageSize, SwaCacheConfig const& c
     return state;
 }
 
-bool hasBasicSwaWindowShape(SwaWindowState const& state, int32_t pageSize, SwaCacheConfig const& config) noexcept
+bool hasBasicSwaWindowShape(SwaWindowState const& state, int32_t pageSize, SwaCacheConfig const& config,
+    bool allowPublicationHistory = false) noexcept
 {
     if (state.pageSizeTokens != pageSize || state.windowSizeTokens != config.windowSizeTokens
         || state.exactResidentTokenCount < 0 || state.retainedLogicalPageBegin < 0
@@ -108,8 +112,14 @@ bool hasBasicSwaWindowShape(SwaWindowState const& state, int32_t pageSize, SwaCa
     }
     SwaRetainedRange const expected
         = retainedSwaRange(state.exactResidentTokenCount, pageSize, config.windowSizeTokens, state.retentionMode);
-    if (state.retainedLogicalPageBegin != expected.begin || state.retainedLogicalPageEnd != expected.end
-        || state.pageBindings.size() != static_cast<size_t>(expected.end - expected.begin))
+    int32_t const earliestCommon = std::max(0, state.exactResidentTokenCount - config.publicationLag);
+    auto const earliest = retainedSwaRange(earliestCommon, pageSize, config.windowSizeTokens, state.retentionMode);
+    bool const validBegin = allowPublicationHistory
+        ? state.retainedLogicalPageBegin >= earliest.begin && state.retainedLogicalPageBegin <= expected.begin
+        : state.retainedLogicalPageBegin == expected.begin;
+    if (!validBegin || state.retainedLogicalPageEnd != expected.end
+        || state.pageBindings.size()
+            != static_cast<size_t>(state.retainedLogicalPageEnd - state.retainedLogicalPageBegin))
     {
         return false;
     }
@@ -148,7 +158,8 @@ std::optional<SwaPageBinding> findSwaBinding(SwaWindowState const& state, int32_
 std::optional<SwaWindowState> projectSwaWindowState(SwaWindowState const& source, int32_t endpoint, int32_t pageSize,
     SwaCacheConfig const& config, SwaRetentionMode mode) noexcept
 {
-    if (endpoint < 0 || endpoint > source.exactResidentTokenCount || !hasBasicSwaWindowShape(source, pageSize, config))
+    if (endpoint < 0 || endpoint > source.exactResidentTokenCount
+        || !hasBasicSwaWindowShape(source, pageSize, config, true))
     {
         return std::nullopt;
     }
@@ -171,9 +182,9 @@ std::optional<SwaWindowState> projectSwaWindowState(SwaWindowState const& source
     return projected;
 }
 
-ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
-    int32_t pageSize, SwaCacheConfig const& config, int32_t privatePageLimit, CacheRecordStore const& records,
-    ContextCacheLookupPolicy lookupPolicy)
+ReusePlan makeSwaPlan(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount, int32_t pageSize,
+    SwaCacheConfig const& config, int32_t privatePageLimit, CacheRecordStore const& records,
+    ContextCacheLookupPolicy lookupPolicy, SpecReuseContract const* specContract = nullptr)
 {
     ELLM_CHECK(lookupPolicy == ContextCacheLookupPolicy::kUseCache || lookupPolicy == ContextCacheLookupPolicy::kBypass,
         "Context cache SWA plan has an invalid lookup policy");
@@ -184,8 +195,11 @@ ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes,
     int64_t const totalInputPages = (static_cast<int64_t>(inputTokenCount) + pageSize - 1) / pageSize;
     auto makeCold = [&]() {
         ReusePlan plan;
+        plan.mode = specContract == nullptr ? ReusePlanMode::kVanilla : ReusePlanMode::kSpec;
         plan.kind = inputTokenCount == 0 ? ReusePlanKind::kStandard : ReusePlanKind::kNoReusablePrefix;
         plan.demand.baseKvPages = static_cast<int32_t>(totalInputPages);
+        plan.demand.draftKvPages
+            = specContract != nullptr && specContract->ownsPagedSpecState ? static_cast<int32_t>(totalInputPages) : 0;
         plan.demand.swaKvPages = privatePageLimit;
         plan.swaWindowState = makeEmptySwaWindowState(pageSize, config);
         return plan;
@@ -206,6 +220,11 @@ ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes,
         {
             return std::nullopt;
         }
+        if (specContract != nullptr && specContract->ownsPagedSpecState
+            && (!record.specState.has_value() || record.specState->pagePath.size() != record.basePagePath.size()))
+        {
+            return std::nullopt;
+        }
 
         int32_t const matchedTokenLength = matchedBlockCount * pageSize;
         if (record.swaWindowState->exactResidentTokenCount
@@ -215,7 +234,13 @@ ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes,
         }
         bool const fullInputMatch
             = inputTokenCount % pageSize == 0 && static_cast<int64_t>(matchedBlockCount) == totalInputPages;
-        int32_t const reuseBlockCount = matchedBlockCount - static_cast<int32_t>(fullInputMatch);
+        int32_t const replayPageCount = specContract == nullptr ? 0 : replayPages(*specContract, pageSize);
+        int32_t const rewindPages = std::max(replayPageCount, static_cast<int32_t>(fullInputMatch));
+        if (rewindPages > matchedBlockCount)
+        {
+            return std::nullopt;
+        }
+        int32_t const reuseBlockCount = matchedBlockCount - rewindPages;
         int32_t const reuseTokenLength = reuseBlockCount * pageSize;
         SwaRetentionMode const retentionMode
             = fullInputMatch ? SwaRetentionMode::kFullInputRewind : SwaRetentionMode::kLive;
@@ -227,12 +252,29 @@ ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes,
         }
 
         ReusePlan plan;
+        plan.mode = specContract == nullptr ? ReusePlanMode::kVanilla : ReusePlanMode::kSpec;
         plan.matchedTokenLength = matchedTokenLength;
         plan.reuseTokenLength = reuseTokenLength;
         plan.matchedBlockHashes.assign(
             inputFullBlockHashes.begin(), inputFullBlockHashes.begin() + static_cast<std::ptrdiff_t>(reuseBlockCount));
         plan.basePageBindings.assign(
             record.basePagePath.begin(), record.basePagePath.begin() + static_cast<std::ptrdiff_t>(reuseBlockCount));
+        if (specContract != nullptr && specContract->ownsPagedSpecState)
+        {
+            plan.specPageBindings.assign(record.specState->pagePath.begin(),
+                record.specState->pagePath.begin() + static_cast<std::ptrdiff_t>(reuseBlockCount));
+            if (reuseBlockCount > 0)
+            {
+                plan.specRecord = recordId;
+            }
+            plan.demand.draftKvPages = static_cast<int32_t>(totalInputPages - reuseBlockCount);
+        }
+        if (replayPageCount > 0 && reuseBlockCount > 0)
+        {
+            plan.specReplayMode = SpecReplayMode::kFullPage;
+            plan.specReplayDependency = SpecReplayDependency{
+                matchedBlockCount, inputFullBlockHashes[static_cast<size_t>(matchedBlockCount - 1)]};
+        }
         plan.swaWindowState = std::move(projected);
         if (!plan.swaWindowState->pageBindings.empty())
         {
@@ -243,7 +285,9 @@ ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes,
         plan.demand.baseKvPages = static_cast<int32_t>(totalInputPages - reuseBlockCount);
         plan.demand.swaKvPages = privatePageLimit - static_cast<int32_t>(plan.swaWindowState->pageBindings.size())
             - swaReservationPageCredit(retentionMode);
-        plan.kind = fullInputMatch ? ReusePlanKind::kFullInputRewind : ReusePlanKind::kStandard;
+        plan.kind = fullInputMatch
+            ? ReusePlanKind::kFullInputRewind
+            : (reuseBlockCount > 0 ? ReusePlanKind::kStandard : ReusePlanKind::kNoReusablePrefix);
         return plan;
     };
 
@@ -295,16 +339,6 @@ ReusePlan makeSwaVanillaPlan(std::vector<BlockHash> const& inputFullBlockHashes,
     return best;
 }
 
-void releaseActiveRefsNoThrow(ResourcePools& pools, std::vector<ResourceId> const& resources) noexcept
-{
-    // These IDs came from a validated lease. A release failure means corrupted manager-owned metadata and is not
-    // recoverable from a destructor, so the noexcept boundary intentionally terminates instead of masking it.
-    for (ResourceId const& resource : resources)
-    {
-        pools.releaseActiveRef(resource);
-    }
-}
-
 size_t resourceDemandCount(ResourceDemand const& demand) noexcept
 {
     size_t count = static_cast<size_t>(demand.baseKvPages);
@@ -337,7 +371,7 @@ struct BaseProjection
 };
 
 BaseProjection prepareBaseProjection(
-    BaseBlockIndex const& index, std::vector<BlockHash> const& logicalHashes, std::vector<PageId> const& producerPages)
+    BlockTree const& index, std::vector<BlockHash> const& logicalHashes, std::vector<PageId> const& producerPages)
 {
     ELLM_CHECK(
         logicalHashes.size() <= producerPages.size(), "Context cache producer path is shorter than its logical path");
@@ -410,10 +444,36 @@ struct ContextCacheManager::PreparedPublication
 namespace
 {
 
+//! Base pages are owned per-record by the BlockTree node cacheRef, the single source of truth for how many
+//! live records hold a page. The pool carries only a derived 0/1 reservation so a tree-owned page stays off
+//! the free list. These two helpers are the sole coupling between the two ledgers, keeping the pool reservation
+//! mechanically in step with tree ownership instead of by hand at each call site.
+void acquireBaseOwnership(ResourcePools& pools, BlockTree& tree, PageId page)
+{
+    tree.addCacheRef(page);
+    if (tree.cacheRefCount(page) == 1)
+    {
+        pools.addCacheRef(ResourceId{ResourceType::kBaseKvPage, page});
+    }
+}
+
+//! Drop one record's ownership of a base page. Returns true when the last owner released, in which case the
+//! pool reservation has been cleared; the caller decides whether the now-ownerless tree node is also erased.
+bool releaseBaseOwnership(ResourcePools& pools, BlockTree& tree, PageId page)
+{
+    tree.releaseCacheRef(page);
+    if (tree.cacheRefCount(page) == 0)
+    {
+        pools.releaseCacheRef(ResourceId{ResourceType::kBaseKvPage, page});
+        return true;
+    }
+    return false;
+}
+
 class PublicationRollbackGuard
 {
 public:
-    PublicationRollbackGuard(ResourcePools& pools, BaseBlockIndex& baseIndex, SpecStateIndex& specIndex,
+    PublicationRollbackGuard(ResourcePools& pools, BlockTree& baseIndex, SpecStateIndex& specIndex,
         CacheRecordStore& records, std::vector<ResourceId> const& cacheResources,
         std::vector<MissingBaseMapping> const& missingMappings) noexcept
         : mPools(pools)
@@ -442,15 +502,26 @@ public:
         {
             (void) mRecords.erase(mInsertedRecord);
         }
+        while (mAddedCacheRefCount > 0)
+        {
+            --mAddedCacheRefCount;
+            ResourceId const& resource = mCacheResources[mAddedCacheRefCount];
+            if (resource.type == ResourceType::kBaseKvPage)
+            {
+                // Mirror acquireBaseOwnership: drop the tree ownership and, if this record was the last
+                // owner, the derived pool reservation. Newly inserted nodes are erased below by the
+                // missing-mapping unwind, so no erase is needed here.
+                releaseBaseOwnership(mPools, mBaseIndex, resource.index);
+            }
+            else
+            {
+                mPools.releaseCacheRef(resource);
+            }
+        }
         while (mInsertedMappingCount > 0)
         {
             --mInsertedMappingCount;
             mBaseIndex.erasePage(mMissingMappings[mInsertedMappingCount].page);
-        }
-        while (mAddedCacheRefCount > 0)
-        {
-            --mAddedCacheRefCount;
-            mPools.releaseCacheRef(mCacheResources[mAddedCacheRefCount]);
         }
     }
 
@@ -481,7 +552,7 @@ public:
 
 private:
     ResourcePools& mPools;
-    BaseBlockIndex& mBaseIndex;
+    BlockTree& mBaseIndex;
     SpecStateIndex& mSpecIndex;
     CacheRecordStore& mRecords;
     std::vector<ResourceId> const& mCacheResources;
@@ -650,15 +721,13 @@ ContextCacheManager::ContextCacheManager(int32_t pageSize, ResourceDemand capaci
     : mPageSize(validateManagerConfiguration(pageSize, capacities, maxRecords))
     , mSwaConfig(validateSwaConfiguration(pageSize, capacities, swaConfig))
     , mSwaPrivatePageLimit(mSwaConfig.has_value()
-              ? static_cast<int32_t>(computeSwaPrivatePagesPerSlot(
-                    mSwaConfig->windowSizeTokens, mPageSize, mSwaConfig->replacementPageCount))
+              ? static_cast<int32_t>(computeSwaPrivatePagesPerSlot(mSwaConfig->windowSizeTokens, mPageSize,
+                    mSwaConfig->replacementPageCount, mSwaConfig->publicationLag))
               : 0)
     , mPools(capacities)
     , mSpecReuseContract(specReuseContract)
-    , mRecords(maxRecords)
+    , mRecords(maxRecords, &mBaseIndex)
 {
-    ELLM_CHECK(!mSwaConfig.has_value() || !mSpecReuseContract.has_value(),
-        "Bounded SWA context reuse does not support speculative decoding");
 }
 
 ReusePlan ContextCacheManager::planVanilla(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
@@ -666,10 +735,17 @@ ReusePlan ContextCacheManager::planVanilla(std::vector<BlockHash> const& inputFu
 {
     if (mSwaConfig.has_value())
     {
-        return makeSwaVanillaPlan(inputFullBlockHashes, inputTokenCount, mPageSize, *mSwaConfig, mSwaPrivatePageLimit,
+        return makeSwaPlan(inputFullBlockHashes, inputTokenCount, mPageSize, *mSwaConfig, mSwaPrivatePageLimit,
             mRecords, lookupPolicy);
     }
     return makeVanillaReusePlan(inputFullBlockHashes, inputTokenCount, mPageSize, mBaseIndex, lookupPolicy);
+}
+
+std::optional<SwaWindowState> ContextCacheManager::projectSwaWindow(
+    SwaWindowState const& source, int32_t endpoint) const
+{
+    ELLM_CHECK(mSwaConfig.has_value(), "SWA projection requires a bounded cache configuration");
+    return projectSwaWindowState(source, endpoint, mPageSize, *mSwaConfig, SwaRetentionMode::kLive);
 }
 
 AcquireResult ContextCacheManager::acquireVanilla(
@@ -701,10 +777,21 @@ std::vector<int32_t> ContextCacheManager::hybridCandidateLengths(int32_t inputTo
 AcquireResult ContextCacheManager::acquireSpec(
     std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount, ContextCacheLookupPolicy lookupPolicy)
 {
+    return acquire(planSpec(inputFullBlockHashes, inputTokenCount, lookupPolicy));
+}
+
+ReusePlan ContextCacheManager::planSpec(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
+    ContextCacheLookupPolicy lookupPolicy) const
+{
     ELLM_CHECK(mSpecReuseContract.has_value(), "Speculative context cache acquire requires a registered contract");
-    return acquire(makeSpecReusePlan(SpecReusePlanInput{inputFullBlockHashes, inputTokenCount, mPageSize, lookupPolicy,
-                                         mBaseIndex, mSpecIndex, mRecords},
-        *mSpecReuseContract));
+    if (mSwaConfig.has_value())
+    {
+        return makeSwaPlan(inputFullBlockHashes, inputTokenCount, mPageSize, *mSwaConfig, mSwaPrivatePageLimit,
+            mRecords, lookupPolicy, &*mSpecReuseContract);
+    }
+    return makeSpecReusePlan(SpecReusePlanInput{inputFullBlockHashes, inputTokenCount, mPageSize, lookupPolicy,
+                                 mBaseIndex, mSpecIndex, mRecords},
+        *mSpecReuseContract);
 }
 
 AcquireResult ContextCacheManager::acquire(ReusePlan plan)
@@ -713,7 +800,8 @@ AcquireResult ContextCacheManager::acquire(ReusePlan plan)
     {
         size_t const sharedSwaPageCount
             = plan.swaWindowState.has_value() ? plan.swaWindowState->pageBindings.size() : 0U;
-        ELLM_CHECK(plan.mode == ReusePlanMode::kVanilla && plan.swaWindowState.has_value()
+        ELLM_CHECK((plan.mode == ReusePlanMode::kVanilla || plan.mode == ReusePlanMode::kSpec)
+                && plan.swaWindowState.has_value()
                 && plan.swaWindowState->exactResidentTokenCount == plan.reuseTokenLength
                 && hasBasicSwaWindowShape(*plan.swaWindowState, mPageSize, *mSwaConfig)
                 && plan.swaRecord.has_value() == !plan.swaWindowState->pageBindings.empty()
@@ -756,11 +844,14 @@ AcquireResult ContextCacheManager::acquire(ReusePlan plan)
         PageId const page = plan.basePageBindings[index];
         ResourceId const resource{ResourceType::kBaseKvPage, page};
         mPools.addActiveRef(resource);
-        lease.mActiveResources.push_back(resource);
         if (index < reusedBasePageCount)
         {
+            bool const refAdded = mBaseIndex.addActiveRef(page);
+            LOG_DEBUG("acquire: addActiveRef page=%d indexed=%s (treeActiveRef=%d)", page, refAdded ? "yes" : "no",
+                mBaseIndex.activeRefCount(page));
             lease.mBasePages.push_back(page);
         }
+        lease.mActiveResources.push_back(resource);
     }
     for (size_t index = 0; index < plan.specPageBindings.size(); ++index)
     {
@@ -801,7 +892,9 @@ AcquireResult ContextCacheManager::acquire(ReusePlan plan)
     {
         protectedRecord = plan.swaRecord;
     }
-    EvictionPlan const eviction = EvictionPlanner::plan(plan.demand, mPools, mRecords, protectedRecord);
+    std::vector<PageId> excludePages(plan.basePageBindings.begin(), plan.basePageBindings.end());
+    TreeEvictionPlan const eviction
+        = EvictionPlanner::planWithTree(plan.demand, mPools, mBaseIndex, mRecords, excludePages, protectedRecord);
     if (!eviction.feasible)
     {
         return AcquireResult{std::nullopt, AcquireStatus::kInsufficientCapacity, std::move(plan)};
@@ -810,7 +903,7 @@ AcquireResult ContextCacheManager::acquire(ReusePlan plan)
     std::vector<ResourceId> allocated(resourceDemandCount(plan.demand));
     // Every host allocation has completed. A feasible plan makes the remaining eviction/allocation sequence a
     // deterministic metadata commit; allocateInto() performs no dynamic allocation.
-    applyEviction(eviction);
+    applyTreeEviction(eviction, excludePages, protectedRecord);
     ELLM_CHECK(
         mPools.allocateInto(plan.demand, allocated), "Context cache allocation failed after a feasible eviction plan");
     for (ResourceId const& resource : allocated)
@@ -913,6 +1006,9 @@ CacheRequestLease ContextCacheManager::retainBasePages(std::vector<PageId> const
     {
         ResourceId const resource{ResourceType::kBaseKvPage, page};
         mPools.addActiveRef(resource);
+        // Tree-leaf eviction consults the BlockTree's active-ref count to decide evictability. A retained base page
+        // must pin its tree node too, or planWithTree would treat it as evictable and over-promise feasibility.
+        mBaseIndex.addActiveRef(page);
         lease.mActiveResources.push_back(resource);
     }
     return lease;
@@ -993,7 +1089,8 @@ bool ContextCacheManager::growPages(CacheRequestLease& lease, ResourceDemand con
     {
         return true;
     }
-    EvictionPlan const eviction = EvictionPlanner::plan(demand, mPools, mRecords);
+    std::vector<PageId> excludePages(lease.mBasePages.begin(), lease.mBasePages.end());
+    TreeEvictionPlan const eviction = EvictionPlanner::planWithTree(demand, mPools, mBaseIndex, mRecords, excludePages);
     if (!eviction.feasible)
     {
         return false;
@@ -1005,7 +1102,7 @@ bool ContextCacheManager::growPages(CacheRequestLease& lease, ResourceDemand con
     lease.mSpecPages.reserve(lease.mSpecPages.size() + static_cast<size_t>(demand.draftKvPages));
     std::vector<ResourceId> allocated(growth);
 
-    applyEviction(eviction);
+    applyTreeEviction(eviction, excludePages);
     ELLM_CHECK(mPools.allocateInto(demand, allocated),
         "Context cache growth allocation failed after a feasible eviction plan");
     for (ResourceId const& resource : allocated)
@@ -1027,17 +1124,35 @@ PublishResult ContextCacheManager::commitPreparedPublication(PreparedPublication
 {
     PublicationRollbackGuard rollback(
         mPools, mBaseIndex, mSpecIndex, mRecords, publication.cacheResources, publication.missingBaseMappings);
+    // Build parent-child chains by inserting the full logical path. Existing nodes get first-committer-wins;
+    // new nodes are linked to their predecessors. Must precede addCacheRef so pages are indexed.
+    LOG_DEBUG("commitPreparedPublication: insertPath %zu hashes, %zu pages (treeSize=%zu, missing=%zu)",
+        publication.record.logicalBlockHashes.size(), publication.canonicalBasePages.size(), mBaseIndex.size(),
+        publication.missingBaseMappings.size());
+    std::vector<PageId> const treeCanonical
+        = mBaseIndex.insertPath(publication.record.logicalBlockHashes, publication.canonicalBasePages);
+    for (size_t block = 0; block < treeCanonical.size(); ++block)
+    {
+        ELLM_CHECK(treeCanonical[block] == publication.canonicalBasePages[block],
+            "Context cache base index changed during publication");
+    }
+    for (size_t i = 0; i < publication.missingBaseMappings.size(); ++i)
+    {
+        rollback.baseMappingInserted();
+    }
     for (ResourceId const& resource : publication.cacheResources)
     {
-        mPools.addCacheRef(resource);
+        if (resource.type == ResourceType::kBaseKvPage)
+        {
+            acquireBaseOwnership(mPools, mBaseIndex, resource.index);
+            LOG_DEBUG("commitPreparedPublication: addCacheRef page=%d (treeCacheRef=%d)", resource.index,
+                mBaseIndex.cacheRefCount(resource.index));
+        }
+        else
+        {
+            mPools.addCacheRef(resource);
+        }
         rollback.cacheRefAdded();
-    }
-    for (MissingBaseMapping const& missing : publication.missingBaseMappings)
-    {
-        BaseInsertResult const inserted = mBaseIndex.insert(missing.hash, missing.page);
-        ELLM_CHECK(inserted.inserted && inserted.canonicalPage == missing.page,
-            "Context cache base index changed during publication");
-        rollback.baseMappingInserted();
     }
 
     RecordInsertResult const inserted = mRecords.insert(std::move(publication.record));
@@ -1050,6 +1165,33 @@ PublishResult ContextCacheManager::commitPreparedPublication(PreparedPublication
         rollback.specIndexed();
     }
     rollback.commit();
+
+    // Attach endpoint-specific annotations to the terminal tree node.
+    if (!record.basePagePath.empty())
+    {
+        PageId const terminalPage = record.basePagePath.back();
+        if (record.recurrentSnapshotSlot.has_value())
+        {
+            mBaseIndex.setAnnotation(
+                terminalPage, NodeAnnotation{NodeAnnotationKey::kRecurrentSnapshot, *record.recurrentSnapshotSlot});
+            LOG_DEBUG("commitPreparedPublication: annotated page=%d with kRecurrentSnapshot=%d", terminalPage,
+                *record.recurrentSnapshotSlot);
+        }
+        if (record.partialKvSnapshotSlot.has_value())
+        {
+            mBaseIndex.setAnnotation(
+                terminalPage, NodeAnnotation{NodeAnnotationKey::kPartialKvSnapshot, *record.partialKvSnapshotSlot});
+            LOG_DEBUG("commitPreparedPublication: annotated page=%d with kPartialKvSnapshot=%d", terminalPage,
+                *record.partialKvSnapshotSlot);
+        }
+        if (record.specState.has_value() && !record.specState->pagePath.empty())
+        {
+            mBaseIndex.setAnnotation(
+                terminalPage, NodeAnnotation{NodeAnnotationKey::kDraftPath, record.specState->pagePath});
+            LOG_DEBUG("commitPreparedPublication: annotated page=%d with kDraftPath (%zu pages)", terminalPage,
+                record.specState->pagePath.size());
+        }
+    }
 
     if (mRecords.maxRecords() == 0)
     {
@@ -1111,9 +1253,11 @@ PublishResult ContextCacheManager::publish(CacheRequestLease& lease, PublishRequ
     std::optional<SwaWindowState> publishedSwaState;
     if (mSwaConfig.has_value())
     {
-        ELLM_CHECK(!specPublication && request.swaWindowState.has_value()
-                && request.swaWindowState->exactResidentTokenCount == request.residentStateLength,
-            "Context cache SWA publication requires a settled vanilla endpoint");
+        ELLM_CHECK(request.swaWindowState.has_value()
+                && request.swaWindowState->exactResidentTokenCount >= request.residentStateLength
+                && request.swaWindowState->exactResidentTokenCount - request.residentStateLength
+                    <= mSwaConfig->publicationLag,
+            "Context cache SWA publication requires a settled coherent endpoint");
         int32_t const publishedEndpoint = static_cast<int32_t>(publishCount) * mPageSize;
         publishedSwaState = projectSwaWindowState(
             *request.swaWindowState, publishedEndpoint, mPageSize, *mSwaConfig, SwaRetentionMode::kLive);
@@ -1360,7 +1504,7 @@ ResourcePools const& ContextCacheManager::pools() const noexcept
     return mPools;
 }
 
-BaseBlockIndex const& ContextCacheManager::baseIndex() const noexcept
+BlockTree const& ContextCacheManager::baseIndex() const noexcept
 {
     return mBaseIndex;
 }
@@ -1383,7 +1527,16 @@ ContextCacheManagerMetrics const& ContextCacheManager::metrics() const noexcept
 void ContextCacheManager::releaseLease(CacheRequestLease& lease) noexcept
 {
     lease.mManager = nullptr;
-    releaseActiveRefsNoThrow(mPools, lease.mActiveResources);
+    for (ResourceId const& resource : lease.mActiveResources)
+    {
+        mPools.releaseActiveRef(resource);
+        if (resource.type == ResourceType::kBaseKvPage)
+        {
+            bool const released = mBaseIndex.releaseActiveRef(resource.index);
+            LOG_DEBUG("releaseLease: releaseActiveRef page=%d released=%s", resource.index,
+                released ? "yes" : "no (not indexed or no ref)");
+        }
+    }
     lease.mMode = ReusePlanMode::kVanilla;
     lease.mMatchedBlockHashes.clear();
     lease.mActiveResources.clear();
@@ -1408,13 +1561,59 @@ void ContextCacheManager::evictRecord(RecordId id)
     }
     for (PageId const page : record.basePagePath)
     {
-        ResourceId const resource{ResourceType::kBaseKvPage, page};
-        mPools.releaseCacheRef(resource);
-        if (mPools.cacheRefCount(resource) == 0)
+        // A prior tree-leaf eviction may have already freed this page; a tree cacheRef of 0 means the node
+        // is gone and this record no longer owns it.
+        if (mBaseIndex.cacheRefCount(page) == 0)
+        {
+            continue;
+        }
+        bool const lastOwner = releaseBaseOwnership(mPools, mBaseIndex, page);
+        LOG_DEBUG("evictRecord: releaseCacheRef page=%d treeCacheRef=%d", page, mBaseIndex.cacheRefCount(page));
+        if (lastOwner)
         {
             mBaseIndex.erasePage(page);
         }
     }
+
+    // Endpoint annotations live on the record's terminal base node. When that node is erased above its annotations go
+    // with it, but when it survives (a descendant record still references it as a prefix) its endpoint annotations now
+    // describe snapshot slots / a draft path that this eviction is releasing back to their pools. Read each annotation
+    // to confirm it still describes this record's just-released resources, then clear it so a later prefix hit on the
+    // surviving node cannot rebind a reclaimed slot.
+    if (!record.basePagePath.empty())
+    {
+        PageId const terminalPage = record.basePagePath.back();
+        if (mBaseIndex.cacheRefCount(terminalPage) > 0)
+        {
+            if (record.recurrentSnapshotSlot.has_value())
+            {
+                std::any const* const stored
+                    = mBaseIndex.getAnnotation(terminalPage, NodeAnnotationKey::kRecurrentSnapshot);
+                if (stored != nullptr && std::any_cast<int32_t>(*stored) == *record.recurrentSnapshotSlot)
+                {
+                    mBaseIndex.removeAnnotation(terminalPage, NodeAnnotationKey::kRecurrentSnapshot);
+                }
+            }
+            if (record.partialKvSnapshotSlot.has_value())
+            {
+                std::any const* const stored
+                    = mBaseIndex.getAnnotation(terminalPage, NodeAnnotationKey::kPartialKvSnapshot);
+                if (stored != nullptr && std::any_cast<int32_t>(*stored) == *record.partialKvSnapshotSlot)
+                {
+                    mBaseIndex.removeAnnotation(terminalPage, NodeAnnotationKey::kPartialKvSnapshot);
+                }
+            }
+            if (record.specState.has_value() && !record.specState->pagePath.empty())
+            {
+                std::any const* const stored = mBaseIndex.getAnnotation(terminalPage, NodeAnnotationKey::kDraftPath);
+                if (stored != nullptr && std::any_cast<std::vector<PageId>>(*stored) == record.specState->pagePath)
+                {
+                    mBaseIndex.removeAnnotation(terminalPage, NodeAnnotationKey::kDraftPath);
+                }
+            }
+        }
+    }
+
     if (record.specState.has_value())
     {
         for (PageId const page : record.specState->pagePath)
@@ -1457,9 +1656,67 @@ void ContextCacheManager::evictRecord(RecordId id)
     }
 }
 
-void ContextCacheManager::applyEviction(EvictionPlan const& plan)
+void ContextCacheManager::applyTreeEviction(
+    TreeEvictionPlan const& plan, std::vector<PageId> const& excludePages, std::optional<RecordId> protectedRecord)
 {
-    for (RecordId const id : plan.victims)
+    // Track pages explicitly freed by tree-leaf eviction so the dissolution loop can skip them without relying on
+    // defensive no-op behavior from cacheRefCount/erasePage on already-removed pages.
+    std::vector<PageId> treeFreedPages;
+    if (plan.basePagesToEvict > 0)
+    {
+        treeFreedPages = mBaseIndex.evictLeaves(plan.basePagesToEvict, excludePages);
+        for (PageId const page : treeFreedPages)
+        {
+            // evictLeaves only returns tree-owned leaves, so each freed page holds exactly the derived pool
+            // reservation. Release it unconditionally — the pool's underflow check turns any ledger
+            // divergence into a hard failure instead of a silently skipped release.
+            mPools.releaseCacheRef(ResourceId{ResourceType::kBaseKvPage, page});
+        }
+        mMetrics.reclaimedBaseKvPages += static_cast<uint64_t>(treeFreedPages.size());
+    }
+    for (RecordId const id : plan.recordVictims)
+    {
+        evictRecord(id);
+    }
+
+    // Dissolve records that reference any base page whose tree ownership dropped to 0 (page was freed by
+    // tree-leaf eviction or record eviction above). Records sharing only a prefix with the active lease are
+    // NOT dissolved — they may extend further and remain useful for future requests.
+    std::unordered_set<PageId> freedPageSet(treeFreedPages.begin(), treeFreedPages.end());
+    std::vector<RecordId> dissolvedRecords;
+    for (RecordId const id : mRecords.lruToMru())
+    {
+        if (protectedRecord.has_value() && id == *protectedRecord)
+        {
+            continue;
+        }
+        CacheRecord const& record = mRecords.get(id);
+        if (record.basePagePath.empty())
+        {
+            continue;
+        }
+        bool shouldDissolve = false;
+        for (PageId const page : record.basePagePath)
+        {
+            // Page was already removed from the tree by evictLeaves — record is stale.
+            if (freedPageSet.count(page) > 0)
+            {
+                shouldDissolve = true;
+                break;
+            }
+            // Page lost all owners via record eviction above; the tree node cacheRef is the authority.
+            if (mBaseIndex.cacheRefCount(page) == 0)
+            {
+                shouldDissolve = true;
+                break;
+            }
+        }
+        if (shouldDissolve)
+        {
+            dissolvedRecords.push_back(id);
+        }
+    }
+    for (RecordId const id : dissolvedRecords)
     {
         evictRecord(id);
     }
@@ -1472,6 +1729,10 @@ void ContextCacheManager::releaseLeaseResource(CacheRequestLease& lease, Resourc
         activeResource != lease.mActiveResources.end(), "Context cache lease does not own the resource being retired");
     lease.mActiveResources.erase(activeResource);
     mPools.releaseActiveRef(resource);
+    if (resource.type == ResourceType::kBaseKvPage)
+    {
+        mBaseIndex.releaseActiveRef(resource.index);
+    }
 }
 
 } // namespace rt

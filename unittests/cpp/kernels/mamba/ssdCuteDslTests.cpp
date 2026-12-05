@@ -306,17 +306,6 @@ TEST_P(SsdCuteDslTest, CorrectnessVsSerialReference)
         GTEST_SKIP() << "CuteDslSSDRunner cannot implement dim=" << dim << " dstate=" << dstate;
     }
 
-    // ssd_prefill_d128_n128 cubin fails to load on sm_87 (root cause TBD).
-    {
-        int sm_major{}, sm_minor{};
-        cudaDeviceGetAttribute(&sm_major, cudaDevAttrComputeCapabilityMajor, 0);
-        cudaDeviceGetAttribute(&sm_minor, cudaDevAttrComputeCapabilityMinor, 0);
-        if (sm_major == 8 && sm_minor == 7 && dim == 128 && dstate == 128)
-        {
-            GTEST_SKIP() << "ssd_prefill_d128_n128 cubin load fails on sm_87";
-        }
-    }
-
     // Allocate host data
     std::mt19937 rng(42);
     std::normal_distribution<float> normal(0.f, 0.5f);

@@ -80,7 +80,7 @@ struct ModelArtifacts
         std::optional<SpecDecodeDraftingConfig> const& draftingConfig, std::filesystem::path const& checkpointDir,
         std::filesystem::path const& draftCheckpointDir, bool contextReuseEnabled, cudaStream_t stream,
         std::optional<std::filesystem::path> const& runtimeCachePath = std::nullopt, bool offloadEmbedding = false,
-        std::function<void()> const& checkCancelled = {});
+        std::function<void()> const& checkCancelled = {}, bool requiresSeatedAdmission = false);
 };
 
 } // namespace rt

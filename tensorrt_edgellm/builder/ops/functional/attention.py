@@ -58,6 +58,7 @@ def attention(
     prefix_key_value: Optional[Tensor] = None,
     prefix_page_table: Optional[Tensor] = None,
     fp8_kv_prefix: bool = False,
+    bounded_kv_inputs: Optional[Tuple[Tensor, Tensor]] = None,
 ) -> Tuple[Tensor, Tensor]:
     """Run paged decoder attention and return output plus present KV.
 
@@ -65,6 +66,10 @@ def attention(
     passes Q alone because K/V come from a donated cache. With an external
     prefix, past_kv and ragged.kv_page_table describe private action storage;
     the prefix pool and table are read-only.
+
+    ``bounded_kv_inputs`` pairs the SWA page table and cache-mode tensor for
+    this layer. Omit it to use the full-capacity pool, including for SWA.
+    The plugin capability is inferred from this explicit input bundle.
     """
 
     if (prefix_key_value is None) != (prefix_page_table is None):
@@ -86,6 +91,13 @@ def attention(
     if vision_block_ids is not None and attention_mask is not None:
         raise ValueError(
             "vision-block attention and tree attention are mutually exclusive")
+    supports_bounded_kv_cache = bounded_kv_inputs is not None
+    kv_page_table = ragged.kv_page_table
+    swa_kv_cache_mode = None
+    if supports_bounded_kv_cache:
+        kv_page_table, swa_kv_cache_mode = bounded_kv_inputs
+        if kv_page_table is None or swa_kv_cache_mode is None:
+            raise ValueError("Bounded SWA requires its page table and mode")
     attributes = {
         "num_q_heads": num_q_heads,
         "num_kv_heads": num_kv_heads,
@@ -105,6 +117,8 @@ def attention(
     }
     if attention_scale is not None:
         attributes["attention_scale"] = attention_scale
+    if supports_bounded_kv_cache:
+        attributes["supports_bounded_kv_cache"] = 1
     if enable_qk_norm:
         attributes["rms_norm_eps"] = rms_norm_eps
     if qk_norm_post_rope:
@@ -114,7 +128,7 @@ def attention(
         attributes["qk_norm_post_rope"] = 1
     inputs = [
         qkv, past_kv, ragged.query_lengths, rope_cos_sin, ragged.past_lengths,
-        ragged.kv_page_table
+        kv_page_table
     ]
     if enable_qk_norm:
         inputs.extend((q_norm_gamma, k_norm_gamma))
@@ -135,6 +149,8 @@ def attention(
         # steps only.
         inputs.append(
             network_input("skip_softmax_decode_scale", trt.int32, (-1, )))
+    if supports_bounded_kv_cache:
+        inputs.append(swa_kv_cache_mode)
     if attention_sinks is not None:
         inputs.append(attention_sinks)
     inputs.extend(

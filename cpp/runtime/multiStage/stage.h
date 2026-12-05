@@ -81,7 +81,8 @@ struct PortValue
 class PortBindings
 {
 public:
-    void bind(std::string const& name, PortValue value);
+    //! Rebinding a name copies into its entry, which reuses the entry's shape storage.
+    void bind(std::string const& name, PortValue const& value);
     //! nullptr when the input was skipped. Callers must handle it; there is no default.
     PortValue const* find(std::string const& name) const;
     //! Throws naming the input. Use when the config guarantees presence (OnMissing::kFail).
@@ -257,9 +258,20 @@ public:
         statuses[0] = step(*members[0]);
     }
 
-    //! Called for every member on every active stage when run() ends: success, failure and
-    //! cancellation alike. Emits the terminating chunk and reports metrics. A stage that only
-    //! cleans up on success is a leak. take() without run() skips it; see reset().
+    /*!
+     * @brief End one member on this stage: success, failure and cancellation alike.
+     *
+     * Called once for every member on every active stage, on the stage's own lane, or on the caller's thread when
+     * that lane's thread could not start, which fails the member. Emits the terminating chunk and reports metrics; a
+     * stage that only cleans up on success is a leak. take() without run() skips it; see reset().
+     *
+     * A member whose every stage returned kDone may be finished as soon as the last of them does, while this stage
+     * may still step its cohort-mates: finish() touches only that member's state, and keeps what a later step or
+     * diagnostics() reads of it until reset(). Stages on other lanes finish such a member in no set order, whatever
+     * its reason, so finish() must not depend on a producer's finish() having run. Once it has finished a member, a
+     * stage reads none of that member's inputs from another lane. Any other member is finished when the cohort is
+     * done.
+     */
     virtual void finish(StageExecContext& ctx, FinishReason reason) = 0;
 
     //! Idempotent. Drops per-request state; anything longer-lived survives.
@@ -281,6 +293,28 @@ public:
     {
         (void) slot;
         return nlohmann::json::object();
+    }
+
+    /*!
+     * @brief How many elements of @p input this stage needs before its next step on @p slot's request.
+     *
+     * A producer on another lane with a max_lead is held that far ahead of it. -1, the default,
+     * means the stage cannot say, and never holds anyone: a stage that waits for its whole input
+     * would otherwise wait forever on a producer waiting on it.
+     */
+    virtual int64_t inputDemand(RequestSlot const& slot, std::string const& input) const
+    {
+        (void) slot;
+        (void) input;
+        return -1;
+    }
+
+    //! Why the last step returned kFailed for @p slot's request, for its Response::error; empty when the
+    //! stage cannot say.
+    virtual std::string failureReason(RequestSlot const& slot) const
+    {
+        (void) slot;
+        return {};
     }
 };
 

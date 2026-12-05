@@ -26,9 +26,12 @@
 #include "common/stringUtils.h"
 #include "kernels/contextAttentionKernels/utilKernels.h"
 #include "kernels/posEncoding/initializeCosSinCache.h"
+#include "runtime/commitPolicy/gdnConvCommitPolicy.h"
+#include "runtime/commitPolicy/mamba2CommitPolicy.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <stdexcept>
 #include <type_traits>
 
@@ -243,6 +246,25 @@ void prepareRaggedSwaKVPageTable(
     pageTable.gatherRows(io.raggedSwaKVPageTable, io.stateIndices, numSequences, stream);
 }
 
+void prepareTargetPageTables(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& ownerConfig,
+    int32_t kvCacheIndex, int32_t numSequences, cudaStream_t stream)
+{
+    check::check(kvCacheIndex >= 0 && static_cast<size_t>(kvCacheIndex) < resources.kvPageTables.size(),
+        "Target page-table cache index is out of range");
+    check::check(numSequences >= 0 && numSequences <= ownerConfig.maxSupportedBatchSize,
+        "Target page-table row count is outside the owner configuration");
+    auto const& full = *resources.kvPageTables[static_cast<size_t>(kvCacheIndex)];
+    prepareRaggedKVPageTable(io, full, numSequences, stream);
+    if (ownerConfig.usesBoundedSwaKVCache())
+    {
+        auto const* swa = resources.getSwaKVPageTable(kvCacheIndex);
+        check::check(swa != nullptr && swa->maxPagesPerSeq() == full.maxPagesPerSeq()
+                && swa->numPages() == ownerConfig.numSwaPages,
+            "Target SWA page table does not match its physical owner");
+        prepareRaggedSwaKVPageTable(io, *swa, numSequences, stream);
+    }
+}
+
 void prepareRaggedExecutionBindings(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& cfg,
     RaggedExecutionBatch const& batch, int32_t kvCacheIndex, cudaStream_t stream)
 {
@@ -252,14 +274,7 @@ void prepareRaggedExecutionBindings(PipelineIO& io, SharedResources& resources, 
         "Ragged execution cache-manager index is out of range");
     io.uploadRaggedMetadata(batch, stream);
     resources.cacheManagers[static_cast<size_t>(kvCacheIndex)]->materializeExecutionLengths(io.pastLengths, stream);
-    prepareRaggedKVPageTable(
-        io, *resources.kvPageTables[static_cast<size_t>(kvCacheIndex)], batch.shape.numSequences, stream);
-    if (cfg.usesBoundedSwaKVCache())
-    {
-        KVPageTable* const swaPageTable = resources.getSwaKVPageTable(kvCacheIndex);
-        check::check(swaPageTable != nullptr, "Bounded SWA page table is missing");
-        prepareRaggedSwaKVPageTable(io, *swaPageTable, batch.shape.numSequences, stream);
-    }
+    prepareTargetPageTables(io, resources, cfg, kvCacheIndex, batch.shape.numSequences, stream);
     prepareRaggedRope(io, resources, cfg, batch.shape.physicalTokens, batch.shape.numSequences, stream);
 }
 
@@ -276,18 +291,18 @@ void allocateDeepstackEmbeds(PipelineIO& io, int32_t numFeatures, int32_t maxBat
 }
 
 void allocateSpecDecodeHiddenStates(PipelineIO& io, int32_t maxBatch, int32_t maxSeq, int32_t baseHiddenDim,
-    int32_t draftHiddenDim, trt_edgellm::DataType dtype, bool allocateDraftHiddenStates)
+    int32_t draftHiddenDim, trt_edgellm::DataType dtype, int32_t draftOutputRowsPerSeq)
 {
     io.baseHiddenStates
         = Tensor({maxBatch, maxSeq, baseHiddenDim}, DeviceType::kGPU, dtype, "PipelineIO::baseHiddenStates");
-    if (!allocateDraftHiddenStates)
+    if (draftOutputRowsPerSeq == 0)
     {
         return;
     }
     io.draftHiddenStatesIn
         = Tensor({maxBatch, maxSeq, draftHiddenDim}, DeviceType::kGPU, dtype, "PipelineIO::draftHiddenStatesIn");
-    io.draftHiddenStatesOut
-        = Tensor({maxBatch, maxSeq, draftHiddenDim}, DeviceType::kGPU, dtype, "PipelineIO::draftHiddenStatesOut");
+    io.draftHiddenStatesOut = Tensor(
+        {maxBatch, draftOutputRowsPerSeq, draftHiddenDim}, DeviceType::kGPU, dtype, "PipelineIO::draftHiddenStatesOut");
 }
 
 //! Uploads one skip-softmax scale table once. An empty table still gets one zeroed element: a
@@ -512,17 +527,19 @@ static void buildTensorMapImpl(
 
     bindRopeTensors(map, io, res, cfg);
 
-    // Hybrid cache routing: walk absolute decoder-layer indices, route by
-    // `cfg.layerTypes[absIdx]`, and bind per-layer tensors using LOCAL indices.
+    // Hybrid cache routing: walk the dense per-layer state table and bind each layer's states under
+    // their legacy per-kind binding names. Attention layers bind their (optionally shared) KV pool;
+    // recurrent layers bind their mixer/conv states plus any spec-decode intermediate/replay stash.
     auto& cacheMgr = *res.cacheManagers[kvCacheIndex];
     auto& kvMgr = cacheMgr.getKVCacheManager();
-    auto& mambaMgr = cacheMgr.getMambaCacheManager();
+    auto& commitPolicy = cacheMgr.getRecurrentCommitPolicy();
 
     int32_t localAttnIdx = 0;
     int32_t localMambaIdx = 0;
-    for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(cfg.layerTypes.size()); ++absIdx)
+    int32_t localConvIdx = 0;
+    for (LayerSpec const& layer : cfg.layers)
     {
-        if (cfg.layerTypes[absIdx] == rt::HybridCacheManager::LayerType::kAttention)
+        if (layer.isAttention())
         {
             // Check if this attention layer shares KV cache from a donor layer.
             int32_t const donorIdx
@@ -549,64 +566,68 @@ static void buildTensorMapImpl(
             map.set(binding_names::formatKVCacheName(localAttnIdx, /*isPast=*/false), combinedKV); // alias: in-place
             ++localAttnIdx;
         }
-        else if (cfg.layerTypes[absIdx] == rt::HybridCacheManager::LayerType::kMamba)
+        else if (!layer.isRecurrent() && layer.findState(StateKind::kConv) != nullptr)
         {
-            auto& rec = mambaMgr.getRecurrentState(localMambaIdx);
-            auto& conv = mambaMgr.getConvState(localMambaIdx);
+            auto& conv = cacheMgr.getConvState(layer.absLayerIdx);
+            map.set(binding_names::formatConvStateName(localConvIdx, true), conv);
+            map.set(binding_names::formatConvStateName(localConvIdx, false), conv);
+            ++localConvIdx;
+        }
+        else if (layer.isRecurrent())
+        {
+            auto& rec = cacheMgr.getRecurrentState(layer.absLayerIdx);
+            auto& conv = cacheMgr.getConvState(layer.absLayerIdx);
             map.set(binding_names::formatRecurrentStateName(localMambaIdx, /*isPast=*/true), rec);
             map.set(binding_names::formatRecurrentStateName(localMambaIdx, /*isPast=*/false), rec);
             map.set(binding_names::formatConvStateName(localMambaIdx, /*isPast=*/true), conv);
             map.set(binding_names::formatConvStateName(localMambaIdx, /*isPast=*/false), conv);
             // Spec-decode hybrid base: bind the per-layer intermediate state outputs.
-            // `hasIntermediateRecurrentStates()` is true iff the MambaCacheManager
-            // was built with `maxIntermediateSeqLen > 0`, which createForSpecDecode
-            // does when `needsBaseVerifyIntermediateStates()` (sharedResources.cpp) holds.
-            if (mambaMgr.hasIntermediateRecurrentStates())
+            // Side buffers exist iff the commit policy was built with `maxIntermediateSeqLen > 0`
+            // (set by createForSpecDecode for hybrid MTP bases). EAGLE3 base lacks recurrent layers
+            // entirely, so this branch wouldn't fire for it regardless.
+            if (commitPolicy.hasIntermediateRecurrentStates())
             {
-                if (mambaMgr.recurrentUsesReplay())
+                if (commitPolicy.usesReplay())
                 {
                     // Mamba: bind the four replay-stash outputs (dA/x/B/dt). The accepted recurrent
-                    // state is reconstructed from these after verification.
-                    map.set(binding_names::formatReplayDaStateName(localMambaIdx),
-                        mambaMgr.getReplayDaState(localMambaIdx));
-                    map.set(
-                        binding_names::formatReplayUStateName(localMambaIdx), mambaMgr.getReplayUState(localMambaIdx));
-                    map.set(
-                        binding_names::formatReplayBStateName(localMambaIdx), mambaMgr.getReplayBState(localMambaIdx));
-                    map.set(binding_names::formatReplayDtStateName(localMambaIdx),
-                        mambaMgr.getReplayDtState(localMambaIdx));
+                    // state is reconstructed from these after verification. `usesReplay()` is the
+                    // canonical kind discriminator, so the narrowing matches the live policy kind.
+                    auto& mamba2 = static_cast<Mamba2CommitPolicy&>(commitPolicy);
+                    map.set(binding_names::formatReplayDaStateName(localMambaIdx), mamba2.replayDaState(localMambaIdx));
+                    map.set(binding_names::formatReplayUStateName(localMambaIdx), mamba2.replayUState(localMambaIdx));
+                    map.set(binding_names::formatReplayBStateName(localMambaIdx), mamba2.replayBState(localMambaIdx));
+                    map.set(binding_names::formatReplayDtStateName(localMambaIdx), mamba2.replayDtState(localMambaIdx));
                 }
                 else
                 {
                     // GDN/DDTree: bind the per-token full-state snapshot output.
+                    auto& gdn = static_cast<GdnConvCommitPolicy&>(commitPolicy);
                     map.set(binding_names::formatIntermediateRecurrentStateName(localMambaIdx),
-                        mambaMgr.getIntermediateRecurrentState(localMambaIdx));
+                        gdn.intermediateRecurrentState(localMambaIdx));
                 }
             }
-            if (mambaMgr.hasIntermediateConvStates())
+            if (commitPolicy.hasIntermediateConvStates())
             {
                 map.set(binding_names::formatIntermediateConvStateName(localMambaIdx),
-                    mambaMgr.getIntermediateConvState(localMambaIdx));
+                    commitPolicy.intermediateConvState(localMambaIdx));
             }
             ++localMambaIdx;
         }
-        else
-        {
-            check::check(false, format::fmtstr("buildTensorMap: unknown LayerType at absolute layer index %d", absIdx));
-        }
-    }
 
-    // The n-gram injection's convolution state, indexed over the injected layers rather than over
-    // the layer types above; past and present alias, so the engine advances it in place.
-    for (int32_t auxIdx = 0; auxIdx < cacheMgr.numAuxConvStates(); ++auxIdx)
-    {
-        auto& state = cacheMgr.getAuxConvState(auxIdx);
-        map.set(binding_names::formatNgramConvStateName(auxIdx, /*isPast=*/true), state);
-        map.set(binding_names::formatNgramConvStateName(auxIdx, /*isPast=*/false), state);
-        if (cacheMgr.hasIntermediateAuxConvStates())
+        // The n-gram injection's convolution state rides on whichever layer carries it, indexed over
+        // the injected layers; past and present alias, so the engine advances it in place.
+        if (layer.findState(StateKind::kNgramConv) != nullptr)
         {
-            map.set(binding_names::formatIntermediateNgramConvStateName(auxIdx),
-                cacheMgr.getIntermediateAuxConvState(auxIdx));
+            auto const injected = std::find(cfg.ngramLayers.begin(), cfg.ngramLayers.end(), layer.absLayerIdx);
+            int32_t const auxIdx = static_cast<int32_t>(std::distance(cfg.ngramLayers.begin(), injected));
+            auto& state = cacheMgr.getAuxConvState(auxIdx);
+            map.set(binding_names::formatNgramConvStateName(auxIdx, /*isPast=*/true), state);
+            map.set(binding_names::formatNgramConvStateName(auxIdx, /*isPast=*/false), state);
+            if (cacheMgr.hasIntermediateAuxConvStates())
+            {
+                map.set(binding_names::formatIntermediateNgramConvStateName(auxIdx),
+                    cacheMgr.getIntermediateAuxConvState(auxIdx));
+            }
         }
     }
 
@@ -778,9 +799,17 @@ void buildTensorMapForGemma4MTPDraft(
         rt::Tensor& targetKV = baseCacheManager.getCombinedKVCache(entry.targetAbsoluteLayerIdx);
         map.set(binding_names::formatKVCacheName(entry.assistantLayerIdx, /*isPast=*/true), targetKV);
     }
+    if (bundle.base.supportsBoundedSwaKVCache())
+    {
+        check::check(draftCfg.supportsBoundedSwaKVCache() && !res.swaKVCacheMode.isEmpty(),
+            "Shared assistant must expose the target SWA storage contract");
+        map.set(binding_names::kSwaKVPageTable,
+            bundle.base.usesBoundedSwaKVCache() ? io.raggedSwaKVPageTable : io.raggedKVPageTable);
+        map.set(binding_names::kSwaKVCacheMode, res.swaKVCacheMode);
+    }
 }
 
-PipelineIO PipelineIO::createForLLM(LLMEngineConfig const& cfg, cudaStream_t stream)
+PipelineIO PipelineIO::createForLLM(LLMEngineConfig const& cfg, cudaStream_t stream, bool hasHiddenStatesOutput)
 {
     PipelineIO io;
 
@@ -815,12 +844,12 @@ PipelineIO PipelineIO::createForLLM(LLMEngineConfig const& cfg, cudaStream_t str
             cfg.maxPhysicalTokens, cfg.hiddenSize);
     }
 
-    // Engine-output hidden states for the vanilla LLM path. Always allocated:
-    // streaming consumers (Qwen3-Omni Talker) read it; if the engine emits
-    // hidden_states but no consumer is set, the buffer is harmless write-target;
-    // if the engine has no hidden_states output the binding is silently skipped.
-    io.outputHiddenStates = Tensor({cfg.maxPhysicalTokens, cfg.hiddenSize}, DeviceType::kGPU,
-        trt_edgellm::DataType::kHALF, "PipelineIO::outputHiddenStates");
+    // A hidden-state capture reads these; an engine that emits them without a consumer just writes the buffer.
+    if (hasHiddenStatesOutput)
+    {
+        io.outputHiddenStates = Tensor({cfg.maxPhysicalTokens, cfg.hiddenSize}, DeviceType::kGPU,
+            trt_edgellm::DataType::kHALF, "PipelineIO::outputHiddenStates");
+    }
 
     if (cfg.ropeConfig.type == RopeType::kMRope)
     {
@@ -886,16 +915,30 @@ PipelineIO PipelineIO::createForSpecDecode(DeploymentConfig const& bundle, int32
         bundle.draft->useDualRope ? bundle.draft->fullRotaryDim : 0);
     allocateRaggedRopeBuffers(io, genericRows, dualRows, rotaryDim, slidingRotaryDim, fullRotaryDim);
 
-    // Override outputLogits to support proposal-sized outputs: [maxLogitsSize, maxVocabSize].
-    // dtype is kFLOAT (matching allocateBasicIO); only the shape changes for SpecDecode.
-    io.outputLogits = rt::Tensor(
-        {maxLogitsSize, maxVocabSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "PipelineIO::outputLogits");
+    // Rows per sequence the runtime selects: base verification (up to the jump-forward width), and an EAGLE draft
+    // proposal without a candidate head, which writes draftTopK rows here. Other drafts select one row per sequence
+    // or write their own buffers.
+    int32_t const draftTopK = std::max(1, bundle.specConfig->draftTopK);
+    int32_t const eagleDraftLogitsRows
+        = mode == SpecDecodeMode::kEAGLE && bundle.draft->draftCandidateCount == 0 ? draftTopK : 1;
+    int32_t const logitsRowsPerSeq = std::max(
+        {bundle.specConfig->jumpVerifyTokenCount, bundle.specConfig->verifyTokenCount, eagleDraftLogitsRows});
+    io.outputLogits = rt::Tensor({maxRuntimeBatchSize * logitsRowsPerSeq, maxVocabSize}, rt::DeviceType::kGPU,
+        trt_edgellm::DataType::kFLOAT, "PipelineIO::outputLogits");
 
-    // Allocate hidden states for SpecDecode. Cached block-draft modes bind the
-    // draft target-hidden input to compact base hidden states, so they do not
-    // need the generic EAGLE/MTP draft hidden-state ping-pong buffers.
+    // Only MTP, EAGLE and Gemma4 MTP drafts bind the shared draft hidden states; an EAGLE proposal selects draftTopK
+    // rows per sequence, every other draft execution one.
+    int32_t draftOutputRowsPerSeq = 0;
+    if (mode == SpecDecodeMode::kEAGLE)
+    {
+        draftOutputRowsPerSeq = draftTopK;
+    }
+    else if (mode == SpecDecodeMode::kMTP || mode == SpecDecodeMode::kGemma4MTP)
+    {
+        draftOutputRowsPerSeq = 1;
+    }
     allocateSpecDecodeHiddenStates(io, maxRuntimeBatchSize, maxTensorSeqLen, baseOutputHiddenDim,
-        draftRuntimeHiddenSize, trt_edgellm::DataType::kHALF, !isCachedBlockDraftMode(bundle.specDecodeMode()));
+        draftRuntimeHiddenSize, trt_edgellm::DataType::kHALF, draftOutputRowsPerSeq);
 
     // Accept-layer hidden states for the Qwen3-Omni Talker, only when the base
     // engine can actually fill them. Sized on the base hidden size, not

@@ -24,6 +24,7 @@ import tensorrt as trt
 from tensorrt_edgellm.models.pi05.component_contracts import (
     DIFFUSION_DENOISE_PHASE, KV_TOKENS_PER_PAGE, packed_mask_words)
 
+from ...core import ragged as ragged_shapes
 from ...ops import Linear, Module, NetworkModule
 from ...ops import functional as F
 from ...ops.ragged import RaggedDecoderInputs
@@ -230,7 +231,8 @@ class Pi05ActionModel(NetworkModule):
             self.add_input("execution_phase_marker", trt.int32,
                            (DIFFUSION_DENOISE_PHASE, )),
             "context_sequence_count_carrier":
-            self.add_input("context_sequence_count_carrier", trt.int32, (0, )),
+            self.add_input("context_sequence_count_carrier", trt.int32,
+                           ragged_shapes.empty_shape_input_dims()),
             "kv_caches": [
                 self.add_input(f"kv_cache_layer{index:02d}", trt.float16,
                                (2, -1, KV_TOKENS_PER_PAGE, self.num_kv_heads,

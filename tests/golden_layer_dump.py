@@ -87,6 +87,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 from transformers import (AutoConfig, AutoModelForCausalLM,
                           AutoModelForImageTextToText, AutoTokenizer)
+from transformers.cache_utils import DynamicSlidingWindowLayer
 
 # Prefer the local Qwen3-0.6B checkpoint; fall back to the HF repo id if it isn't present.
 DEFAULT_CKPT_CANDIDATES = [
@@ -285,7 +286,10 @@ def main() -> None:
     )
 
     # ---- 1. Load the tokenizer (left padding) ----
-    tokenizer = AutoTokenizer.from_pretrained(ckpt, trust_remote_code=True)
+    config = AutoConfig.from_pretrained(ckpt)
+    tokenizer = AutoTokenizer.from_pretrained(ckpt,
+                                              config=config,
+                                              trust_remote_code=True)
     tokenizer.padding_side = "left"
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
@@ -320,7 +324,6 @@ def main() -> None:
     # code, and that copy's hybrid cache mis-sizes the Mamba state (uses expand*hidden instead of
     # mamba_num_heads*mamba_head_dim); the native NemotronH path is correct and matches EdgeLLM.
     # Qwen3.5 / Qwen3 / Llama carry no remote code, so this is a no-op for them.
-    config = AutoConfig.from_pretrained(ckpt)
     # Hybrid VLM configs (e.g. Qwen3.5) nest the decoder hyper-params under text_config; the
     # layer count / layer_types live there, not at the top level.
     layer_cfg = getattr(config, "text_config", config)
@@ -477,6 +480,7 @@ def _layer_type_list(layer_cfg, num_layers: int) -> list[str]:
 
     Mirrors EdgeLLM's C++ ``_parse_layer_types`` so the two sides agree on what each layer is:
       - ``recurrent`` : Mamba / Gated DeltaNet / linear_attention (fixed-size recurrent + conv state)
+      - ``conv`` : standalone short convolution (history only)
       - ``attention`` : full self-attention (KV cache)
       - ``mlp`` / ``moe`` : feed-forward only, **no cache state**
 
@@ -492,6 +496,8 @@ def _layer_type_list(layer_cfg, num_layers: int) -> list[str]:
             s = str(bt).lower()
             if s == "linear_attention" or "mamba" in s:
                 out.append("recurrent")
+            elif s == "conv":
+                out.append("conv")
             elif s == "moe":
                 out.append("moe")
             elif "mlp" in s:
@@ -509,7 +515,8 @@ def _layer_type_list(layer_cfg, num_layers: int) -> list[str]:
 def _state_at(past, abs_idx: int, ltype: str):
     """Return ``(a, b)`` cache tensors for absolute layer ``abs_idx``.
 
-    For a recurrent layer ``(recurrent_state, conv_state)``; for an attention layer ``(key, value)``.
+    For a recurrent layer ``(recurrent_state, conv_state)``; for an attention layer ``(key, value)``;
+    for a standalone convolution ``(conv_state, None)``.
     Indexed by absolute decoder layer (the cache holds an entry per layer, including the stateless
     MLP slots that the caller skips). transformers 5.x exposes ``cache.layers[i]`` with
     ``.recurrent_states`` / ``.conv_states`` (Mamba / Gated DeltaNet) or ``.keys`` / ``.values``
@@ -519,6 +526,11 @@ def _state_at(past, abs_idx: int, ltype: str):
     if layers is not None and abs_idx < len(
             layers):  # transformers 5.x unified cache.
         layer = layers[abs_idx]
+        if ltype == "conv":
+            conv = layer.conv_states
+            if isinstance(conv, (dict, list, tuple)):
+                conv = conv[0]
+            return conv, None
         if ltype == "recurrent":
             recurrent = layer.recurrent_states
             conv = getattr(layer, "conv_states", None)
@@ -547,7 +559,8 @@ def _dump_round(
     """Stash one round's logits and per-layer state into the tensors dict (moved to CPU).
 
     State is dumped by layer type: attention -> ``.key`` / ``.value``; recurrent (Mamba / Gated
-    DeltaNet) -> ``.recurrent_state`` / ``.conv_state``. **MLP / MoE layers carry no cache state and
+    DeltaNet) -> ``.recurrent_state`` / ``.conv_state``; standalone conv -> ``.conv_state``.
+    **MLP / MoE layers carry no cache state and
     are skipped.** Crucially, the dumped layers are renumbered *densely* (``layer_0, layer_1, ...``
     over only the state-bearing layers) so the index lines up with EdgeLLM, whose cache never holds
     MLP layers. Using the absolute decoder index here would desync the two sides on hybrid models
@@ -565,7 +578,9 @@ def _dump_round(
             continue  # no cache state -> not dumped and does not consume a dense index.
         prefix = f"round_{round_idx}.layer_{dense}."
         a, b = _state_at(past, abs_idx, ltype)
-        if ltype == "recurrent":
+        if ltype == "conv":
+            tensors[prefix + "conv_state"] = a.detach().to("cpu").contiguous()
+        elif ltype == "recurrent":
             tensors[prefix +
                     "recurrent_state"] = a.detach().to("cpu").contiguous()
             if b is not None and b.numel() > 0:
@@ -574,6 +589,12 @@ def _dump_round(
         else:
             tensors[prefix + "key"] = a.detach().to("cpu").contiguous()
             tensors[prefix + "value"] = b.detach().to("cpu").contiguous()
+            cache_layers = getattr(past, "layers", ())
+            layer = cache_layers[abs_idx] if cache_layers else None
+            if isinstance(layer, DynamicSlidingWindowLayer) and not getattr(
+                    layer, "record_past", False):
+                tensors[prefix + "cache_retained_tokens"] = torch.tensor(
+                    layer.sliding_window - 1, dtype=torch.int64)
         dense += 1
 
 

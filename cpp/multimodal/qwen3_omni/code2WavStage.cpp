@@ -85,6 +85,7 @@ Code2WavStage::Code2WavStage(multiStage::StageInitContext const& init)
     }
     mChunkFrames = config.value("chunk_frames", 0);
     mWholeUtterance = config.value("whole_utterance", false);
+    mFirstChunkFrames = config.value("first_chunk_frames", 0);
     mStreamDepth = config.value("stream_depth", 4);
     // The ring must hold at least as many distinct payloads as a consumer can be
     // holding, or a published window is overwritten while it is still being read.
@@ -122,7 +123,7 @@ void Code2WavStage::preallocate()
     mLeftContext = config.leftContextSize;
     if (mWholeUtterance)
     {
-        // What qwen3_tts_inference windows an utterance longer than max_code_len by.
+        // The window an utterance longer than max_code_len is vocoded in.
         mChunkFrames = config.chunkSize;
     }
     else if (mChunkFrames <= 0)
@@ -136,6 +137,13 @@ void Code2WavStage::preallocate()
     ELLM_CHECK(mChunkFrames <= config.chunkSize,
         "vocoder stage 'chunk_frames' of " + std::to_string(mChunkFrames) + " exceeds what this engine was built for ("
             + std::to_string(config.chunkSize) + ")");
+    if (mFirstChunkFrames <= 0)
+    {
+        mFirstChunkFrames = mChunkFrames;
+    }
+    ELLM_CHECK(mFirstChunkFrames <= mChunkFrames,
+        "vocoder stage 'first_chunk_frames' of " + std::to_string(mFirstChunkFrames) + " exceeds 'chunk_frames' "
+            + std::to_string(mChunkFrames));
 
     // Every window must be one engine pass -- generateWaveformInto() rejects a longer span --
     // because the skip below relies on a single pass's tail trim.
@@ -161,6 +169,8 @@ void Code2WavStage::preallocate()
     mPcmRing = rt::Tensor({static_cast<int64_t>(mMaxBatch) * memberBytes}, rt::DeviceType::kCPU,
         trt_edgellm::DataType::kINT8, "code2wavPcmRing");
     mRows.resize(static_cast<size_t>(mMaxBatch));
+    mWindowValues.assign(static_cast<size_t>(mMaxBatch),
+        multiStage::PortValue{nullptr, {0}, multiStage::PortKind::kAudio, mSampleBytes});
     int64_t const spanSamples = static_cast<int64_t>(mSpanFrames) * mUpsampleRate;
     mWindowPcm = rt::Tensor({spanSamples}, rt::DeviceType::kCPU, mWaveformType, "code2wavWindowPcm");
 
@@ -205,9 +215,9 @@ multiStage::StageStatus Code2WavStage::step(multiStage::StageExecContext& ctx)
         return codes->complete ? multiStage::StageStatus::kDone : multiStage::StageStatus::kBlocked;
     }
 
-    // A short window costs a seam and a wasted enqueue, so wait for a whole chunk unless
+    // A short window costs a seam and a wasted enqueue, so wait for a whole window unless
     // the stream has ended and this is the remainder.
-    if ((mWholeUtterance || row.totalFrames - row.cursor < mChunkFrames) && !codes->complete)
+    if ((mWholeUtterance || row.totalFrames < windowEnd(row.cursor)) && !codes->complete)
     {
         return multiStage::StageStatus::kBlocked;
     }
@@ -248,7 +258,7 @@ bool Code2WavStage::vocodeNextWindow(multiStage::StageExecContext& ctx, bool com
     int32_t const begin = row.cursor - leftContext;
     // A whole utterance that fits the engine is one pass, with no seam at all.
     bool const onePass = mWholeUtterance && row.cursor == 0 && row.totalFrames <= mSpanFrames;
-    int32_t const end = onePass ? row.totalFrames : std::min(row.cursor + mChunkFrames, row.totalFrames);
+    int32_t const end = onePass ? row.totalFrames : std::min(windowEnd(row.cursor), row.totalFrames);
     auto const span = static_cast<size_t>(end - begin);
     ELLM_CHECK(span <= static_cast<size_t>(mSpanFrames), "vocoder window is wider than the preallocated span");
 
@@ -293,11 +303,18 @@ bool Code2WavStage::vocodeNextWindow(multiStage::StageExecContext& ctx, bool com
     return true;
 }
 
+int32_t Code2WavStage::windowEnd(int32_t cursor) const noexcept
+{
+    return cursor < mFirstChunkFrames ? mFirstChunkFrames : (cursor / mChunkFrames + 1) * mChunkFrames;
+}
+
 void Code2WavStage::bindWindow(
     multiStage::StageExecContext& ctx, int32_t slot, int64_t samples, int32_t frames, bool complete)
 {
     auto* destination = slotFor(ctx, slot);
-    multiStage::PortValue window{destination, {samples}, multiStage::PortKind::kAudio, mSampleBytes};
+    auto& window = mWindowValues[static_cast<size_t>(ctx.slot->batchSlot)];
+    window.data = destination;
+    window.shape.front() = samples;
     window.complete = complete;
     ctx.out->bind(kAudioPort, window);
     emitAudio(ctx, destination, samples, frames, complete);
@@ -318,8 +335,9 @@ void Code2WavStage::emitAudio(
     if (samples > 0 && window != nullptr)
     {
         // AudioChunk carries int16; the engine emits FP16 or FP32, so the narrowing
-        // happens once here rather than in every consumer.
-        chunk.pcm16.resize(static_cast<size_t>(samples) * sizeof(int16_t));
+        // happens once here rather than in every consumer. The buffer is one the
+        // consumer recycled when it recycles them, so a steady stream does not allocate.
+        chunk.pcm16 = ctx.audioSink->takeBuffer(static_cast<size_t>(samples) * sizeof(int16_t));
         auto* out = reinterpret_cast<int16_t*>(chunk.pcm16.data());
         for (int64_t i = 0; i < samples; ++i)
         {
@@ -335,11 +353,17 @@ void Code2WavStage::emitAudio(
 
 void Code2WavStage::finish(multiStage::StageExecContext& ctx, multiStage::FinishReason reason)
 {
+    auto& row = rowFor(ctx);
+    if (row.finished)
+    {
+        return;
+    }
+    row.finished = true;
+
     // Frames the producer published after this stage's last step would otherwise be
     // dropped, truncating the utterance. Only on the completed path and for a caller still
     // listening: a cancelled request wants the audio to stop, not to run to the end first.
     // A failure here is rethrown only after the stream has been ended below.
-    auto& row = rowFor(ctx);
     std::exception_ptr drainError;
     if (ctx.out != nullptr && reason == multiStage::FinishReason::kCompleted && !listenerGone(ctx))
     {
@@ -376,7 +400,9 @@ void Code2WavStage::finish(multiStage::StageExecContext& ctx, multiStage::Finish
     }
     if (ctx.audioSink != nullptr)
     {
-        ctx.audioSink->finish();
+        ctx.audioSink->finish(reason == multiStage::FinishReason::kCompleted ? rt::FinishReason::kEndId
+                : reason == multiStage::FinishReason::kCancelled             ? rt::FinishReason::kCancelled
+                                                                             : rt::FinishReason::kError);
     }
     if (reason != multiStage::FinishReason::kCompleted)
     {
@@ -410,6 +436,7 @@ multiStage::RunnerDecl code2WavDeclaration()
     decl.kind = multiStage::StageKind::kIterative;
     decl.ports = {{kAudioPort, multiStage::PortKind::kAudio}};
     decl.inputs = {kCodesInput};
+    decl.configKeys = {"checkpoint", "chunk_frames", "first_chunk_frames", "whole_utterance", "stream_depth"};
     decl.batches = true;
     return decl;
 }

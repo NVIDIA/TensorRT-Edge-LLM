@@ -26,6 +26,12 @@ Select one route (ONNX with C++ builders, or checkpoint-direct), then run its st
 | Supported ONNX/C++ | optional `trtedge quantize` -> `trtedge export` -> C++ component builders -> `llm_inference` |
 | Experimental checkpoint-direct | `trtedge build` -> `llm_inference` with checkpoint-backed weights |
 
+For speech output, either route ends in `multistage_inference --config <engine-dir>`
+instead of `llm_inference`. It runs the `multistage_config.json` graph that
+`trtedge build` writes into the engine directory; `trtedge build --graph-only`
+writes one for engines from the C++ builders. See
+`docs/source/developer_guide/software-design/multi-stage-graph.md`.
+
 Read the selected revision's `docs/source/user_guide/getting_started/`
 (`quick-start-guide.md`, `supported-models.md`, `support-matrix.md`, and
 `direct-engine-builder.md` for the direct route), the model's example page under

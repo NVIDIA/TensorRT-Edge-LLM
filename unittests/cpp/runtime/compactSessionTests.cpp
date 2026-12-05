@@ -21,11 +21,11 @@
 
 #include "compactSessionDriver.h"
 #include "fakeEngineExecutor.h"
+#include "penaltyReference.h"
 #include "substituteEngine.h"
 
 #include "common/cudaUtils.h"
 #include "common/pagedKvTypes.h"
-#include "common/trtUtils.h"
 #include "runtime/config/compactCapability.h"
 #include "runtime/llmInferenceRuntime.h"
 #include "runtime/runtimeSession.h"
@@ -90,12 +90,12 @@ Json makeCompactHybridConfig()
     return withCompactShapes(std::move(config));
 }
 
-//! A fake engine for @p config whose prefill and decode profiles admit phase 8.
+//! A fake engine for @p config that runs compact steps.
 template <typename Engine = FakeEngineExecutor>
 std::unique_ptr<Engine> makeCompactFake(Json const& config)
 {
     auto engine = std::make_unique<Engine>(FakeLayerComposition::fromConfigJson(config));
-    engine->advertisePhase8Profile();
+    engine->declareCompactSteps();
     return engine;
 }
 
@@ -242,10 +242,6 @@ protected:
     void SetUp() override
     {
         ModelDirTest::SetUp();
-#if IS_TRT_RTX
-        // LLMRankRuntime::compactPreconditionFailure refuses compact sessions on TensorRT-RTX.
-        GTEST_SKIP() << "TensorRT-RTX engines may run on a GPU other than the one they were built for";
-#endif
         std::string const gap
             = rt::compactExecutionGap(rt::parseEngineConfig(mModelDir / "config.json"), getSMVersion());
         if (!gap.empty())
@@ -303,9 +299,10 @@ protected:
         return blockingOutput(config, makeTokenizedRequest(prompt));
     }
 
-    //! Serves @p config, whose engine admits phase 8, by a RequestEngine under auto and under mixed: the auto engine
-    //! must resolve to prefillFirst without compact execution, with @p reason in its policy reason, and serve A (three
-    //! tokens) as the blocking path does without a phase-8 forward; the mixed engine must fail to start with @p reason.
+    //! Serves @p config, over a backend that gives @p reason for not running compact steps, by a RequestEngine under
+    //! auto and under mixed: the auto engine must resolve to prefillFirst without compact execution, with @p reason in
+    //! its policy reason, and serve A (three tokens) as the blocking path does without a phase-8 forward; the mixed
+    //! engine must fail to start with @p reason.
     void expectAutoServesPrefillFirstAndMixedFails(Json const& config, std::string const& reason)
     {
         std::vector<int32_t> const promptA{40, 41, 42};
@@ -315,6 +312,7 @@ protected:
         {
             SCOPED_TRACE(rt::scheduler::toString(mode));
             auto engine = makeCompactFake(config);
+            engine->declareCompactSteps(reason);
             auto* const raw = engine.get();
             auto runtime = std::make_unique<rt::LLMInferenceRuntime>(
                 makeVanillaArtifacts(dir, std::move(engine), mStream), dir.string(), /*multimodalEngineDir=*/"",
@@ -361,6 +359,37 @@ protected:
 };
 
 } // namespace
+
+// Given a compact deployment whose every logits row peaks at one token, a resident without penalties, and a joiner
+//       with presence 2 and frequency 2 admitted while the resident decodes
+// When the joiner decodes in a step of its own, the resident left out, and then beside the resident
+// Then the joiner leaves the peak once it generated it, as the host's penalized greedy decode does, and the resident
+//      keeps the peak: each sampled row took the penalties of the sequence it samples
+TEST_F(CompactSessionTest, PenaltiesFollowTheSampledRowsTheyBelongTo)
+{
+    constexpr int64_t kLength{5};
+    PenaltyParams const params{2.0F, 2.0F, 1.0F};
+    std::vector<int32_t> const joinerPrompt{50, 51, 52};
+    auto engine = makeCompactFake(makeCompactVanillaConfig());
+    engine->forceOutputTokens(std::vector<int32_t>(static_cast<size_t>(kCompactBatchSize), kAgreedToken));
+    auto runtime = makeRuntimeOver(std::move(engine));
+    std::unique_ptr<rt::RuntimeSession> session = openCompactSession(runtime);
+    CompactDriver driver(*session);
+
+    rt::LLMGenerationRequest joiner = budgetedRequest(joinerPrompt, kLength);
+    joiner.requests.front().presencePenalty = params.presence;
+    joiner.requests.front().frequencyPenalty = params.frequency;
+    rt::ResidentRef const resident = driver.admit(budgetedRequest({40, 41}, kLength), 1);
+    ASSERT_TRUE(driver.run({driver.rest(resident)}).ok);
+    rt::ResidentRef const joined = driver.admit(joiner, 2);
+    ASSERT_TRUE(driver.run({driver.rest(joined), driver.decode(resident)}).ok);
+    ASSERT_TRUE(driver.run({driver.decode(joined)}).ok);
+    driver.drain();
+
+    EXPECT_EQ(driver.output(1), std::vector<int32_t>(static_cast<size_t>(kLength), kAgreedToken));
+    EXPECT_EQ(driver.output(2),
+        penalizedGreedy(joinerPrompt, kLength, params, [](int32_t, int32_t) { return fakeLogitRow(kAgreedToken); }));
+}
 
 // Given a compact deployment with A decoding and two prompts P1 (7 tokens) and P2 (3 tokens) admitted, the three
 //       with generate budgets of 4, 7 and 2 and top-2 logprobs, P2 with a logit bias that makes token 5 its best
@@ -553,6 +582,28 @@ TEST_F(CompactSessionTest, RefusesPlansBreakingCompactRules)
     EXPECT_EQ(driver.outcomes().at(2), rt::FinishReason::kCancelled);
     EXPECT_EQ(driver.outcomes().at(3), rt::FinishReason::kCancelled);
     EXPECT_EQ(session->residents(), (std::vector<rt::ResidentRef>{a}));
+}
+
+// Given a compact deployment whose engine emits the accept-layer hidden states, and a capture window the prompt fits
+// When a request is admitted with a hidden-state capture, and then without one
+// Then the capture is refused as an invalid argument with nothing seated, since no prompt chunk writes the window; the
+//      same request without the capture is admitted
+TEST_F(CompactSessionTest, RefusesAHiddenStateCapture)
+{
+    auto engine = makeCompactFake(makeCompactVanillaConfig());
+    engine->exposeAcceptHiddenStates();
+    auto runtime = makeRuntimeOver(std::move(engine));
+    auto session = openCompactSession(runtime);
+    int64_t const hiddenSize = makeCompactVanillaConfig()["hidden_size"].get<int64_t>();
+    rt::Tensor window({8, hiddenSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "captureWindow");
+    rt::HiddenCaptureTarget capture;
+    capture.window = &window;
+    capture.acceptLayer = 1;
+    rt::LLMGenerationRequest const request = makeTokenizedRequest({40, 41});
+
+    EXPECT_THROW(session->admitWithCapture(request, 1, nullptr, capture), std::invalid_argument);
+    EXPECT_TRUE(session->idle());
+    EXPECT_EQ(session->admit(request, 2).status, rt::AdmissionResult::Status::kAdmitted);
 }
 
 namespace
@@ -1016,33 +1067,15 @@ TEST_F(CompactContextReuseSessionTest, AResidentCancelledInARefusedStepEndsCance
     EXPECT_EQ(log.find("cannot be queued again"), std::string::npos) << log;
 }
 
-// Given a deployment whose engine admits phase 8 but whose attention head dim (80) no ragged paged prefill kernel
-//       covers, served by a RequestEngine under auto, and the same deployment under mixed
-// When the engines start, and the auto engine serves A
-// Then the auto engine resolves to prefillFirst without compact execution, with a reason naming the attention layers
-//      and their head dim, and serves A with the blocking path's output and no phase-8 forward; the mixed engine fails
-//      to start with a message carrying the same reason
-TEST_F(CompactSessionTest, LayersWithoutKernelsResolveAutoToPrefillFirstAndFailMixed)
-{
-    Json config = makeCompactVanillaConfig();
-    config["head_dim"] = 80;
-    expectAutoServesPrefillFirstAndMixedFails(config,
-        "no compact-execution kernels on SM" + std::to_string(getSMVersion())
-            + " for attention layers (layer 0: 4 query heads, 2 KV heads, head dim 80: ");
-}
-
-// Given a deployment whose layers all have compact-execution kernels on this GPU and whose engine admits phase 8, but
-//       whose builder_config does not record compact_execution: true, served by a RequestEngine under auto and under
+// Given a backend that reports a reason it cannot run compact steps, served by a RequestEngine under auto and under
 //       mixed
 // When the engines start, and the auto engine serves A
-// Then the auto engine resolves to prefillFirst without compact execution, with a reason saying the engine was not
-//      built for compact execution, and serves A with the blocking path's output and no phase-8 forward; the mixed
-//      engine fails to start with the same reason
-TEST_F(CompactSessionTest, AnEngineNotBuiltForCompactExecutionResolvesAutoToPrefillFirstAndFailsMixed)
+// Then the auto engine resolves to prefillFirst with that reason and serves A with the blocking path's output and no
+//      phase-8 forward; the mixed engine fails to start with the same reason
+TEST_F(CompactSessionTest, ABackendWithoutCompactStepsResolvesAutoToPrefillFirstAndFailsMixed)
 {
-    Json config = makeCompactVanillaConfig();
-    config["builder_config"].erase("compact_execution");
-    expectAutoServesPrefillFirstAndMixedFails(config, "the engine was not built for compact execution");
+    expectAutoServesPrefillFirstAndMixedFails(
+        makeCompactVanillaConfig(), "test backend: no kernel for mixed prefill/decode steps");
 }
 
 // Given a compact-capable deployment served by a RequestEngine with ifbSchedulingMode = singleCohort, and the same
@@ -1551,7 +1584,7 @@ TEST_F(CompactMropeMultimodalSessionTest, MediaTableWrittenOnceAndDecodeRowsKeep
 
 // Given deployments whose layers all have phase-8 kernels, each breaking one compact precondition (B = 1, vision
 //       encoder rows not of the hidden size, vision-bidirectional attention, audio encoder rows wider than the hidden
-//       size, deepstack layers the decoder does not take, a decode profile admitting phases up to 3 only, a dedicated
+//       size, deepstack layers the decoder does not take, a backend that runs no compact steps, a dedicated
 //       compact context that runs out of device memory after the media reservation was allocated), and one whose audio
 //       encoder rows are of the hidden size
 // When a session with the default SessionOptions opens on each, then a session allowing compact execution, and a
@@ -1580,8 +1613,9 @@ TEST_F(CompactMultimodalSessionTest, StaticPreconditionsRefuseCompactWithTheirRe
                 = std::make_unique<FakeVisionRunner>(artifacts.deployment.base.hiddenSize + widthDelta);
         };
     };
-    Adjust const decodeProfileUpToPhase3
-        = [](rt::ModelArtifacts&, HookedFakeEngine& engine) { engine.advertisePhase8Profile(kPhase3); };
+    Adjust const backendWithoutCompactSteps = [](rt::ModelArtifacts&, HookedFakeEngine& engine) {
+        engine.declareCompactSteps("test backend: no kernel for mixed prefill/decode steps");
+    };
     Json const media = makeCompactMediaConfig(false);
     Json singleRow = media;
     singleRow["builder_config"]["max_batch_size"] = 1;
@@ -1601,7 +1635,7 @@ TEST_F(CompactMultimodalSessionTest, StaticPreconditionsRefuseCompactWithTheirRe
         {media, audio(8), "audio encoder's output rows are not FP16 rows"},
         {media, audio(0), ""},
         {media, vision(0, 2), "vision encoder produces 2 deepstack feature layers but the decoder engine takes 0"},
-        {media, decodeProfileUpToPhase3, "the engine's decode profile does not admit compact execution"},
+        {media, backendWithoutCompactSteps, "test backend: no kernel for mixed prefill/decode steps"},
         {media, vision(0, 0, /*failContext=*/true),
             "the resources of compact execution could not be allocated: CUDA runtime error in cudaMalloc"},
     };

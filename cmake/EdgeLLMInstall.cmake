@@ -41,7 +41,6 @@ set(_edgellm_programs
     audio_build
     action_build
     action_inference
-    qwen3_tts_inference
     multistage_inference)
 foreach(_edgellm_program IN LISTS _edgellm_programs)
   if(TARGET ${_edgellm_program})

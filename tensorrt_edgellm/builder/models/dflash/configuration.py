@@ -70,7 +70,7 @@ def configure_base(config,
         raise ValueError("DFlash base requires a paired draft checkpoint")
     bundle = BundleConfig.from_pretrained(paired_draft_dir)
     draft = bundle.component_dict(contracts.Component.LLM)
-    resolve_dflash_contract(bundle.root, draft)
+    resolve_dflash_contract(getattr(bundle, "root", None) or {}, draft)
     dflash = dict(draft.get("dflash_config") or {})
     for key in ("target_layer_ids", "block_size", "mask_token_id",
                 "causal_head"):

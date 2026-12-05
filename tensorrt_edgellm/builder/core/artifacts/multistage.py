@@ -75,6 +75,37 @@ DEFAULT_GRAPH_COMPONENTS = frozenset({
     contracts.Component.AUDIO,
 })
 
+#: What a runner is told when a stage on another lane reads it: publish the reply
+#: as it grows.
+STREAMING_PUBLISH_CONFIG = {
+    "llm.backbone": {
+        "incremental": True
+    },
+}
+
+#: What a runner is told when it reads a stage on another lane: read the reply
+#: as it grows.
+STREAMING_READ_CONFIG = {
+    "qwen3_omni.talker": {
+        "incremental": True
+    },
+}
+
+#: What a vocoder is told under --streaming, on whatever lane: vocode a short
+#: first window.
+STREAMING_FIRST_WINDOW = {
+    "qwen3_omni.code2wav": {
+        "first_chunk_frames": 10
+    },
+}
+
+#: How far a streaming backbone may run past what a reader on another lane
+#: needs next, in tokens. Further ahead it takes the GPU from the talker and
+#: delays the first audio. The hold lasts as long as the talker reads the
+#: reply, so the text streams no faster than the talker reads it: about one
+#: token per codec frame.
+STREAMING_MAX_LEAD = {"llm.backbone": 2}
+
 
 def artifact_of(component: contracts.Component) -> str:
     """Config-root-relative directory holding one component's engine.
@@ -183,12 +214,14 @@ def _default_topology(
     return {"terminals": ["llm:text"], "stages": [stage]}
 
 
-def _topology_for(bundle, components, args) -> Optional[Dict[str, Any]]:
+def _configuration_for(bundle):
     from ...models import registry as model_registry
 
-    configuration = model_registry.configuration_module_for(
-        bundle.root_model_type)
-    hook = getattr(configuration, "multistage_topology", None)
+    return model_registry.configuration_module_for(bundle.root_model_type)
+
+
+def _topology_for(bundle, components, args) -> Optional[Dict[str, Any]]:
+    hook = getattr(_configuration_for(bundle), "multistage_topology", None)
     if hook is None:
         return _default_topology(components)
     return hook(bundle, components, args)
@@ -196,12 +229,10 @@ def _topology_for(bundle, components, args) -> Optional[Dict[str, Any]]:
 
 def speculative_text_graph(
         topology: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The backbone alone, with its text terminal, for a speculative build.
+    """The backbone alone, with its text terminal, for a speculative build of a family with no speech stages.
 
-    A speculative runtime allocates no hidden-state output, so nothing behind
-    the backbone can be fed; llm_inference cannot pair --specDecode with audio
-    output either. The empty ``spec_decode`` marks the deployment; the drafting
-    parameters come from the engine at run time.
+    The empty ``spec_decode`` marks the deployment; the drafting parameters
+    come from the engine at run time.
     """
     backbones = [
         stage for stage in topology.get("stages") or []
@@ -223,6 +254,36 @@ def speculative_text_graph(
         [f"{stage['id']}:{port['id']}" for port in stage["emits"]],
         "stages": [stage],
     }
+
+
+def speculative_graph(bundle, topology,
+                      spec_type: str) -> Optional[Dict[str, Any]]:
+    """The graph of a speculative build: the whole topology, its backbone marked speculative.
+
+    A family with speech stages lists in ``SPECULATIVE_BASE_FEEDS_TALKER`` the
+    ``--spec-type`` values whose base writes ``accept_hidden_states`` beside the
+    draft's ``hidden_states``; engines built with any other are refused, since
+    their talker would read nothing. A family without the list gets
+    ``speculative_text_graph``.
+    """
+    supported = getattr(_configuration_for(bundle),
+                        "SPECULATIVE_BASE_FEEDS_TALKER", None)
+    if supported is None:
+        return speculative_text_graph(topology)
+    if spec_type not in supported:
+        raise ValueError(
+            f"{bundle.root_model_type} engines built with --spec-type "
+            f"{spec_type} cannot serve its stage graph; speculative decoding "
+            "of an Omni model is supported only for qwen3_omni_next with "
+            "--spec-type mtp")
+    backbones = [
+        stage for stage in topology.get("stages") or []
+        if stage.get("runner") == "llm.backbone"
+    ]
+    if len(backbones) != 1:
+        return None
+    backbones[0].setdefault("config", {})["spec_decode"] = {}
+    return topology
 
 
 def _apply_runner_kinds(topology: Dict[str, Any]) -> None:
@@ -260,6 +321,86 @@ def _apply_batch_budget(topology: Dict[str, Any], args) -> None:
         return
     for stage in topology.get("stages") or []:
         stage.setdefault("max_batch", width)
+
+
+def _producer_of(edge: Dict[str, Any]) -> Optional[str]:
+    source = str(edge.get("from", ""))
+    return None if source.startswith("request:") else source.split(":", 1)[0]
+
+
+def _port_transports(stages: Iterable[Dict[str, Any]]) -> Dict[str, str]:
+    """Each port's transport, keyed ``<stageId>:<portId>``, with the loader's device_tensor default."""
+    return {
+        f"{stage.get('id')}:{port.get('id')}":
+        port.get("transport", "device_tensor")
+        for stage in stages
+        for port in stage.get("emits", [])
+    }
+
+
+def _apply_streaming(topology: Dict[str, Any], streaming: bool) -> None:
+    """Give each stage a lane past the producers whose chunk streams it reads, and have the stages that meet another lane stream.
+
+    Off unless ``--streaming``. A stage on its own lane overlaps the stages
+    feeding it. A graph with no backbone keeps one lane: there the vocoder's
+    first window, run beside the talker's next frames, reaches the caller later
+    than run between them. Only a chunk_stream can cross lanes, so a device
+    tensor does not move its reader to a later lane, and a graph whose stages
+    hand each other device tensors keeps one lane. A stage publishes
+    incrementally only when another lane reads it, and reads incrementally
+    only when it reads another lane: a lone backbone already streams its text
+    to the caller, and a talker with no backbone reads its request whole.
+    Every vocoder vocodes a short first window.
+    """
+    if not streaming:
+        return
+    stages = {stage["id"]: stage for stage in topology.get("stages") or []}
+    for stage in stages.values():
+        for key, value in STREAMING_FIRST_WINDOW.get(stage.get("runner"),
+                                                     {}).items():
+            stage.setdefault("config", {}).setdefault(key, value)
+    if not any(
+            stage.get("runner") in STREAMING_PUBLISH_CONFIG
+            for stage in stages.values()):
+        for stage in stages.values():
+            stage["stream_lane"] = 0
+        return
+    transports = _port_transports(stages.values())
+
+    lanes: Dict[str, int] = {}
+
+    def lane(stage_id: str) -> int:
+        if stage_id not in lanes:
+            reads = [(_producer_of(edge), edge.get("from"))
+                     for edge in stages[stage_id].get("inputs", [])]
+            lanes[stage_id] = max(
+                (lane(producer) +
+                 int(transports.get(source) == "chunk_stream")
+                 for producer, source in reads if producer in stages),
+                default=0)
+        return lanes[stage_id]
+
+    for stage_id, stage in stages.items():
+        stage["stream_lane"] = lane(stage_id)
+    publishers, readers = set(), set()
+    for stage_id, stage in stages.items():
+        for edge in stage.get("inputs", []):
+            producer = _producer_of(edge)
+            if producer not in stages or lanes[producer] == stage[
+                    "stream_lane"]:
+                continue
+            publishers.add(producer)
+            readers.add(stage_id)
+            lead = STREAMING_MAX_LEAD.get(stages[producer].get("runner"))
+            if lead is not None:
+                stages[producer]["max_lead"] = lead
+    for table, chosen in ((STREAMING_PUBLISH_CONFIG, publishers),
+                          (STREAMING_READ_CONFIG, readers)):
+        for stage_id in chosen:
+            stage = stages[stage_id]
+            config = stage.setdefault("config", {})
+            for key, value in table.get(stage.get("runner"), {}).items():
+                config.setdefault(key, value)
 
 
 def _validate(topology: Dict[str, Any]) -> List[str]:
@@ -402,18 +543,18 @@ def write_multistage_config(bundle,
     A build with fewer components than ``--components all`` keeps an existing
     config, which may describe components this run did not rebuild, and only
     lowers its budgets to the engines; see ``_fit_kept_graph``. A speculative
-    build gets the text-only graph of ``speculative_text_graph``.
+    build gets the graph of ``speculative_graph``.
     """
     path = os.path.join(args.engine_dir, CONFIG_NAME)
     if not _covers_default(bundle, components) and os.path.exists(path):
         return _fit_kept_graph(path, args.engine_dir)
     topology = _topology_for(bundle, components, args)
     if topology is not None and speculative:
-        topology = speculative_text_graph(topology)
+        topology = speculative_graph(bundle, topology, args.spec_type)
         if topology is None:
             logger.info(
-                "No %s: a speculative build serves text from one backbone "
-                "and this topology has none", CONFIG_NAME)
+                "No %s: a speculative build drafts on one backbone and "
+                "this topology has none", CONFIG_NAME)
     if topology is None:
         drop_stale_config(bundle, components, args)
         return None
@@ -421,6 +562,7 @@ def write_multistage_config(bundle,
     _apply_runner_kinds(topology)
     _apply_sequence_budget(topology, args)
     _apply_batch_budget(topology, args)
+    _apply_streaming(topology, getattr(args, "streaming", False))
     problems = _validate(topology)
     if problems:
         logger.warning("Not writing %s: %s", CONFIG_NAME, "; ".join(problems))
@@ -449,6 +591,29 @@ BACKBONE_DIRS = (".", "thinker", "llm")
 ENCODER_PARENTS = (".", "multimodal")
 
 
+def _engine_paths(component: contracts.Component,
+                  engine_dir: str) -> List[str]:
+    """Where the recipes put *component*'s engine, relative to *engine_dir*, in the order tried."""
+    spec = contracts.component_spec(component)
+    names = [spec.engine_filename]
+    if spec.supports_spec_role:
+        names.append(
+            os.path.basename(
+                spec.output_path(engine_dir, contracts.SpecRole.BASE)))
+    if component == contracts.Component.LLM:
+        directories = BACKBONE_DIRS
+    elif component in (contracts.Component.AUDIO, contracts.Component.VISUAL):
+        directories = tuple(
+            os.path.join(parent, spec.engine_subdir)
+            for parent in ENCODER_PARENTS)
+    else:
+        directories = (spec.engine_subdir or ".", )
+    return [
+        os.path.normpath(os.path.join(directory, name))
+        for directory in directories for name in names
+    ]
+
+
 def locate_engines(bundle, engine_dir: str) -> Dict[contracts.Component, str]:
     """Each checkpoint component with an engine under *engine_dir*, and where.
 
@@ -457,26 +622,9 @@ def locate_engines(bundle, engine_dir: str) -> Dict[contracts.Component, str]:
     """
     located: Dict[contracts.Component, str] = {}
     for component in bundle.components:
-        spec = contracts.component_spec(component)
-        names = [spec.engine_filename]
-        if spec.supports_spec_role:
-            names.append(
-                os.path.basename(
-                    spec.output_path(engine_dir, contracts.SpecRole.BASE)))
-        if component == contracts.Component.LLM:
-            candidates = BACKBONE_DIRS
-        elif component in (contracts.Component.AUDIO,
-                           contracts.Component.VISUAL):
-            candidates = tuple(
-                os.path.normpath(os.path.join(parent, spec.engine_subdir))
-                for parent in ENCODER_PARENTS)
-        else:
-            candidates = (spec.engine_subdir or ".", )
-        for candidate in candidates:
-            if any(
-                    os.path.isfile(os.path.join(engine_dir, candidate, name))
-                    for name in names):
-                located[component] = candidate
+        for path in _engine_paths(component, engine_dir):
+            if os.path.isfile(os.path.join(engine_dir, path)):
+                located[component] = os.path.dirname(path) or "."
                 break
     return located
 
@@ -520,6 +668,15 @@ def _builder_config(engine_dir: str, artifact: str) -> Dict[str, Any]:
             with open(path, encoding="utf-8") as handle:
                 return json.load(handle).get("builder_config") or {}
     return {}
+
+
+def _spec_decode_type(engine_dir: str, artifact: str) -> str:
+    """The ``--spec-type`` the speculative base engine in *artifact* was built for."""
+    path = os.path.join(engine_dir, artifact, "base_config.json")
+    if not os.path.isfile(path):
+        return "none"
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle).get("spec_decode_type", "none")
 
 
 def _engine_width(engine_dir: str, stage: Dict[str, Any],
@@ -570,19 +727,35 @@ def _apply_engine_budgets(topology: Dict[str, Any], engine_dir: str) -> None:
             stage.setdefault("max_batch", width)
 
 
-def write_graph_for_engines(bundle, engine_dir: str) -> Optional[str]:
+def write_graph_for_engines(bundle,
+                            engine_dir: str,
+                            streaming: bool = False) -> Optional[str]:
     """Write ``multistage_config.json`` for engines another builder produced.
 
     ``tensorrt-edgellm-export`` and the C++ builders write no graph. The topology
     follows from the checkpoint as it does for a build here; each engine is
     looked for where the documented recipes put it, and its own builder config
-    supplies the budgets. Returns None, after logging why, when the engines form
-    no graph.
+    supplies the budgets. ``streaming`` gives the graph the form ``--streaming``
+    gives a build's. A component ``--components all`` builds whose engine is
+    not found is left out, with a warning naming the paths tried. Returns None,
+    after logging why, when the engines form no graph.
     """
     located = locate_engines(bundle, engine_dir)
     if not located:
         raise ValueError(f"no {bundle.root_model_type} engine under "
                          f"{engine_dir}")
+    expected = contracts.resolve_components(bundle.root_model_type, ("all", ),
+                                            bundle.components)
+    absent = sorted(
+        (component for component in expected if component not in located),
+        key=lambda component: component.value)
+    if absent:
+        logger.warning(
+            "No engine under %s for %s. The graph is written without them "
+            "and without any stage that needs them.", engine_dir,
+            "; ".join(f"{component.value} (looked for "
+                      f"{', '.join(_engine_paths(component, engine_dir))})"
+                      for component in absent))
     components = tuple(located)
     topology = _topology_for(bundle, components, None)
     backbone = located.get(contracts.Component.LLM)
@@ -593,12 +766,14 @@ def write_graph_for_engines(bundle, engine_dir: str) -> Optional[str]:
                 contracts.component_spec(contracts.Component.LLM).output_path(
                     engine_dir, contracts.SpecRole.BASE))))
     if topology is not None and speculative:
-        topology = speculative_text_graph(topology)
+        topology = speculative_graph(bundle, topology,
+                                     _spec_decode_type(engine_dir, backbone))
     if topology is None:
         return None
     _relocate(topology, located)
     _apply_runner_kinds(topology)
     _apply_engine_budgets(topology, engine_dir)
+    _apply_streaming(topology, streaming)
     problems = _validate(topology)
     if problems:
         logger.warning("Not writing %s: %s", CONFIG_NAME, "; ".join(problems))

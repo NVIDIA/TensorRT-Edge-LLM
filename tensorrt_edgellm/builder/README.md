@@ -143,15 +143,22 @@ Any other build whose components are an `llm` and its encoders gets one
 
 `--graph-only` writes the graph for engines already in `--engine-dir`, such as
 those from `tensorrt-edgellm-export` and the C++ builders, and builds nothing.
+Add `--streaming` to a build or to `--graph-only` for a graph that streams
+speech. A graph with no backbone, such as a Qwen3-TTS graph, keeps one lane and
+only shortens its first vocoder window. A graph whose stages hand each other
+device tensors, such as a `minimax_h3` graph, keeps one lane, since only a
+`chunk_stream` edge can cross lanes.
 
 No graph is written for tensor parallelism, a `qwen3_omni_moe`
 build without the `llm` component, or a build with a component that no stage
 runs, such as an action expert; the builder logs the reason. A `--spec-type`
-build gets a text-only graph of its backbone. A build with fewer components
+build gets a text-only graph of its backbone; the builder refuses `--spec-type`
+for `qwen3_omni_moe`. A build with fewer components
 than `--components all` writes a graph only into a directory without one.
 Where a graph exists, such a build keeps the graph's stages and lowers any
 `max_batch` or `max_seq` that exceeds what the engines in `--engine-dir` were
-built for. To widen a stage, run a full build or `--graph-only`. See the
+built for. To widen a stage, or to add or drop `--streaming`, run a full build
+or `--graph-only`. See the
 [multi-stage graph guide](../../docs/source/developer_guide/software-design/multi-stage-graph.md).
 
 ## Weight Placement

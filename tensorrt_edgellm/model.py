@@ -45,7 +45,8 @@ from .config import (_EAGLE_CANDIDATE_HEAD_KEY_PREFIXES,
                      make_lilicorr_draft_config, make_mtp_draft_config,
                      module_quant_group_size, module_quant_type)
 from .dflash import (DFlashVersion, dense_last_layer_modules,
-                     resolve_dflash_contract)
+                     load_raw_config_json, resolve_dflash_contract,
+                     resolve_dflash_hc_tap_mode)
 
 __all__ = [
     "AutoModel", "load_model_config", "register_attention_scale_default",
@@ -464,6 +465,10 @@ class AutoModel:
                     config.dflash2_is_causal = contract.is_causal
                     config.dflash2_conv_kernel_size = contract.conv_kernel_size
                     config.dflash2_conv_group_size = contract.conv_group_size
+                    config.dflash_hc_tap_mode = resolve_dflash_hc_tap_mode(
+                        load_raw_config_json(model_dir) or {
+                            "model_type": config.model_type,
+                        }, load_raw_config_json(dflash_draft_dir))
                     if contract.is_lilicorr:
                         _require_unscaled_lilicorr_embedding(config)
                         config.dflash_projector_type = contract.projector_type

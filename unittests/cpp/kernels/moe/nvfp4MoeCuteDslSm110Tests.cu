@@ -15,95 +15,13 @@
  * limitations under the License.
  */
 
+#include "cuteDslLaunchCapture.h"
+
 #include <cuda_runtime.h>
 
 #if defined(EDGELLM_TEST_WRAP_CUTEDSL_LAUNCH) && CUDART_VERSION >= 12080
-
-#include <utility>
-#include <vector>
-
-namespace
-{
-
-struct LaunchConfigSnapshot
-{
-    dim3 gridDim;
-    dim3 blockDim;
-    size_t dynamicSmemBytes;
-    std::vector<cudaLaunchAttribute> attrs;
-};
-
-thread_local bool gCaptureLaunchConfigs{false};
-thread_local std::vector<LaunchConfigSnapshot> gLaunchConfigs;
-
-void beginLaunchConfigCapture()
-{
-    gLaunchConfigs.clear();
-    gCaptureLaunchConfigs = true;
-}
-
-std::vector<LaunchConfigSnapshot> endLaunchConfigCapture()
-{
-    gCaptureLaunchConfigs = false;
-    std::vector<LaunchConfigSnapshot> result = std::move(gLaunchConfigs);
-    gLaunchConfigs.clear();
-    return result;
-}
-
-void captureLaunchConfig(cudaLaunchConfig_t const* config)
-{
-    if (!gCaptureLaunchConfigs)
-    {
-        return;
-    }
-
-    LaunchConfigSnapshot snapshot{config->gridDim, config->blockDim, config->dynamicSmemBytes, {}};
-    snapshot.attrs.assign(config->attrs, config->attrs + config->numAttrs);
-    gLaunchConfigs.emplace_back(std::move(snapshot));
-}
-
-class ScopedLaunchConfigCapture
-{
-public:
-    ScopedLaunchConfigCapture()
-    {
-        beginLaunchConfigCapture();
-    }
-
-    ScopedLaunchConfigCapture(ScopedLaunchConfigCapture const&) = delete;
-    ScopedLaunchConfigCapture& operator=(ScopedLaunchConfigCapture const&) = delete;
-
-    ~ScopedLaunchConfigCapture()
-    {
-        if (mActive)
-        {
-            (void) endLaunchConfigCapture();
-        }
-    }
-
-    std::vector<LaunchConfigSnapshot> finish()
-    {
-        mActive = false;
-        return endLaunchConfigCapture();
-    }
-
-private:
-    bool mActive{true};
-};
-
-} // namespace
-
-extern "C" cudaError_t __real__cudaLaunchKernelEx(
-    cudaLaunchConfig_t const* config, cudaKernel_t kernel, void** kernelParams);
-
-extern "C" cudaError_t __wrap__cudaLaunchKernelEx(
-    cudaLaunchConfig_t const* config, cudaKernel_t kernel, void** kernelParams)
-{
-    captureLaunchConfig(config);
-    return __real__cudaLaunchKernelEx(config, kernel, kernelParams);
-}
-
-#endif // defined(EDGELLM_TEST_WRAP_CUTEDSL_LAUNCH) && CUDART_VERSION >= 12080
+using namespace cutedsl_launch_capture;
+#endif
 
 #ifdef CUTE_DSL_NVFP4_MOE_ENABLED
 
@@ -111,20 +29,25 @@ extern "C" cudaError_t __wrap__cudaLaunchKernelEx(
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
+#include <fstream>
 #include <gtest/gtest.h>
 #ifdef ENABLE_NVTX_PROFILING
 #include <nvtx3.hpp>
 #endif
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "common/cudaUtils.h"
+#include "common/logger.h"
 #include "common/tensor.h"
+#include "kernels/moe/moeAlignSumKernels.h"
 #include "kernels/moe/nvfp4_cutedsl/cuteDslNvfp4MoeSm110Runner.h"
 #include "testUtils.h"
 
@@ -405,6 +328,7 @@ struct MoeCase
     int32_t activationType;
     int32_t numExperts;
     uint64_t seed;
+    int32_t topK{kTopK};
 };
 
 struct CaseData
@@ -452,10 +376,10 @@ CaseData buildCase(MoeCase const& cfg)
         c.inputGlobalScale.assign(E, inputFloor);
     }
 
-    // Routing: each token gets kTopK distinct experts (random permutation),
+    // Routing: each token gets cfg.topK distinct experts (random permutation),
     // uniform-random scores that are renormalized to sum=1 per token.
-    c.topkIds.resize(static_cast<size_t>(cfg.numTokens) * kTopK);
-    c.topkWeights.resize(static_cast<size_t>(cfg.numTokens) * kTopK);
+    c.topkIds.resize(static_cast<size_t>(cfg.numTokens) * cfg.topK);
+    c.topkWeights.resize(static_cast<size_t>(cfg.numTokens) * cfg.topK);
     {
         std::vector<int32_t> pool(E);
         for (int32_t i = 0; i < E; ++i)
@@ -467,16 +391,16 @@ CaseData buildCase(MoeCase const& cfg)
         {
             std::shuffle(pool.begin(), pool.end(), rng);
             float wSum = 0.0f;
-            for (int32_t k = 0; k < kTopK; ++k)
+            for (int32_t k = 0; k < cfg.topK; ++k)
             {
-                c.topkIds[static_cast<size_t>(t) * kTopK + k] = pool[k];
+                c.topkIds[static_cast<size_t>(t) * cfg.topK + k] = pool[k];
                 float const w = wDist(rng);
-                c.topkWeights[static_cast<size_t>(t) * kTopK + k] = w;
+                c.topkWeights[static_cast<size_t>(t) * cfg.topK + k] = w;
                 wSum += w;
             }
-            for (int32_t k = 0; k < kTopK; ++k)
+            for (int32_t k = 0; k < cfg.topK; ++k)
             {
-                c.topkWeights[static_cast<size_t>(t) * kTopK + k] /= wSum;
+                c.topkWeights[static_cast<size_t>(t) * cfg.topK + k] /= wSum;
             }
         }
     }
@@ -520,10 +444,10 @@ std::vector<float> computeReference(CaseData const& c)
 
     for (int32_t t = 0; t < T; ++t)
     {
-        for (int32_t slot = 0; slot < kTopK; ++slot)
+        for (int32_t slot = 0; slot < c.config.topK; ++slot)
         {
-            int32_t const expert = c.topkIds[static_cast<size_t>(t) * kTopK + slot];
-            float const routerWeight = c.topkWeights[static_cast<size_t>(t) * kTopK + slot];
+            int32_t const expert = c.topkIds[static_cast<size_t>(t) * c.config.topK + slot];
+            float const routerWeight = c.topkWeights[static_cast<size_t>(t) * c.config.topK + slot];
             if (routerWeight == 0.0f)
             {
                 continue;
@@ -601,11 +525,13 @@ struct RunResult
     std::vector<float> outputFp32;        // [T*H]
     std::vector<uint16_t> outputPrefixGuardFp16Bits;
     std::vector<uint16_t> outputSuffixGuardFp16Bits;
+    float medianMilliseconds{};
 };
 
 enum class ExecutionMode
 {
     kEager,
+    kRepeatEager,
     kCudaGraph,
 };
 
@@ -625,8 +551,9 @@ RunResult readOutput(int32_t status, void const* deviceOutput, size_t numElement
     return {status, std::move(hostFp16Bits), std::move(hostFp32)};
 }
 
-RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode = ExecutionMode::kEager,
-    char const* nvtxLabel = nullptr)
+template <Nvfp4MoeReduction Reduction>
+RunResult runCaseWithReduction(
+    CaseData const& c, bool enablePdl, ExecutionMode mode, char const* nvtxLabel, int32_t timedIterations)
 {
     using rt::Coords;
     using rt::DeviceType;
@@ -642,8 +569,8 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
 
     // Allocate GPU buffers and upload.
     rt::Tensor hidden({T, H}, DeviceType::kGPU, trt_edgellm::DataType::kHALF);
-    rt::Tensor topkIds({T, kTopK}, DeviceType::kGPU, trt_edgellm::DataType::kINT32);
-    rt::Tensor topkWeights({T, kTopK}, DeviceType::kGPU, trt_edgellm::DataType::kFLOAT);
+    rt::Tensor topkIds({T, c.config.topK}, DeviceType::kGPU, trt_edgellm::DataType::kINT32);
+    rt::Tensor topkWeights({T, c.config.topK}, DeviceType::kGPU, trt_edgellm::DataType::kFLOAT);
     rt::Tensor fc1Q({E, n1, H / 2}, DeviceType::kGPU, trt_edgellm::DataType::kINT8);
     rt::Tensor fc2Q({E, H, I / 2}, DeviceType::kGPU, trt_edgellm::DataType::kINT8);
 
@@ -693,7 +620,8 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
         (outputPrefixElements + outputElements + outputSuffixElements) * sizeof(__half)));
 
     // Allocate runner workspace.
-    size_t const workspaceBytes = CuteDslNvfp4MoeSm110Runner::getWorkspaceSize(T, T * kTopK, E, kTopK, H, I);
+    size_t const workspaceBytes
+        = CuteDslNvfp4MoeSm110Runner::getWorkspaceSize(T, T * c.config.topK, E, c.config.topK, H, I);
     EXPECT_GT(workspaceBytes, 0u);
     void* workspace = nullptr;
     CUDA_CHECK(cudaMalloc(&workspace, workspaceBytes));
@@ -702,7 +630,7 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
     CuteDslNvfp4MoeSm110Params params{};
     params.numTokens = T;
     params.numExperts = E;
-    params.topK = kTopK;
+    params.topK = c.config.topK;
     params.hiddenSize = H;
     params.moeInterSize = I;
     params.hiddenStates = hidden.rawPointer();
@@ -736,10 +664,48 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
                 outputSuffixElements * sizeof(__half), cudaMemcpyDeviceToHost));
         return result;
     };
-    if (mode == ExecutionMode::kEager)
+    auto timeLaunch = [&](auto&& launch) {
+        cudaEvent_t start{}, stop{};
+        CUDA_CHECK(cudaEventCreate(&start));
+        CUDA_CHECK(cudaEventCreate(&stop));
+        auto eventGuard = Defer([&] {
+            cudaEventDestroy(start);
+            cudaEventDestroy(stop);
+        });
+        for (int32_t i = 0; i < 5; ++i)
+        {
+            launch();
+        }
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        auto const reference = readWithGuards(0);
+        std::vector<float> samples;
+        for (int32_t round = 0; round < 7; ++round)
+        {
+            CUDA_CHECK(cudaEventRecord(start, stream));
+            for (int32_t i = 0; i < timedIterations; ++i)
+            {
+                launch();
+            }
+            CUDA_CHECK(cudaEventRecord(stop, stream));
+            CUDA_CHECK(cudaEventSynchronize(stop));
+            float ms{};
+            CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
+            samples.push_back(ms / timedIterations);
+            auto const observed = readWithGuards(0);
+            if constexpr (Reduction != Nvfp4MoeReduction::kAtomicFp16)
+            {
+                EXPECT_EQ(observed.outputFp16Bits, reference.outputFp16Bits);
+            }
+            LOG_INFO("MOE_SAMPLE,%d,%d,%d,%d,%g", T, static_cast<int32_t>(mode), static_cast<int32_t>(Reduction), round,
+                samples.back());
+        }
+        std::sort(samples.begin(), samples.end());
+        return samples[samples.size() / 2];
+    };
+    if (mode != ExecutionMode::kCudaGraph)
     {
         auto launchAndRead = [&]() {
-            int32_t const ret = runner.run(params, workspace, stream);
+            int32_t const ret = runner.run<Reduction>(params, workspace, stream);
             CUDA_CHECK(cudaStreamSynchronize(stream));
             return readWithGuards(ret);
         };
@@ -752,18 +718,41 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
 #else
         (void) nvtxLabel;
 #endif
-        return launchAndRead();
+        RunResult result = launchAndRead();
+        if (result.status != 0)
+        {
+            return result;
+        }
+        if (mode == ExecutionMode::kRepeatEager)
+        {
+            for (int32_t i = 1; i < kGraphReplayCount; ++i)
+            {
+                CUDA_CHECK(cudaMemsetAsync(workspace, kOutputPoisonByte, workspaceBytes, stream));
+                CUDA_CHECK(cudaMemsetAsync(outputPtr, kOutputPoisonByte, outputElements * sizeof(__half), stream));
+                EXPECT_EQ(launchAndRead().outputFp16Bits, result.outputFp16Bits);
+            }
+        }
+        if (timedIterations > 0)
+        {
+            result.medianMilliseconds = timeLaunch([&] {
+                if (runner.run<Reduction>(params, workspace, stream) != 0)
+                {
+                    throw std::runtime_error("MoE benchmark launch failed");
+                }
+            });
+        }
+        return result;
     }
 
     // First-use module loading and cached device queries are not part of the capturable launch path.
-    if (!CuteDslNvfp4MoeSm110Runner::ensureKernelModules(params, stream))
+    if (!CuteDslNvfp4MoeSm110Runner::ensureKernelModules<Reduction>(params, stream))
     {
         return {-1, {}, {}, {}, {}};
     }
     (void) getSMVersion();
     (void) getDeviceMultiProcessorCount();
 
-    int32_t ret = runner.run(params, workspace, stream);
+    int32_t ret = runner.run<Reduction>(params, workspace, stream);
     CUDA_CHECK(cudaStreamSynchronize(stream));
     if (ret != 0)
     {
@@ -772,7 +761,7 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
 
     cudaGraph_t graph{};
     CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
-    ret = runner.run(params, workspace, stream);
+    ret = runner.run<Reduction>(params, workspace, stream);
     CUDA_CHECK(cudaStreamEndCapture(stream, &graph));
     auto graphGuard = Defer([&] {
         if (graph != nullptr)
@@ -794,6 +783,13 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
         }
     });
 
+    if (timedIterations > 0)
+    {
+        float const ms = timeLaunch([&] { CUDA_CHECK(cudaGraphLaunch(graphExec, stream)); });
+        RunResult result = readWithGuards(0);
+        result.medianMilliseconds = ms;
+        return result;
+    }
     RunResult firstReplay{};
     size_t const outputBytes = outputElements * sizeof(__half);
     for (int32_t replay = 0; replay < kGraphReplayCount; ++replay)
@@ -817,6 +813,25 @@ RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode 
         }
     }
     return firstReplay;
+}
+
+RunResult runCase(CaseData const& c, bool enablePdl = false, ExecutionMode mode = ExecutionMode::kEager,
+    char const* nvtxLabel = nullptr, Nvfp4MoeReduction reduction = Nvfp4MoeReduction::kOrderedFp32,
+    int32_t timedIterations = 0)
+{
+    using RunCase = RunResult (*)(CaseData const&, bool, ExecutionMode, char const*, int32_t);
+    RunCase run = nullptr;
+    switch (reduction)
+    {
+    case Nvfp4MoeReduction::kAtomicFp16: run = runCaseWithReduction<Nvfp4MoeReduction::kAtomicFp16>; break;
+    case Nvfp4MoeReduction::kOrderedFp16: run = runCaseWithReduction<Nvfp4MoeReduction::kOrderedFp16>; break;
+    case Nvfp4MoeReduction::kOrderedFp32: run = runCaseWithReduction<Nvfp4MoeReduction::kOrderedFp32>; break;
+    }
+    if (run == nullptr)
+    {
+        throw std::invalid_argument("Unknown MoE reduction policy");
+    }
+    return run(c, enablePdl, mode, nvtxLabel, timedIterations);
 }
 
 // ---------------------------------------------------------------------------
@@ -876,8 +891,8 @@ void expectReferenceMatch(RunResult const& result, std::vector<float> const& ref
     ASSERT_EQ(result.status, 0) << mode << " runner returned non-zero status for " << cfg.name;
     ASSERT_EQ(result.outputFp32.size(), ref.size());
     Summary const s = summarize(result.outputFp32, ref, cfg.numTokens, cfg.hiddenSize);
-    std::cout << "[" << cfg.name << "][" << mode << "] median_cos=" << s.medianCosine << " mag_ratio=" << s.magRatio
-              << " max_abs=" << s.maxAbs << std::endl;
+    LOG_INFO(
+        "[%s][%s] median_cos=%g mag_ratio=%g max_abs=%g", cfg.name.c_str(), mode, s.medianCosine, s.magRatio, s.maxAbs);
     EXPECT_GE(s.medianCosine, kMinCosine)
         << mode << " median cosine " << s.medianCosine << " below threshold " << kMinCosine << " for " << cfg.name;
     EXPECT_GE(s.magRatio, kMinMagRatio) << mode << " magnitude ratio below band [" << kMinMagRatio << ", "
@@ -981,13 +996,6 @@ void expectOutputWasClearedAndGuardsIntact(RunResult const& result, MoeCase cons
 }
 
 #if defined(EDGELLM_TEST_WRAP_CUTEDSL_LAUNCH) && CUDART_VERSION >= 12080
-
-cudaLaunchAttribute const* findLaunchAttribute(LaunchConfigSnapshot const& config, cudaLaunchAttributeID const id)
-{
-    auto const it = std::find_if(
-        config.attrs.begin(), config.attrs.end(), [id](cudaLaunchAttribute const& attr) { return attr.id == id; });
-    return it == config.attrs.end() ? nullptr : &*it;
-}
 
 void expectSameNonPdlLaunchConfiguration(LaunchConfigSnapshot const& pdlOff, LaunchConfigSnapshot const& pdlOn)
 {
@@ -1132,14 +1140,178 @@ TEST(CuteDslNvfp4MoeSm110Test, accuracy)
         ASSERT_EQ(result.outputFp32.size(), ref.size());
 
         Summary const s = summarize(result.outputFp32, ref, cfg.numTokens, cfg.hiddenSize);
-        std::cout << "[" << cfg.name << "] median_cos=" << s.medianCosine << " mag_ratio=" << s.magRatio
-                  << " max_abs=" << s.maxAbs << std::endl;
+        LOG_INFO("[%s] median_cos=%g mag_ratio=%g max_abs=%g", cfg.name.c_str(), s.medianCosine, s.magRatio, s.maxAbs);
         EXPECT_GE(s.medianCosine, kMinCosine)
             << "median cosine " << s.medianCosine << " below threshold " << kMinCosine << " for " << cfg.name;
         EXPECT_GE(s.magRatio, kMinMagRatio)
             << "magnitude ratio below band [" << kMinMagRatio << ", " << kMaxMagRatio << "] for " << cfg.name;
         EXPECT_LE(s.magRatio, kMaxMagRatio)
             << "magnitude ratio above band [" << kMinMagRatio << ", " << kMaxMagRatio << "] for " << cfg.name;
+    }
+}
+
+TEST(CuteDslNvfp4MoeSm110Test, orderedReductionPreservesPrecisionAndSlotOrder)
+{
+    // Given cancellation-sensitive FP16 partials with distinct channel values, odd widths, and misaligned pointers.
+    // When both accumulation modes reduce one, three, eight, thirty-one, and thirty-two routed slots.
+    // Then every output bit matches the ascending-slot reference without writing outside the output.
+    cudaStream_t stream{};
+    CUDA_CHECK(cudaStreamCreate(&stream));
+    auto streamGuard = Defer([&] { cudaStreamDestroy(stream); });
+    constexpr int32_t kTokens = 3;
+    std::array<float, 8> const values{2048.0f, 1.0f, -2048.0f, 0.5f, -0.25f, 0.125f, 0.0f, -0.125f};
+    for (int32_t const hidden : {256, 257, 258, 2816})
+    {
+        for (int32_t const topK : {1, 3, 8, 31, 32})
+        {
+            int64_t const partialCount = kTokens * topK * hidden;
+            rt::Tensor hostPartials({partialCount}, rt::DeviceType::kCPU, DataType::kHALF);
+            auto* const partials = hostPartials.dataPointer<__half>();
+            for (int32_t t = 0; t < kTokens; ++t)
+            {
+                for (int32_t slot = 0; slot < topK; ++slot)
+                {
+                    for (int32_t h = 0; h < hidden; ++h)
+                    {
+                        float const lane = h == 0 ? 0.0f : static_cast<float>(h) / 1024.0f;
+                        float const value = topK == 1
+                            ? lane
+                            : values[slot % values.size()] * (t + 1) * (h % 2 == 0 ? 1.0f : -1.0f)
+                                + (slot == topK - 1 ? lane : 0.0f);
+                        partials[(t * topK + slot) * hidden + h] = __float2half_rn(value);
+                    }
+                }
+            }
+            for (int32_t const inputOffset : {0, 1})
+            {
+                for (int32_t const outputOffset : {0, 1})
+                {
+                    SCOPED_TRACE(::testing::Message() << "H=" << hidden << " K=" << topK << " inputOffset="
+                                                      << inputOffset << " outputOffset=" << outputOffset);
+                    rt::Tensor devicePartials({partialCount + inputOffset}, rt::DeviceType::kGPU, DataType::kHALF);
+                    rt::Tensor output({kTokens * hidden + outputOffset + 1}, rt::DeviceType::kGPU, DataType::kHALF);
+                    auto* inputPointer = devicePartials.dataPointer<__half>() + inputOffset;
+                    auto* outputPointer = output.dataPointer<__half>() + outputOffset;
+                    CUDA_CHECK(cudaMemcpyAsync(
+                        inputPointer, partials, hostPartials.getMemoryCapacity(), cudaMemcpyHostToDevice, stream));
+                    for (bool const fp32 : {false, true})
+                    {
+                        std::vector<uint16_t> expected(kTokens * hidden + outputOffset + 1, 0xa5a5);
+                        for (int32_t t = 0; t < kTokens; ++t)
+                        {
+                            for (int32_t h = 0; h < hidden; ++h)
+                            {
+                                float sum = 0.0f;
+                                for (int32_t slot = 0; slot < topK; ++slot)
+                                {
+                                    sum += __half2float(partials[(t * topK + slot) * hidden + h]);
+                                    if (!fp32)
+                                    {
+                                        sum = __half2float(__float2half_rn(sum));
+                                    }
+                                }
+                                __half const result = __float2half_rn(sum);
+                                std::memcpy(&expected[outputOffset + t * hidden + h], &result, sizeof(result));
+                            }
+                        }
+                        CUDA_CHECK(
+                            cudaMemsetAsync(output.rawPointer(), 0xa5, expected.size() * sizeof(__half), stream));
+                        if (fp32)
+                        {
+                            kernel::launchSumRoutedPartials<true>(
+                                inputPointer, outputPointer, kTokens, hidden, topK, stream);
+                        }
+                        else
+                        {
+                            kernel::launchSumRoutedPartials<false>(
+                                inputPointer, outputPointer, kTokens, hidden, topK, stream);
+                        }
+                        CUDA_CHECK(cudaStreamSynchronize(stream));
+                        EXPECT_EQ(readOutput(0, output.rawPointer(), expected.size()).outputFp16Bits, expected);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(CuteDslNvfp4MoeSm110Test, multiRouteOutputsAreBitwiseRepeatable)
+{
+    // Given fixed weights and identical inputs with all routed experts contributing.
+    // When prefill/decode repeats eagerly and through CUDA graphs, with PDL on/off.
+    // Then FP16 and FP32 ordered accumulation each remain bit-identical and pass the numerical gates.
+    if (!checkRequirements())
+    {
+        GTEST_SKIP() << "Requires an SM100/101/103/110 NVFP4 MoE artifact";
+    }
+    auto cases = defaultCases();
+    cases.push_back({"decode_e512_k32", 1, 256, 128, kActGeGLU, 512, 177, 32});
+    cases.push_back({"prefill_e512_k32", 8, 256, 128, kActGeGLU, 512, 178, 32});
+    cases.push_back({"decode_k1", 1, 256, 128, kActReLU2, 128, 179, 1});
+    cases.push_back({"gemma4_decode", 1, 2816, 704, kActGeGLU, 128, 180});
+    cases.push_back({"gemma4_verify", 4, 2816, 704, kActGeGLU, 128, 181});
+    for (auto const& cfg : cases)
+    {
+        SCOPED_TRACE(cfg.name);
+        CaseData const c = buildCase(cfg);
+        auto const ref = computeReference(c);
+        for (auto const reduction : {Nvfp4MoeReduction::kOrderedFp16, Nvfp4MoeReduction::kOrderedFp32})
+        {
+            auto const first = runCase(c, false, ExecutionMode::kRepeatEager, nullptr, reduction);
+            expectReferenceMatch(first, ref, cfg, "ordered");
+            if (char const* directory = std::getenv("NVFP4_MOE_TEST_OUTPUT_DIR"))
+            {
+                std::ofstream output(std::string(directory) + "/" + cfg.name + "_"
+                        + std::to_string(static_cast<int32_t>(reduction)) + ".bin",
+                    std::ios::binary);
+                output.write(reinterpret_cast<char const*>(first.outputFp16Bits.data()),
+                    first.outputFp16Bits.size() * sizeof(uint16_t));
+                if (!output)
+                {
+                    throw std::runtime_error("Could not write repeatability evidence");
+                }
+            }
+            for (bool const pdl : {false, true})
+            {
+                for (auto const mode : {ExecutionMode::kRepeatEager, ExecutionMode::kCudaGraph})
+                {
+                    auto const repeated = runCase(c, pdl, mode, nullptr, reduction);
+                    expectReferenceMatch(repeated, ref, cfg, "ordered_repeat");
+                    EXPECT_EQ(repeated.outputFp16Bits, first.outputFp16Bits);
+                }
+            }
+        }
+    }
+}
+
+TEST(CuteDslNvfp4MoeSm110Test, DISABLED_orderedReductionBenchmark)
+{
+    // Given identical Gemma4-sized MoE weights and representative token counts.
+    // When atomic, ordered FP16, and ordered FP32 run after warmup on the same stream.
+    // Then each completes successfully and reports median steady-state GPU latency.
+    if (!checkRequirements())
+    {
+        GTEST_SKIP() << "Requires an SM100/101/103/110 NVFP4 MoE artifact";
+    }
+    for (int32_t const tokens : {1, 4, 8, 128, 1024, 4096, 8192})
+    {
+        CaseData const c = buildCase({"gemma4", tokens, 2816, 704, kActGeGLU, 128, 20261107});
+        for (auto const mode : {ExecutionMode::kEager, ExecutionMode::kCudaGraph})
+        {
+            std::array<Nvfp4MoeReduction, 3> const reductions{
+                Nvfp4MoeReduction::kAtomicFp16, Nvfp4MoeReduction::kOrderedFp16, Nvfp4MoeReduction::kOrderedFp32};
+            for (int32_t cycle = 0; cycle < 3; ++cycle)
+            {
+                for (int32_t index = 0; index < 3; ++index)
+                {
+                    auto const reduction = reductions[(index + cycle) % reductions.size()];
+                    auto const result = runCase(c, true, mode, nullptr, reduction, 30);
+                    ASSERT_EQ(result.status, 0);
+                    LOG_INFO("MOE_BENCH,%d,%d,%d,%d,%g", tokens, static_cast<int32_t>(mode),
+                        static_cast<int32_t>(reduction), cycle, result.medianMilliseconds);
+                }
+            }
+        }
     }
 }
 

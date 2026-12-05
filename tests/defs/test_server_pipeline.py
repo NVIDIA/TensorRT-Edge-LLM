@@ -18,9 +18,11 @@ End-to-end tests for the Python server (nanobind runtime).
 Tests the full pipeline: build nanobind extension -> load TRT engine via
 Python API -> run inference -> validate output.
 """
+import dataclasses
 import json
 import logging
 import os
+import re
 import shlex
 from copy import deepcopy
 from pathlib import Path
@@ -32,10 +34,12 @@ from pytest_helpers import run_command, timer_context
 
 from .config import (ModelType, TaskType, TestConfig,
                      infer_checkpoint_export_model_type)
+from .utils import command_generation
 from .utils.command_execution import _sync_remote_output_file
 
-# Server-deps venv provisioned by test_build_nanobind, relative to the repo root
-# (workspace root remotely, LLM_SDK_DIR locally).
+# Server-deps venv provisioned by test_build_nanobind (source build),
+# relative to the repo root (workspace root remotely, LLM_SDK_DIR locally).
+# TODO: restore a CI-published-wheel install path (see !2161).
 _SERVER_VENV = 'venv/server'
 
 _OPENAI_REQUEST_FIELDS = {
@@ -59,6 +63,7 @@ _OPENAI_REQUEST_FIELDS = {
     "parallel_tool_calls",
     "presence_penalty",
     "reasoning_effort",
+    "repetition_penalty",
     "response_format",
     "reuse_context",
     "seed",
@@ -153,9 +158,11 @@ def _convert_openai_request(document: Mapping[str, Any], request: Any,
     return payload
 
 
-def _openai_requests_from_inputs(inferences: Sequence[Mapping[str, Any]],
-                                 repo_root: str) -> List[Dict[str, Any]]:
-    payloads = []
+def _input_documents(
+        inferences: Sequence[Mapping[str, Any]],
+        repo_root: str) -> List[Tuple[Path, Mapping[str, Any], List[Any]]]:
+    """Each inference's input file, its document and its non-empty requests."""
+    documents = []
     for inference in inferences:
         path = Path(inference["input_file"])
         if not path.is_absolute():
@@ -172,10 +179,78 @@ def _openai_requests_from_inputs(inferences: Sequence[Mapping[str, Any]],
         if not isinstance(requests, list) or not requests:
             raise ValueError(
                 f"server input file {path} must contain non-empty requests")
-        payloads.extend(
-            _convert_openai_request(document, request,
-                                    f"{path}.requests[{index}]")
-            for index, request in enumerate(requests))
+        documents.append((path, document, requests))
+    return documents
+
+
+def _openai_requests_from_inputs(inferences: Sequence[Mapping[str, Any]],
+                                 repo_root: str) -> List[Dict[str, Any]]:
+    return [
+        _convert_openai_request(document, request, f"{path}.requests[{index}]")
+        for path, document, requests in _input_documents(
+            inferences, repo_root) for index, request in enumerate(requests)
+    ]
+
+
+# Talker sampling a TTS request file may set that /v1/audio/speech also takes.
+_SPEECH_SAMPLING_FIELDS = ("talker_temperature", "talker_top_k",
+                           "talker_top_p", "repetition_penalty",
+                           "max_audio_length")
+
+
+def _speech_requests_from_inputs(inferences: Sequence[Mapping[str, Any]],
+                                 repo_root: str) -> List[Dict[str, Any]]:
+    """/v1/audio/speech payloads for TTS request files: each request's assistant text in its voice.
+
+    Talker sampling comes from the file's top level and from each request's
+    `sampling` object, as multistage_inference reads it.
+
+    Raises:
+        ValueError: A request does not hold exactly one assistant text, or it
+            or its file sets a field /v1/audio/speech cannot carry, such as a
+            language, an instruction or a reference voice, or a sampling key
+            where multistage_inference would not read it.
+    """
+    voice_fields = {"speaker", "voice"}
+    accepted_in_file = {"requests", *voice_fields, *_SPEECH_SAMPLING_FIELDS}
+    accepted_in_request = {"messages", "sampling", *voice_fields}
+    payloads = []
+    for path, document, requests in _input_documents(inferences, repo_root):
+        for index, request in enumerate(requests):
+            location = f"{path}.requests[{index}]"
+            if not isinstance(request, Mapping) or not isinstance(
+                    request.get("sampling", {}), Mapping):
+                raise ValueError(
+                    f"{location} must be a mapping with a mapping as its "
+                    "sampling")
+            sampling = request.get("sampling", {})
+            unsupported = ((set(document) - accepted_in_file) |
+                           (set(request) - accepted_in_request) |
+                           (set(sampling) - set(_SPEECH_SAMPLING_FIELDS)))
+            if unsupported:
+                raise ValueError(f"{location}: /v1/audio/speech cannot carry "
+                                 f"{', '.join(sorted(unsupported))}")
+            texts = [
+                message.get("content")
+                for message in request.get("messages") or ()
+                if isinstance(message, Mapping)
+                and message.get("role") == "assistant"
+            ]
+            if (len(texts) != 1 or not isinstance(texts[0], str)
+                    or not texts[0].strip()):
+                raise ValueError(
+                    f"{location} must hold one assistant text to speak")
+            payload = {
+                name: sampling.get(name, document.get(name))
+                for name in _SPEECH_SAMPLING_FIELDS
+                if name in sampling or name in document
+            }
+            payload["input"] = texts[0]
+            for source in (document, request):
+                for name in ("speaker", "voice"):
+                    if source.get(name):
+                        payload["voice"] = source[name]
+            payloads.append(payload)
     return payloads
 
 
@@ -217,23 +292,37 @@ def test_build_nanobind(env_config: EnvironmentConfig,
                    f' && python3 -m venv {nanobind_venv}'
                    f' && {nanobind_venv}/bin/pip install -q'
                    ' -e ".[builder,runtime]"')
+    # cli.py's require_tensorrt() does `import tensorrt` regardless of how
+    # the C++ side linked TRT, and this venv is isolated -- prefer a local
+    # wheel under TRT_PACKAGE_DIR/python/ (needed for a TAR-only TRT with
+    # no pip package at all), else pip-install EDGELLM_SERVER_TENSORRT_VERSION.
+    server_trt_version = os.environ.get('EDGELLM_SERVER_TENSORRT_VERSION')
     if env_config.trt_package_dir:
         trt_python_dir = shlex.quote(
             os.path.join(env_config.trt_package_dir, "python"))
+        # No wheel/version to install: verify `import tensorrt` works
+        # instead of silently no-opping (surfaces a missing binding here
+        # instead of as a confusing failure later).
+        fallback = (f'{nanobind_venv}/bin/pip install -q '
+                    f'"tensorrt=={server_trt_version}"' if server_trt_version
+                    else f'{nanobind_venv}/bin/python -c "import tensorrt"')
         install_cmd += (
             f' && PY_TAG=$({nanobind_venv}/bin/python -c '
             "'import sys; print(\"cp%d%d\" % sys.version_info[:2])')"
             f' && TRT_WHL=$(find {trt_python_dir} -maxdepth 1 -type f '
-            "-name \"tensorrt-*${PY_TAG}*.whl\" -print -quit)"
-            ' && test -n "$TRT_WHL"'
-            f' && {nanobind_venv}/bin/pip install -q "$TRT_WHL"')
+            "-name \"tensorrt-*${PY_TAG}*.whl\" -print -quit 2>/dev/null; "
+            'true)'
+            f' && (test -n "$TRT_WHL"'
+            f' && {nanobind_venv}/bin/pip install -q "$TRT_WHL"'
+            f' || {fallback})')
+    elif server_trt_version:
+        install_cmd += (f' && {nanobind_venv}/bin/pip install -q '
+                        f'"tensorrt=={server_trt_version}"')
     # A fresh venv installs the builder and runtime extras from the package
     # index, which can take minutes.
     result = run_command(cmd=['bash', '-c', install_cmd],
                          remote_config=remote_config,
-                         timeout=int(
-                             os.environ.get('CI_PIP_INSTALL_TIMEOUT_SECONDS',
-                                            '1200')),
+                         timeout=env_config.dependency_install_timeout_seconds,
                          logger=test_logger)
     if not result['success']:
         pytest.fail(
@@ -1247,23 +1336,151 @@ class TestHLAPI:
         return staged_dir
 
     @staticmethod
-    def _build_hlapi_env_setup(trt_package_dir: str = "") -> str:
-        """Return inline script preamble that sets up sys.path and LD_LIBRARY_PATH."""
-        parts = [
-            "import sys, os",
-            "sys.path.insert(0, os.getcwd())",
-        ]
+    def _stage_remote_file(path: str,
+                           remote_config: Optional[RemoteConfig],
+                           test_logger: logging.Logger,
+                           subdir: str = ".ci-files") -> str:
+        """Make a controller-local file readable at the same path on a
+        remote board (dataset JSON inputs). Same shape as
+        _stage_remote_checkpoint, but for a single file via scp instead of
+        an rsync'd directory: skip the copy if the path is already visible
+        remotely (e.g. a shared NFS mount matches host and device), else
+        copy it under remote_workspace/subdir/.
+        """
+        if remote_config is None:
+            return path
+        visible = run_command(["test", "-f", path],
+                              remote_config,
+                              timeout=15,
+                              logger=test_logger)
+        if visible["success"]:
+            return path
+
+        staged_path = os.path.join(remote_config.remote_workspace, subdir,
+                                   os.path.basename(path))
+        created = run_command(
+            ["mkdir", "-p", os.path.dirname(staged_path)],
+            remote_config,
+            timeout=30,
+            logger=test_logger)
+        if not created["success"]:
+            raise RuntimeError(
+                f"Cannot create remote directory for {staged_path}")
+
+        remote_host = f"{remote_config.user}@{remote_config.host}"
+        synced = run_command(
+            [
+                "sshpass", "-e", "scp", "-o", "StrictHostKeyChecking=no", path,
+                f"{remote_host}:{staged_path}"
+            ],
+            remote_config=None,
+            timeout=300,
+            logger=test_logger,
+            env_vars={"SSHPASS": remote_config.password},
+        )
+        if not synced["success"]:
+            raise RuntimeError(f"Cannot stage file on remote board: {path}")
+        return staged_path
+
+    @staticmethod
+    def _fetch_remote_file(remote_path: str, local_path: str,
+                           remote_config: Optional[RemoteConfig],
+                           test_logger: logging.Logger) -> None:
+        """Pull a file a remote board wrote back to the controller-local
+        path get_output_json_file() promises callers (dashboard/baseline
+        tooling reads results from the host side, regardless of which
+        machine actually ran the test)."""
+        if remote_config is None:
+            return
+        os.makedirs(os.path.dirname(local_path) or ".", exist_ok=True)
+        remote_host = f"{remote_config.user}@{remote_config.host}"
+        fetched = run_command(
+            [
+                "sshpass", "-e", "scp", "-o", "StrictHostKeyChecking=no",
+                f"{remote_host}:{remote_path}", local_path
+            ],
+            remote_config=None,
+            timeout=300,
+            logger=test_logger,
+            env_vars={"SSHPASS": remote_config.password},
+        )
+        if not fetched["success"]:
+            raise RuntimeError(
+                f"Cannot fetch output file from remote board: {remote_path}")
+
+    @staticmethod
+    def _build_hlapi_env_setup(trt_package_dir: str = "",
+                               insert_cwd: bool = True) -> str:
+        """Return inline script preamble that sets up sys.path and LD_LIBRARY_PATH.
+
+        insert_cwd: every existing caller runs from a full source checkout
+        (cwd == repo root), so prepending it to sys.path is how they pick
+        up in-tree edits. A wheel-only target has no checkout there at
+        all -- cwd is just a scratch workspace -- *except* when that
+        workspace happens to be a real checkout too (e.g. the same path
+        used for both source-build and wheel-only runs), in which case
+        prepending cwd would shadow the installed wheel's venv/site-packages
+        with the raw source tree, which lacks the wheel's compiled
+        _native/payloads manifest and fails at runtime init. Callers that
+        set resolve_plugin_from_wheel=True on _llm_init_script should pass
+        insert_cwd=False here for the same reason.
+
+        This generated script is always run via `python3 -c <script>`
+        (every call site below does `f'{python} -c {script_escaped}'`),
+        and `-c` unconditionally makes the interpreter put '' (cwd, same
+        shadowing risk as an explicit os.getcwd() insert) at sys.path[0]
+        *before* this preamble's own code runs -- insert_cwd=False alone
+        does not undo that. When False, strip that implicit entry instead
+        of merely skipping the redundant explicit insert.
+        """
+        parts = ["import sys, os"]
+        if insert_cwd:
+            parts.append("sys.path.insert(0, os.getcwd())")
+        else:
+            parts.append("sys.path[:] = [_p for _p in sys.path "
+                         "if _p not in ('', os.getcwd())]")
         if trt_package_dir:
             parts.append("os.environ.setdefault('LD_LIBRARY_PATH', '')")
             parts.append(
                 f"os.environ['LD_LIBRARY_PATH'] += ':{trt_package_dir}/lib'")
+        # Published wheels still ship the pre-rename `experimental.server`
+        # namespace; alias it under `tensorrt_edgellm.server` so generated
+        # scripts' imports resolve either way.
+        parts.append(
+            "import importlib\n"
+            "try:\n"
+            "    importlib.import_module('tensorrt_edgellm.server')\n"
+            "except ModuleNotFoundError:\n"
+            "    for _m in ('api.app', 'api.protocol', 'api.serving_chat',\n"
+            "               'config', 'runtime.engine', 'runtime.engine_build',\n"
+            "               'runtime.engine_client'):\n"
+            "        importlib.import_module(f'experimental.server.{_m}')\n"
+            "    for _name in list(sys.modules):\n"
+            "        if (_name == 'experimental.server'\n"
+            "                or _name.startswith('experimental.server.')):\n"
+            "            sys.modules['tensorrt_edgellm.server'\n"
+            "                        + _name[len('experimental.server'):]] = \\\n"
+            "                sys.modules[_name]")
         return "\n".join(parts)
 
     @staticmethod
     def _hlapi_python(env_config: EnvironmentConfig,
                       remote_config: Optional[RemoteConfig]) -> str:
-        """Interpreter for the injected HLAPI script: the server/build venv
-        created by test_build_nanobind under the same repository root."""
+        """Interpreter for the injected HLAPI script.
+
+        Defaults to the server/build venv created by test_build_nanobind
+        under the same repository root (source-build path). Set
+        EDGELLM_SERVER_PYTHON to an absolute interpreter path to point at a
+        venv that already has the release wheel installed instead — e.g. a
+        target pre-provisioned with `pip install tensorrt-edgellm[runtime]`
+        — bypassing test_build_project/test_build_nanobind entirely. That env
+        var is read host-side (where this method runs) but names a path on
+        whichever machine actually executes the generated script (the
+        remote device under --execution-mode=remote).
+        """
+        override = os.environ.get('EDGELLM_SERVER_PYTHON')
+        if override:
+            return override
         repo_root = '.' if remote_config else env_config.llm_sdk_dir
         return f'{repo_root}/{_SERVER_VENV}/bin/python3'
 
@@ -1318,10 +1535,21 @@ class TestHLAPI:
         return model_dir, spec_type, draft_model_dir
 
     @staticmethod
-    def _server_cli_args(config: TestConfig, env_config: EnvironmentConfig,
+    def _server_cli_args(config: TestConfig,
+                         env_config: EnvironmentConfig,
                          remote_config: Optional[RemoteConfig],
-                         test_logger: logging.Logger) -> List[str]:
-        """Build the public server command for one model-owned case."""
+                         test_logger: logging.Logger,
+                         media_root: Optional[str] = None) -> List[str]:
+        """Build the public server command for one model-owned case.
+
+        media_root: when set, overrides --allowed-local-media-path with
+        this absolute path instead of the default '.' (the server
+        process's own cwd). Needed by VLM dataset-eval callers, whose
+        requests reference images by a path absolute under the shared
+        dataset tree (e.g. env_config.edgellm_data_dir/updated_datasets)
+        rather than one relative to wherever the server happens to be
+        launched from.
+        """
         model_dir, spec_type, draft_model_dir = \
             TestHLAPI._checkpoint_model_and_spec(config, remote_config,
                                                  test_logger)
@@ -1342,7 +1570,7 @@ class TestHLAPI:
             '--max-kv-cache-capacity',
             str(max_kv),
             '--allowed-local-media-path',
-            '.',
+            media_root or '.',
             '--max-queued-requests',
             '0',
             '--queue-timeout',
@@ -1368,9 +1596,12 @@ class TestHLAPI:
                 json.dumps(speculative, separators=(',', ':')),
                 '--draft-top-k',
                 str(config.eagle_draft_top_k),
-                '--spec-verify-tokens',
-                str(config.max_spec_verify_tokens),
             ])
+            if not command_generation.should_omit_spec_verify_tokens(config):
+                command.extend([
+                    '--spec-verify-tokens',
+                    str(config.max_spec_verify_tokens),
+                ])
             if spec_type in {"mtp", "eagle3"}:
                 command.extend(
                     ['--spec-draft-step',
@@ -1387,31 +1618,88 @@ class TestHLAPI:
         return command
 
     @staticmethod
-    def _llm_init_script(config: TestConfig, env_config: EnvironmentConfig,
+    def _llm_init_script(config: TestConfig,
+                         env_config: EnvironmentConfig,
                          remote_config: Optional[RemoteConfig],
-                         test_logger: logging.Logger) -> str:
-        """Construct the public checkpoint/cache API with the CI profile."""
+                         test_logger: logging.Logger,
+                         extra_llm_kwargs: str = "",
+                         resolve_plugin_from_wheel: bool = False) -> str:
+        """Construct the public checkpoint/cache API with the CI profile.
+
+        extra_llm_kwargs: raw source fragment (e.g.
+        "enable_in_flight_batching=True,\\n") spliced verbatim into the
+        LLM(...) call, before context_cache_config=/build_options=. Left
+        empty for every existing caller so generated scripts are
+        byte-for-byte unchanged unless a caller opts in (e.g.
+        test_server_dataset_eval for -ifb cases). Only meaningful against
+        an SDK checkout that has the enable_in_flight_batching kwarg on
+        LLM.__init__ — older checkouts raise TypeError if a caller sets
+        it, which is the correct signal rather than a silent no-op.
+
+        resolve_plugin_from_wheel: when False (default, existing callers),
+        plugin_path is a literal env_config.build_dir path — correct for a
+        local/staged C++ build (test_build_project), meaningless on a
+        target that only has the release wheel installed. When True, the
+        generated script instead resolves the plugin .so itself at
+        runtime via tensorrt_edgellm._native's own platform-variant
+        selection (the mechanism the wheel ships for exactly this: picking
+        the right prebuilt payload for the box it's running on) — this is
+        what load_plugin_library's build_dir-only fallback does not do.
+        """
         model_dir, spec_type, draft_model_dir = \
             TestHLAPI._checkpoint_model_and_spec(config, remote_config,
                                                  test_logger)
 
         cache_dir = os.path.join(config.engine_dir,
                                  "experimental-server-cache")
-        plugin_path = os.path.join(env_config.build_dir, "lib",
-                                   "libNvInfer_edgellm_plugin.so")
         max_kv = config.max_kv_cache_capacity or config.max_seq_len
         draft_step = (config.eagle_draft_step
                       if spec_type in {"mtp", "eagle3"} else None)
         verify_tokens = (config.max_spec_verify_tokens
                          if spec_type != "none" else None)
 
+        if resolve_plugin_from_wheel:
+            plugin_resolve = """\
+import tensorrt_edgellm as _te
+from pathlib import Path as _Path
+from tensorrt_edgellm._native import detect as _detect, select as _select
+try:
+    _variant = _select.select_variant(
+        _detect.detect_platform(),
+        _select.load_manifest(
+            _Path(_te.__file__).parent / "_native" / "variants.json"))
+    _plugin_path = str(_Path(_te.__file__).parent / _variant["plugin"])
+except Exception:
+    _plugin_path = ""
+"""
+            plugin_path_expr = "_plugin_path"
+        else:
+            plugin_resolve = ""
+            plugin_path_expr = repr(
+                os.path.join(env_config.build_dir, "lib",
+                             "libNvInfer_edgellm_plugin.so"))
+
+        telemetry = (env_config.remote_telemetry
+                     if remote_config else env_config.telemetry)
+
+        # The test cache adapter is unavailable on wheel-only targets.
+        cache_setup = "" if resolve_plugin_from_wheel else f"""\
+from infra.telemetry import recording
+from tests.defs.cache_config import CacheConfig
+from tests.defs.utils import server_cache
+server_cache.install(
+    CacheConfig.model_validate({env_config.cache.model_dump()!r}),
+    cuda_version={env_config.cuda_version!r},
+    trt_version={env_config.trt_version!r},
+    trt_rtx_version={env_config.trt_rtx_version!r},
+    lunowud={env_config.lunowud!r},
+    recorder=recording.parse_settings({dataclasses.asdict(telemetry)!r}).recorder())
+"""
+
         return f"""\
-from tensorrt_edgellm.server.runtime.engine_build import BuildOptions
-import sys
-sys.path.insert(0, "tests")
-from defs.utils import ci_server_cache
-ci_server_cache.install()
-llm = LLM(
+{plugin_resolve}from tensorrt_edgellm.server.runtime.engine_build import BuildOptions
+{cache_setup}import inspect as _inspect
+_llm_kwargs = dict(
     model={model_dir!r},
     cache_dir={cache_dir!r},
     max_input_len={config.max_input_len},
@@ -1433,9 +1721,20 @@ llm = LLM(
         max_kv_cache_capacity={max_kv},
         max_image_tokens={config.max_image_tokens!r},
         max_image_tokens_per_image={config.max_image_tokens_per_image!r},
-        plugin_path={plugin_path!r},
+        plugin_path={plugin_path_expr},
     ),
-)"""
+)
+# A pre-rename wheel's LLM.__init__ has verify_tree_size, no
+# proposal_tokens; detect which signature is installed so this runs
+# against either one.
+_llm_params = _inspect.signature(LLM.__init__).parameters
+if 'verify_tokens' in _llm_params:
+    _llm_kwargs['verify_tokens'] = {verify_tokens!r}
+elif 'verify_tree_size' in _llm_params:
+    _llm_kwargs['verify_tree_size'] = {verify_tokens!r}
+if 'proposal_tokens' in _llm_params:
+    _llm_kwargs['proposal_tokens'] = None
+llm = LLM(**_llm_kwargs)"""
 
     def test_http_server_lifecycle(self, test_param: str,
                                    executable_files: Dict[str, str],
@@ -1447,142 +1746,40 @@ llm = LLM(
         config = self._checkpoint_config(test_param, model_type, env_config)
         test_logger.info("HTTP server lifecycle: model=%s", config.model_name)
 
-        requests = _openai_requests_from_inputs(
-            getattr(test_param, "inference", ()), env_config.llm_sdk_dir)
+        inferences = getattr(test_param, "inference", ())
+        # A TTS model has no chat: its request files are speech requests.
+        requests, speeches = [], []
+        if model_type == ModelType.TTS:
+            speeches = _speech_requests_from_inputs(inferences,
+                                                    env_config.llm_sdk_dir)
+        else:
+            requests = _openai_requests_from_inputs(inferences,
+                                                    env_config.llm_sdk_dir)
 
         server_command = self._server_cli_args(config, env_config,
                                                remote_config, test_logger)
         spec_type = self._spec_type(config)
-        script = f"""\
-import http.client
-import json
-import re
-import socket
-import subprocess
-import tempfile
-import time
 
-
-with socket.socket() as probe:
-    probe.bind(('127.0.0.1', 0))
-    port = probe.getsockname()[1]
-
-def request(path, *, payload=None, raw=None, method='POST'):
-    body = raw
-    if body is None and payload is not None:
-        body = json.dumps(payload).encode()
-    headers = {{'content-type': 'application/json'}} if body is not None else {{}}
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=180)
-    try:
-        connection.request(method, path, body=body, headers=headers)
-        response = connection.getresponse()
-        return (response.status,
-                {{key.lower(): value for key, value in response.getheaders()}},
-                response.read())
-    finally:
-        connection.close()
-
-
-command = {server_command!r} + ['--port', str(port)]
-with tempfile.TemporaryFile(mode='w+') as server_log:
-    process = subprocess.Popen(command, stdout=server_log,
-                               stderr=subprocess.STDOUT, text=True)
-    try:
-        deadline = time.monotonic() + 7200
-        health = None
-        while process.poll() is None and time.monotonic() < deadline:
-            try:
-                status, _, body = request('/health', method='GET')
-                if status == 200:
-                    health = json.loads(body)
-                    break
-            except OSError:
-                pass
-            time.sleep(0.25)
-        if health is None:
-            server_log.flush()
-            server_log.seek(0)
-            raise AssertionError('server did not become ready:\\n' +
-                                 server_log.read())
-
-        assert health['status'] == 'healthy'
-        assert health['capabilities']['context_reuse'] is \
-            {bool(config.context_reuse)!r}
-        assert health['capabilities']['speculative_decoding'] is \
-            {bool(spec_type != 'none')!r}
-        assert health['capabilities']['speculative_method'] == {spec_type!r}
-        in_flight_batching = {bool(config.in_flight_batching)!r}
-        assert health['capabilities']['in_flight_batching'] is \
-            in_flight_batching, health
-        # Under in-flight batching the overlap dimension is the engine batch;
-        # the blocking path serves one sequence at a time.
-        expected_seqs = {config.max_batch_size} if in_flight_batching else 1
-        assert health['capabilities']['max_num_seqs'] == expected_seqs, health
-
-        status, _, body = request('/v1/models', method='GET')
-        models = json.loads(body)
-        assert status == 200 and models['data'][0]['id']
-
-        status, _, body = request('/v1/chat/completions',
-                                  raw=b'{{\"messages\":')
-        assert status == 400
-        assert json.loads(body)['error']['type'] == 'invalid_request_error'
-
-        for payload in {requests!r}:
-            if payload.get('stream'):
-                payload.setdefault('stream_options', {{'include_usage': True}})
-            status, headers, body = request('/v1/chat/completions',
-                                            payload=payload)
-            assert status == 200, body.decode(errors='replace')
-            if not payload.get('stream'):
-                result = json.loads(body)
-                choice = result['choices'][0]
-                assert (choice['message']['content']
-                        or (payload.get('stop')
-                            and choice['finish_reason'] == 'stop'))
-                assert result['usage']['completion_tokens'] > 0
-                continue
-
-            assert headers['content-type'].startswith('text/event-stream')
-            frames = [frame for frame in body.decode().split('\\n\\n') if frame]
-            assert frames[-1] == 'data: [DONE]'
-            payloads = [json.loads(frame.removeprefix('data: '))
-                        for frame in frames[:-1]]
-            choices = [item['choices'][0] for item in payloads
-                       if item.get('choices')]
-            assert choices[0]['delta']['role'] == 'assistant'
-            assert any(choice['delta'].get('content') for choice in choices)
-            assert any(choice.get('finish_reason') for choice in choices)
-            usage = [item['usage'] for item in payloads if item.get('usage')]
-            assert len(usage) == 1 and usage[0]['completion_tokens'] > 0
-
-        # In-flight batching logs no per-request reuse line; its cumulative
-        # counters are on /health.
-        reused = []
-        if in_flight_batching and {bool(config.context_reuse)!r}:
-            status, _, body = request('/health', method='GET')
-            assert status == 200
-            reused = [json.loads(body)['context_cache']['reused_tokens']]
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=180)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        server_log.flush()
-        server_log.seek(0)
-        server_output = server_log.read()
-        print(server_output)
-    if {bool(config.context_reuse)!r}:
-        reused += [int(value) for value in re.findall(
-            r'cumulative: reused=([0-9]+)', server_output)]
-        assert reused and max(reused) > 0, server_output[-4000:]
-    print('HTTP_SERVER_LIFECYCLE_PASSED')
-"""
+        driver = 'tests/defs/scripts/http_server_lifecycle_driver.py'
         python = self._hlapi_python(env_config, remote_config)
-        cmd = ['bash', '-c', f'{python} -c {shlex.quote(script)}']
+        cmd = [
+            python,
+            driver,
+            '--server-command-json',
+            json.dumps(server_command),
+            '--spec-type',
+            spec_type,
+            '--max-batch-size',
+            str(config.max_batch_size),
+            '--speeches-json',
+            json.dumps(speeches),
+            '--requests-json',
+            json.dumps(requests),
+        ]
+        if config.context_reuse:
+            cmd.append('--context-reuse')
+        if config.in_flight_batching:
+            cmd.append('--in-flight-batching')
         env_vars = {
             'BUILD_DIR':
             env_config.build_dir,
@@ -1615,226 +1812,51 @@ with tempfile.TemporaryFile(mode='w+') as server_log:
                              test_logger: logging.Logger,
                              env_config: EnvironmentConfig) -> None:
         """The in-flight batching server applies its scheduling flags end to
-        end: /health reports the policy it resolved, concurrent requests all
+        end: /health reports the policy and speculative method, concurrent requests all
         complete, a priority -1 request starts at once in the reserved slot
-        while every other slot is busy and pauses the others while it
+        while every other slot is busy and, in mixed mode, pauses the others while it
         prefills, a priority below --min-request-priority gets HTTP 400, and
         an option the engine refuses stops the launch naming the flag."""
         config = self._checkpoint_config(test_param, ModelType.LLM, env_config)
         if config.max_batch_size != 4:
             pytest.fail("ifb_server is written for max_batch_size: 4, got "
                         f"{config.max_batch_size}")
+        scenario = getattr(test_param, 'inference', None) or {}
+        mode = scenario.get('scheduling_mode', 'mixed')
+        mixed = mode == 'mixed'
         scheduling_flags = [
-            '--ifb-scheduling-mode', 'mixed', '--scheduling-policy',
-            'priority', '--preemption', 'pause', '--priority-reserved-slots',
-            '1', '--max-pause-steps', '4', '--max-num-tokens', '1024',
-            '--max-chunk-tokens', '256', '--min-request-priority', '-1'
+            '--ifb-scheduling-mode', mode, '--scheduling-policy', 'priority',
+            '--preemption', 'pause' if mixed else 'none',
+            '--priority-reserved-slots', '1', '--min-request-priority', '-1'
         ]
+        if mixed:
+            scheduling_flags += [
+                '--max-pause-steps', '4', '--max-num-tokens', '1024',
+                '--max-chunk-tokens', '256'
+            ]
+        refused_args = (['--max-num-tokens', '131']
+                        if mixed else ['--priority-reserved-slots', '4'])
+        refused_message = (
+            '--max-num-tokens 131 must be in [B + P, T_max] = [132, 4096]'
+            if mixed else '--priority-reserved-slots')
         server_command = self._server_cli_args(
             config, env_config, remote_config, test_logger) + scheduling_flags
-        script = f"""\
-import http.client
-import json
-import socket
-import subprocess
-import tempfile
-import threading
-import time
 
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
-
-
-port = free_port()
-
-
-def request(path, *, payload=None, method='POST'):
-    body = None if payload is None else json.dumps(payload).encode()
-    headers = {{'content-type': 'application/json'}} if body else {{}}
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=180)
-    try:
-        connection.request(method, path, body=body, headers=headers)
-        response = connection.getresponse()
-        return response.status, response.read()
-    finally:
-        connection.close()
-
-
-def stream(payload, record):
-    \"\"\"Streams one completion into record: when it was sent, its status,
-    the time of its first and last chunk, its text and finish reason, or the
-    error.\"\"\"
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=600)
-    record['sent'] = time.monotonic()
-    try:
-        connection.request('POST', '/v1/completions',
-                           body=json.dumps({{**payload, 'stream': True}}).encode(),
-                           headers={{'content-type': 'application/json'}})
-        response = connection.getresponse()
-        record['status'] = response.status
-        if response.status != 200:
-            record['error'] = response.read().decode(errors='replace')
-            return
-        record['text'] = ''
-        for raw in response:
-            line = raw.decode().strip()
-            if not line.startswith('data: '):
-                continue
-            if line == 'data: [DONE]':
-                break
-            chunk = json.loads(line.removeprefix('data: '))
-            if 'error' in chunk:
-                record['error'] = chunk['error']
-                break
-            for choice in chunk.get('choices', []):
-                if choice.get('text'):
-                    record.setdefault('first', time.monotonic())
-                    record['text'] += choice['text']
-                if choice.get('finish_reason'):
-                    record['finish_reason'] = choice['finish_reason']
-    except Exception as error:
-        record['error'] = repr(error)
-    finally:
-        record['done'] = time.monotonic()
-        connection.close()
-
-
-def launch(command, log):
-    return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
-                            text=True)
-
-
-def stop(process):
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=180)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
-def output_of(log):
-    log.flush()
-    log.seek(0)
-    return log.read()
-
-
-command = {server_command!r}
-with tempfile.TemporaryFile(mode='w+') as server_log:
-    process = launch(command + ['--port', str(port)], server_log)
-    try:
-        deadline = time.monotonic() + 7200
-        health = None
-        while process.poll() is None and time.monotonic() < deadline:
-            try:
-                status, body = request('/health', method='GET')
-                if status == 200:
-                    health = json.loads(body)
-                    break
-            except OSError:
-                pass
-            time.sleep(0.25)
-        assert health is not None, 'server did not become ready:\\n' + output_of(server_log)
-
-        assert health['status'] == 'healthy', health
-        assert health['capabilities']['in_flight_batching'] is True, health
-        assert health['capabilities']['max_num_seqs'] == 4, health
-        assert health['engine'] == dict(
-            serving=True, unavailable_reason=None, scheduling_mode='mixed',
-            scheduling_mode_source='requested', scheduling_reason=None,
-            execution='compact', scheduling_policy='priority',
-            preemption='pause', max_num_tokens=1024, max_chunk_tokens=256,
-            priority_reserved_slots=1, max_pause_steps=4, warnings=[],
-            compact_unavailable_reason=None), health['engine']
-        status, body = request('/health/ready', method='GET')
-        assert status == 200 and json.loads(body)['status'] == 'ready', body
-
-        status, body = request('/v1/completions',
-                               payload={{'prompt': 'Hello', 'priority': -2}})
-        assert status == 400, body
-        assert json.loads(body)['error']['param'] == 'priority', body
-
-        sampling = {{'temperature': 0.0}}
-        story = 'Write a long story about a lighthouse keeper and the sea.'
-        # Each runs to its own length, so one leaves while the others decode.
-        normal = [{{'prompt': story, 'max_tokens': tokens, 'ignore_eos': True,
-                    **sampling}} for tokens in (1500, 1700, 1900)]
-        records = [{{}} for _ in normal]
-        threads = [threading.Thread(target=stream, args=(payload, record))
-                   for payload, record in zip(normal, records)]
-        for thread in threads:
-            thread.start()
-        started = time.monotonic() + 300
-        while (not all('first' in record or 'done' in record for record in records)
-               and time.monotonic() < started):
-            time.sleep(0.01)
-        assert all('first' in record for record in records), records
-
-        # Three residents leave one free slot, which the priority -1 request
-        # reserves: this 600-token prompt waits for a resident to leave and
-        # then runs in 256-token chunks beside the others' decoding.
-        waiting, urgent = {{}}, {{}}
-        long_prompt = ' '.join(['The tide rose over the rocks below the old lighthouse.'] * 50)
-        later = [
-            threading.Thread(target=stream, args=(
-                {{'prompt': long_prompt, 'max_tokens': 32, **sampling}}, waiting)),
-            threading.Thread(target=stream, args=(
-                {{'prompt': 'What is the capital of France?', 'max_tokens': 16,
-                  'priority': -1, **sampling}}, urgent)),
-        ]
-        later[0].start()
-        time.sleep(0.2)
-        later[1].start()
-        for thread in threads + later:
-            thread.join(timeout=900)
-
-        for record in records + [waiting, urgent]:
-            assert record.get('status') == 200 and not record.get('error'), record
-            assert record['text'].strip() and record.get('finish_reason'), record
-        assert all(record['finish_reason'] == 'length' for record in records), records
-        first_departure = min(record['done'] for record in records)
-        print('urgent: sent %.3f s, first token %.3f s, waiting request first token %.3f s, '
-              'after the first running request left at %.3f s' % tuple(
-                  t - records[0]['sent'] for t in (urgent['sent'], urgent['first'],
-                                                   waiting['first'], first_departure)))
-        assert urgent['sent'] < first_departure, (
-            'a running request finished before the others were sent; raise its max_tokens')
-        assert urgent['first'] < first_departure, (
-            'the priority -1 request waited for a running request to leave')
-        assert waiting['first'] > first_departure, (
-            'a priority 0 request took the reserved slot')
-
-        status, body = request('/health', method='GET')
-        scheduling = json.loads(body)['scheduling']
-        assert scheduling['paused_resident_steps'] >= 1, scheduling
-        assert scheduling['mixed_steps'] >= 1, scheduling
-        assert scheduling['partial_prompt_chunks'] >= 1, scheduling
-        assert scheduling['completed'] >= 5 and scheduling['failed'] == 0, scheduling
-    finally:
-        stop(process)
-        print(output_of(server_log))
-
-# The engine, not the argument parser, refuses this budget (B + P = 132):
-# the launch fails naming the flag.
-with tempfile.TemporaryFile(mode='w+') as refused_log:
-    refused = launch(command + ['--port', str(free_port()),
-                                '--max-num-tokens', '131'], refused_log)
-    try:
-        refused.wait(timeout=1800)
-    finally:
-        stop(refused)
-    output = output_of(refused_log)
-    assert refused.returncode != 0, output
-    assert 'invalid server configuration:' in output, output
-    assert '--max-num-tokens 131 must be in [B + P, T_max] = [132, 4096]' in output, output
-print('IFB_HTTP_SERVER_PASSED')
-"""
+        driver = 'tests/defs/scripts/ifb_http_server_driver.py'
         python = self._hlapi_python(env_config, remote_config)
-        cmd = ['bash', '-c', f'{python} -c {shlex.quote(script)}']
+        cmd = [
+            python,
+            driver,
+            '--server-command-json',
+            json.dumps(server_command),
+            '--spec-type',
+            self._spec_type(config),
+            '--mode',
+            mode,
+            '--refused-args-json',
+            json.dumps(refused_args),
+            f'--refused-message={refused_message}',
+        ]
         env_vars = {
             'BUILD_DIR':
             env_config.build_dir,
@@ -1859,6 +1881,442 @@ print('IFB_HTTP_SERVER_PASSED')
         output = result.get('output', '')
         if not result['success'] or 'IFB_HTTP_SERVER_PASSED' not in output:
             pytest.fail(f"IFB HTTP server check failed:\n{output}")
+
+    def test_server_dataset_eval(self, test_param: str,
+                                 remote_config: Optional[RemoteConfig],
+                                 test_logger: logging.Logger,
+                                 env_config: EnvironmentConfig) -> None:
+        """Drive a prepared Edge-LLM dataset (mmlu_5_lite, mtbench, ...)
+        against the real ASGI API with concurrent requests, optionally with
+        in-flight batching (test_param token "-ifb").
+
+        Reports accuracy (datasets whose requests carry an "answer" field,
+        e.g. MMLU) and perf (wall clock, TTFT, aggregate tokens/s, and the
+        /health scheduling block — admitted_mid_flight in particular, the
+        signal that IFB actually engaged rather than merely being enabled)
+        to config.get_output_json_file() as {"performance": ..., "accuracy":
+        ...}, the same shape the C++ e2e_bench path already reports, so this
+        plugs into the existing dashboard/baseline-compare tooling without a
+        parallel reporting path.
+
+        In-flight batching can be combined with speculative decoding.
+        Deployment and scheduling constraints are validated by the server.
+
+        Drives the real `tensorrt-edgellm-serve` CLI as a subprocess (the
+        same command test_http_server_lifecycle builds via
+        _server_cli_args), not an in-process LLM()/create_app() embed --
+        this script's own driver code never imports tensorrt_edgellm at
+        all, so it is immune to the cwd-shadowing class of bug the former
+        in-process approach had (see _build_hlapi_env_setup's insert_cwd
+        docstring).
+
+        By default this expects a `pip install`-ed release wheel on
+        venv/server (nothing to compile -- the wheel bundles native plugin
+        payloads per platform). Set EDGELLM_SERVER_SOURCE_BUILD=1 to
+        instead run against a venv/server built by
+        test_build_project + test_build_nanobind, with the plugin .so
+        resolved from env_config.build_dir -- for a TRT version/platform
+        combination the wheel was never built against.
+
+        VLM datasets (test_param carries "-mnit", e.g. coco/mmmu) reference
+        each image by a path relative to the dataset tree
+        (env_config.edgellm_data_dir/updated_datasets). The server's own
+        --allowed-local-media-path check resolves a local media path
+        against its own process cwd, not against the dataset -- so each
+        request's image ref is rewritten to an absolute path under that
+        tree before it's sent, and --allowed-local-media-path is pointed
+        at the same tree (see _server_cli_args's media_root), mirroring
+        how test_server_dataset_eval_asr avoids the same cwd dependency by
+        uploading audio bytes directly instead.
+        """
+        env_config.validate_for_checkpoint_builder_tests()
+        # Not a bare "-mnit" in test_param check: mnit/mxit/mxpiit are
+        # shared by VLM/OMNI/VLA, so an Omni model would misclassify.
+        model_type = infer_checkpoint_export_model_type(test_param)
+        is_vlm = model_type == ModelType.VLM
+        config = TestConfig.from_param_string(test_param,
+                                              model_type,
+                                              TaskType.E2E_BENCH,
+                                              env_config,
+                                              validate_environment=False)
+        test_logger.info(
+            "Server dataset eval: model=%s dataset=%s ifb=%s spec=%s vlm=%s",
+            config.model_name, config.test_case, config.in_flight_batching,
+            config.is_mtp or config.is_dflash or config.is_dspark
+            or config.is_eagle, is_vlm)
+
+        dataset_file = config.get_test_case_file()
+        output_file = config.get_output_json_file()
+        concurrency = max(1, config.max_batch_size or 1)
+
+        # dataset_file/output_file are controller-local (NFS) paths that a
+        # remote device may not share; stage/fetch explicitly rather than
+        # assume a shared filesystem.
+        remote_output_file = (os.path.join(
+            remote_config.remote_workspace, ".ci-files",
+            f"{config.param_str}.json") if remote_config else output_file)
+        dataset_file = self._stage_remote_file(dataset_file, remote_config,
+                                               test_logger)
+
+        media_root = None
+        if is_vlm:
+            media_root = os.path.join(env_config.edgellm_data_dir or "",
+                                      "updated_datasets")
+            if remote_config is not None:
+                # Same assumption as audio_root: shared NFS, not staged.
+                visible = run_command(["test", "-d", media_root],
+                                      remote_config,
+                                      timeout=15,
+                                      logger=test_logger)
+                if not visible["success"]:
+                    raise RuntimeError(
+                        f"Image dataset directory {media_root!r} is not "
+                        "visible on the remote board and auto-staging a "
+                        "directory is not supported; mount "
+                        "edgellm_data_dir identically on host and device, "
+                        "or stage it manually.")
+
+        # Default to a local compile against env_config.build_dir; set
+        # EDGELLM_SERVER_SOURCE_BUILD=0 to opt into wheel-based resolution.
+        resolve_plugin_from_wheel = os.environ.get(
+            'EDGELLM_SERVER_SOURCE_BUILD',
+            '1').lower() not in ('1', 'true', 'yes')
+        server_command = self._server_cli_args(config,
+                                               env_config,
+                                               remote_config,
+                                               test_logger,
+                                               media_root=media_root)
+
+        driver = 'tests/defs/scripts/server_dataset_eval_driver.py'
+        python = self._hlapi_python(env_config, remote_config)
+        cmd = [
+            python,
+            driver,
+            '--server-command-json',
+            json.dumps(server_command),
+            '--dataset-file',
+            dataset_file,
+            '--concurrency',
+            str(concurrency),
+            '--output-file',
+            remote_output_file,
+        ]
+        if media_root:
+            cmd += ['--media-root', media_root]
+        env_vars = {}
+        if not resolve_plugin_from_wheel:
+            # Source-build: the installed wheel's own native-variant probe
+            # (_resolve_plugin_path's default) has nothing to resolve
+            # against on a plain source checkout, so point it at the local
+            # compile directly -- same as test_http_server_lifecycle.
+            env_vars['EDGELLM_PLUGIN_PATH'] = os.path.join(
+                env_config.build_dir, 'lib', 'libNvInfer_edgellm_plugin.so')
+            env_vars['EDGELLM_NANOBIND_DIR'] = os.path.join(
+                env_config.build_dir, 'lib')
+        if env_config.trt_package_dir:
+            env_vars['LD_LIBRARY_PATH'] = \
+                f"$LD_LIBRARY_PATH:{env_config.trt_package_dir}/lib"
+        env_vars = env_vars or None
+
+        with timer_context(
+                f"Server dataset eval ({config.test_case}) for "
+                f"{config.model_name}", test_logger):
+            result = run_command(cmd=cmd,
+                                 remote_config=remote_config,
+                                 timeout=3600,
+                                 logger=test_logger,
+                                 env_vars=env_vars)
+
+        output = result.get('output', '')
+        if not result['success'] or 'SERVER_DATASET_EVAL_PASSED' not in output:
+            pytest.fail(f"Server dataset eval failed:\n{output}")
+
+        if remote_config:
+            self._fetch_remote_file(remote_output_file, output_file,
+                                    remote_config, test_logger)
+
+        summary_line = next(
+            (line for line in output.splitlines()
+             if line.startswith('SERVER_DATASET_EVAL_SUMMARY: ')), None)
+        if summary_line is None:
+            pytest.fail(
+                f"Server dataset eval produced no summary line:\n{output}")
+        summary = json.loads(
+            summary_line[len('SERVER_DATASET_EVAL_SUMMARY: '):])
+        test_logger.info("Server dataset eval summary: %s", summary)
+
+        perf = summary["performance"]
+        if perf["num_failed"]:
+            pytest.fail(f"{perf['num_failed']}/{perf['num_requests']} "
+                        f"requests failed: {summary['failures_sample']}")
+        if config.in_flight_batching and perf["num_requests"] > 1:
+            scheduling = perf.get("scheduling") or {}
+            test_logger.info(
+                "IFB admitted_mid_flight=%s/%s (0 means IFB never actually "
+                "engaged for this workload, e.g. single-token generation)",
+                scheduling.get("admitted_mid_flight"), perf["num_requests"])
+
+    def test_server_dataset_eval_asr(self, test_param: str,
+                                     remote_config: Optional[RemoteConfig],
+                                     test_logger: logging.Logger,
+                                     env_config: EnvironmentConfig) -> None:
+        """ASR counterpart of test_server_dataset_eval: drive a prepared
+        audio dataset (librispeech_clean_test, asr_basic, ...) against the
+        real `/v1/audio/transcriptions` endpoint of the real
+        `tensorrt-edgellm-serve` CLI, then score with WER via the same
+        examples/accuracy/scripts/calculate_wer_score.py the C++ ASR
+        e2e_bench path already uses.
+
+        Each dataset request's audio file is uploaded as multipart file
+        bytes (not referenced by path), so this needs no
+        --allowed-local-media-path configuration -- the client reads the
+        audio off the same NFS mount the server would and ships the bytes.
+
+        See test_server_dataset_eval's docstring for the source vs. wheel
+        plugin resolution (EDGELLM_SERVER_SOURCE_BUILD).
+        """
+        env_config.validate_for_checkpoint_builder_tests()
+        config = TestConfig.from_param_string(test_param,
+                                              ModelType.ASR,
+                                              TaskType.E2E_BENCH,
+                                              env_config,
+                                              validate_environment=False)
+        test_logger.info("Server dataset eval (ASR): model=%s dataset=%s",
+                         config.model_name, config.test_case)
+
+        dataset_file = config.get_test_case_file()
+        output_file = config.get_output_json_file()
+        concurrency = max(1, config.max_batch_size or 1)
+
+        remote_output_file = (os.path.join(
+            remote_config.remote_workspace, ".ci-files",
+            f"{config.param_str}.json") if remote_config else output_file)
+        staged_dataset_file = self._stage_remote_file(dataset_file,
+                                                      remote_config,
+                                                      test_logger)
+        audio_root = os.path.join(env_config.edgellm_data_dir or "",
+                                  "updated_datasets")
+        if remote_config is None:
+            staged_audio_root = audio_root
+        else:
+            # A directory, not a single file -- _stage_remote_file doesn't
+            # apply; assume device shares host's NFS mount instead.
+            visible = run_command(["test", "-d", audio_root],
+                                  remote_config,
+                                  timeout=15,
+                                  logger=test_logger)
+            if not visible["success"]:
+                raise RuntimeError(
+                    f"Audio dataset directory {audio_root!r} is not visible "
+                    "on the remote board and auto-staging a directory is "
+                    "not supported; mount edgellm_data_dir identically on "
+                    "host and device, or stage it manually.")
+            staged_audio_root = audio_root
+
+        # Default to a local compile against env_config.build_dir; set
+        # EDGELLM_SERVER_SOURCE_BUILD=0 to opt into wheel-based resolution.
+        resolve_plugin_from_wheel = os.environ.get(
+            'EDGELLM_SERVER_SOURCE_BUILD',
+            '1').lower() not in ('1', 'true', 'yes')
+        server_command = self._server_cli_args(config, env_config,
+                                               remote_config, test_logger)
+
+        driver = 'tests/defs/scripts/server_dataset_eval_asr_driver.py'
+        python = self._hlapi_python(env_config, remote_config)
+        cmd = [
+            python,
+            driver,
+            '--server-command-json',
+            json.dumps(server_command),
+            '--dataset-file',
+            staged_dataset_file,
+            '--audio-root',
+            staged_audio_root,
+            '--concurrency',
+            str(concurrency),
+            '--output-file',
+            remote_output_file,
+        ]
+        env_vars = {}
+        if not resolve_plugin_from_wheel:
+            env_vars['EDGELLM_PLUGIN_PATH'] = os.path.join(
+                env_config.build_dir, 'lib', 'libNvInfer_edgellm_plugin.so')
+            env_vars['EDGELLM_NANOBIND_DIR'] = os.path.join(
+                env_config.build_dir, 'lib')
+        if env_config.trt_package_dir:
+            env_vars['LD_LIBRARY_PATH'] = \
+                f"$LD_LIBRARY_PATH:{env_config.trt_package_dir}/lib"
+        env_vars = env_vars or None
+
+        with timer_context(
+                f"Server dataset eval ASR ({config.test_case}) for "
+                f"{config.model_name}", test_logger):
+            # Audio requests are each individually much slower than a text
+            # chat completion (upload + transcription), so a multi-hundred
+            # request dataset needs more headroom than the LLM path's 3600s.
+            result = run_command(cmd=cmd,
+                                 remote_config=remote_config,
+                                 timeout=7200,
+                                 logger=test_logger,
+                                 env_vars=env_vars)
+
+        output = result.get('output', '')
+        if not result['success'] or 'SERVER_DATASET_EVAL_PASSED' not in output:
+            pytest.fail(f"Server dataset eval (ASR) failed:\n{output}")
+
+        if remote_config:
+            self._fetch_remote_file(remote_output_file, output_file,
+                                    remote_config, test_logger)
+
+        summary_line = next(
+            (line for line in output.splitlines()
+             if line.startswith('SERVER_DATASET_EVAL_SUMMARY: ')), None)
+        if summary_line is None:
+            pytest.fail(
+                f"Server dataset eval (ASR) produced no summary line:\n{output}"
+            )
+        summary = json.loads(
+            summary_line[len('SERVER_DATASET_EVAL_SUMMARY: '):])
+        test_logger.info("Server dataset eval (ASR) summary: %s", summary)
+
+        perf = summary["performance"]
+        if perf["num_failed"]:
+            pytest.fail(f"{perf['num_failed']}/{perf['num_requests']} "
+                        f"requests failed: {summary['failures_sample']}")
+
+        wer_script = os.path.join(env_config.llm_sdk_dir,
+                                  'examples/accuracy/scripts',
+                                  'calculate_wer_score.py')
+        wer_result = run_command([
+            'python3', wer_script, '--predictions_file', output_file,
+            '--dataset_file', dataset_file
+        ],
+                                 remote_config=None,
+                                 timeout=600,
+                                 logger=test_logger)
+        if not wer_result['success']:
+            pytest.fail(f"WER calculation failed: {wer_result.get('output')}")
+        match = re.search(r'WER:\s+([\d.]+)\s*%', wer_result['output'])
+        if not match:
+            pytest.fail(
+                f"Could not parse WER from output: {wer_result['output']}")
+        wer_pct = float(match.group(1))
+        test_logger.info("ASR WER: %.2f%%", wer_pct)
+        threshold = 25.0
+        if wer_pct > threshold:
+            pytest.fail(f"WER above threshold: {wer_pct:.2f}% "
+                        f"(max allowed: {threshold}%)")
+
+    def test_server_dataset_eval_tts(self, test_param: str,
+                                     remote_config: Optional[RemoteConfig],
+                                     test_logger: logging.Logger,
+                                     env_config: EnvironmentConfig) -> None:
+        """TTS counterpart of test_server_dataset_eval: drive a prepared
+        text dataset (SeedTTS_en_meta, tts_basic, ...) against the real
+        `/v1/audio/speech` endpoint of the real `tensorrt-edgellm-serve`
+        CLI.
+
+        TTS output is audio, not text, and the SDK's own accuracy.py
+        explicitly defers numeric scoring for it (see its OTHER_DATASETS
+        comment) -- there is no WER/ROUGE-equivalent metric for synthesized
+        speech yet. This is a smoke/perf check only: did the server return
+        a non-empty, correctly-headered PCM stream for every request.
+
+        Voice selection uses the dataset's top-level "speaker" field (a
+        name the server's /v1/voices already lists); the dataset's
+        "reference_wav"/"prompt_text" fields are for the direct-API voice
+        cloning path exercised by test_audio_pipeline.py's TTS e2e_bench,
+        not exposed by /v1/audio/speech, so they are unused here.
+        """
+        env_config.validate_for_checkpoint_builder_tests()
+        config = TestConfig.from_param_string(test_param,
+                                              ModelType.TTS,
+                                              TaskType.E2E_BENCH,
+                                              env_config,
+                                              validate_environment=False)
+        test_logger.info("Server dataset eval (TTS): model=%s dataset=%s",
+                         config.model_name, config.test_case)
+
+        dataset_file = config.get_test_case_file()
+        output_file = config.get_output_json_file()
+        concurrency = max(1, config.max_batch_size or 1)
+
+        remote_output_file = (os.path.join(
+            remote_config.remote_workspace, ".ci-files",
+            f"{config.param_str}.json") if remote_config else output_file)
+        dataset_file = self._stage_remote_file(dataset_file, remote_config,
+                                               test_logger)
+
+        # Default to a local compile against env_config.build_dir; set
+        # EDGELLM_SERVER_SOURCE_BUILD=0 to opt into wheel-based resolution.
+        resolve_plugin_from_wheel = os.environ.get(
+            'EDGELLM_SERVER_SOURCE_BUILD',
+            '1').lower() not in ('1', 'true', 'yes')
+        server_command = self._server_cli_args(config, env_config,
+                                               remote_config, test_logger)
+
+        driver = 'tests/defs/scripts/server_dataset_eval_tts_driver.py'
+        python = self._hlapi_python(env_config, remote_config)
+        cmd = [
+            python,
+            driver,
+            '--server-command-json',
+            json.dumps(server_command),
+            '--dataset-file',
+            dataset_file,
+            '--concurrency',
+            str(concurrency),
+            '--output-file',
+            remote_output_file,
+        ]
+        env_vars = {}
+        if not resolve_plugin_from_wheel:
+            env_vars['EDGELLM_PLUGIN_PATH'] = os.path.join(
+                env_config.build_dir, 'lib', 'libNvInfer_edgellm_plugin.so')
+            env_vars['EDGELLM_NANOBIND_DIR'] = os.path.join(
+                env_config.build_dir, 'lib')
+        if env_config.trt_package_dir:
+            env_vars['LD_LIBRARY_PATH'] = \
+                f"$LD_LIBRARY_PATH:{env_config.trt_package_dir}/lib"
+        env_vars = env_vars or None
+
+        with timer_context(
+                f"Server dataset eval TTS ({config.test_case}) for "
+                f"{config.model_name}", test_logger):
+            # Synthesis is the slowest per-request workload of the three
+            # server_dataset_eval variants; a ~1000-request dataset at
+            # mxbs1 (sequential) comfortably exceeds the LLM path's 3600s.
+            result = run_command(cmd=cmd,
+                                 remote_config=remote_config,
+                                 timeout=10800,
+                                 logger=test_logger,
+                                 env_vars=env_vars)
+
+        output = result.get('output', '')
+        if not result['success'] or 'SERVER_DATASET_EVAL_PASSED' not in output:
+            pytest.fail(f"Server dataset eval (TTS) failed:\n{output}")
+
+        if remote_config:
+            self._fetch_remote_file(remote_output_file, output_file,
+                                    remote_config, test_logger)
+
+        summary_line = next(
+            (line for line in output.splitlines()
+             if line.startswith('SERVER_DATASET_EVAL_SUMMARY: ')), None)
+        if summary_line is None:
+            pytest.fail(
+                f"Server dataset eval (TTS) produced no summary line:\n{output}"
+            )
+        summary = json.loads(
+            summary_line[len('SERVER_DATASET_EVAL_SUMMARY: '):])
+        test_logger.info("Server dataset eval (TTS) summary: %s", summary)
+
+        perf = summary["performance"]
+        if perf["num_failed"]:
+            pytest.fail(f"{perf['num_failed']}/{perf['num_requests']} "
+                        f"requests failed: {summary['failures_sample']}")
+        if not perf["total_audio_bytes"]:
+            pytest.fail("No audio bytes were returned for any request")
 
     def test_hlapi_generate(self, test_param: str, executable_files: Dict[str,
                                                                           str],

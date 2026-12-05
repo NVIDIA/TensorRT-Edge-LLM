@@ -53,6 +53,9 @@ struct RunnerDecl
     //! Keys that must appear in StageConfig::config. Presence only -- type and range stay
     //! with the runner, the only thing that knows what they mean.
     std::vector<std::string> requiredConfigKeys;
+    //! Every key StageConfig::config may hold. Empty leaves the check to the runner, which can then
+    //! refuse a key only when its stage is built.
+    std::vector<std::string> configKeys;
 
     //! Whether this runner can hold more than one request at a time. A deployment may declare
     //! a wider max_batch than the implementation has; the executor caps the cohort at what the
@@ -113,7 +116,8 @@ StageRegistry const& builtinRunners();
  *
  * Checks, per stage: the runner is in the table; StageKind agrees with the
  * declaration; every emitted port is declared with the same PortKind; every
- * bound input name is accepted; every required config key is present. A port
+ * bound input name is accepted; every required config key is present; and, for
+ * a runner that declares the config keys it reads, no other key is set. A port
  * the runner declares but the config omits is fine -- not every deployment
  * wants every output.
  *

@@ -73,8 +73,10 @@ def _reshape_acc_to_mn(acc: cute.Tensor,
 
 class DenseGemmKernel:
 
-    def __init__(self, tile_m, tile_n, tile_k, slices, descriptor_tile_n):
+    def __init__(self, tile_m, tile_n, tile_k, slices, descriptor_tile_n,
+                 raster_n=False):
         self.tile_shape_mnk = (tile_m, tile_n, tile_k)
+        self.raster_n = raster_n
         self.swap_ab = tile_m == 8
         self.a16_block_transposed = self.swap_ab
         self.mma_tile_shape_mnk = (
@@ -415,9 +417,16 @@ class DenseGemmKernel:
                 1) * k_tile_cnt // self.split_k_slices - k_tile_start
         direct_tile_valid = Int32(block_idx[2]) < Int32(
             tile_sched_params.problem_shape_ntile_mnl[1])
-        work_tile = WorkTileInfo(
-            (Int32(block_idx[0]), Int32(block_idx[2]), Int32(0)),
-            direct_tile_valid)
+        tile_m = Int32(block_idx[0])
+        tile_n = Int32(block_idx[2])
+        if cutlass.const_expr(self.raster_n):
+            # Keep activation rows hot across adjacent output-column tiles.
+            tiles_m = Int32(tile_sched_params.problem_shape_ntile_mnl[0])
+            tiles_n = Int32(tile_sched_params.problem_shape_ntile_mnl[1])
+            linear = tile_n * tiles_m + tile_m
+            tile_m = linear // tiles_n
+            tile_n = linear % tiles_n
+        work_tile = WorkTileInfo((tile_m, tile_n, Int32(0)), direct_tile_valid)
         mainloop_producer_state = pipeline.make_pipeline_state(
             pipeline.PipelineUserType.Producer, self.ab_stage)
         mainloop_consumer_state = pipeline.make_pipeline_state(

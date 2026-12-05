@@ -102,8 +102,8 @@ public:
         DecodingTokenStateContract tokenStateContract = DecodingTokenStateContract::kCommittedPlusLookahead,
         ContextCacheCommitPolicy commitPolicy = ContextCacheCommitPolicy::kIncludingGeneratedTokens);
 
-    //! The lookup policy a request runs under: its own, unless something forces bypass -- speech
-    //! output, thinker hidden-state capture, or an image without a content identity (which would key
+    //! The lookup policy a request runs under: its own, unless something forces bypass --
+    //! thinker hidden-state capture or an image without a content identity (which would key
     //! on the media token alone, every image's placeholder). @p mediaTokenIds is the deployment's
     //! media placeholder list; empty means the deployment hashes no media. @p imageDigests holds one
     //! identity per image of each sequence, as multimodal preprocessing computed them.

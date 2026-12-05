@@ -167,10 +167,11 @@ struct DeploymentConfig
     //! Return the concrete speculative decoding mode declared by the engine bundle.
     SpecDecodeMode specDecodeMode() const noexcept;
 
-    //! Select bounded SWA storage when its page budget is smaller than full storage. Context reuse selects full
-    //! storage, because bounded storage can resume only from exact cached endpoints. Exported capability metadata
-    //! remains unchanged.
-    void selectSwaKVCacheMode(bool contextReuseEnabled) noexcept;
+    //! Select bounded SWA storage when supported and smaller than full storage. Context reuse and live session
+    //! admission require full storage, because bounded storage can resume only from exact cached endpoints, and so
+    //! does a draft that owns its KV cache, because the runtime bounds only a single cache; the
+    //! attention window and exported capability metadata remain unchanged.
+    void selectSwaKVCacheMode(bool contextReuseEnabled, bool requiresSeatedAdmission = false) noexcept;
 };
 
 //! Create a `DeploymentConfig` from engine config paths and optional user-side drafting.

@@ -60,7 +60,8 @@ enum ActionInferenceOptionId : int
     NOISE_SEED = 912,
     CHECKPOINT_DIR = 913,
     ENABLE_CONTEXT_REUSE = 915,
-    TP_SIZE = 914
+    TP_SIZE = 914,
+    DISABLE_ACTION_CUDA_GRAPH = 916
 };
 
 struct ActionInferenceArgs
@@ -83,6 +84,7 @@ struct ActionInferenceArgs
     int32_t noiseSeed{5};
     rt::ContextCacheConfig contextCacheConfig;
     int32_t tpSize{1};
+    bool enableActionCudaGraph{true};
 };
 
 void printUsage(char const* programName)
@@ -93,7 +95,7 @@ void printUsage(char const* programName)
                  "[--output-file=<path>] [--dump-profile] [--profile-output-file=<path>] [--warmup=<number>] [--debug] "
                  "[--dump-output] [--batch-size=<number>] [--max-generate-length=<number>] [--noise-seed=<number>] "
                  "[--enable-context-reuse]"
-                 " [--tp-size=<number>]"
+                 " [--tp-size=<number>] [--disable-action-cuda-graph]"
               << std::endl;
     std::cerr << "Alpamayo VLM + action expert inference (no Eagle speculative decoding)." << std::endl;
     std::cerr << "Options:" << std::endl;
@@ -118,6 +120,8 @@ void printUsage(char const* programName)
     std::cerr << "  --noise-seed               Random seed for action diffusion initial noise trajectory (default: 5)"
               << std::endl;
     std::cerr << "  --tp-size                  Tensor-parallel size (default: 1)" << std::endl;
+    std::cerr << "  --disable-action-cuda-graph   Disable initialization-time action CUDA Graph (TP=1 default: on)"
+              << std::endl;
 }
 
 bool parseActionInferenceArgs(
@@ -152,7 +156,9 @@ bool parseActionInferenceArgs(
         {"enableContextReuse", no_argument, 0, ActionInferenceOptionId::ENABLE_CONTEXT_REUSE},
 
         {"tp-size", required_argument, 0, ActionInferenceOptionId::TP_SIZE},
-        {"tpSize", required_argument, 0, ActionInferenceOptionId::TP_SIZE}, {0, 0, 0, 0}};
+        {"tpSize", required_argument, 0, ActionInferenceOptionId::TP_SIZE},
+        {"disable-action-cuda-graph", no_argument, 0, ActionInferenceOptionId::DISABLE_ACTION_CUDA_GRAPH},
+        {"disableActionCudaGraph", no_argument, 0, ActionInferenceOptionId::DISABLE_ACTION_CUDA_GRAPH}, {0, 0, 0, 0}};
 
     int opt;
     while ((opt = getopt_long(argc, argv, "", inferenceOptions, nullptr)) != -1)
@@ -167,6 +173,7 @@ bool parseActionInferenceArgs(
         case ActionInferenceOptionId::ENABLE_CONTEXT_REUSE: args.contextCacheConfig.enabled = true; break;
         case ActionInferenceOptionId::OUTPUT_FILE: args.outputFile = optarg; break;
         case ActionInferenceOptionId::DEBUG: args.debug = true; break;
+        case ActionInferenceOptionId::DISABLE_ACTION_CUDA_GRAPH: args.enableActionCudaGraph = false; break;
         case ActionInferenceOptionId::DUMP_PROFILE: args.dumpProfile = true; break;
         case ActionInferenceOptionId::PROFILE_OUTPUT_FILE: args.profileOutputFile = optarg; break;
         case ActionInferenceOptionId::WARMUP:
@@ -680,6 +687,7 @@ int runActionInference(int argc, char* argv[], int32_t worldSize, int32_t proces
         options.contextCacheConfig = args.contextCacheConfig;
         options.checkpointDir = args.checkpointDir;
         options.parallelConfig.tensorParallelSize = args.tpSize;
+        options.enableActionCudaGraph = args.enableActionCudaGraph;
         options.parallelConfig.launchMode = launchMode;
         if (args.tpSize == 1)
         {

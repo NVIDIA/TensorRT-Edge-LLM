@@ -383,6 +383,7 @@ bool Pi05Builder::build()
         return false;
     }
 
+    builder::makeEmptyShapeInputDynamic(*network, trt_edgellm::binding_names::kContextSequenceCountCarrier);
     LOG_DEBUG("%s", builder::printNetworkInfo(network.get(), ("pi0.5 " + mComponent).c_str()).c_str());
 
     if (!validateProfileNames(*network))
@@ -547,6 +548,10 @@ bool Pi05Builder::setupOptimizationProfile(
         nvinfer1::Dims const minDims = dimsFromJson(shape.at("min"));
         nvinfer1::Dims const optDims = dimsFromJson(shape.at("opt"));
         nvinfer1::Dims maxDims = dimsFromJson(shape.at("max"));
+        if (name == trt_edgellm::binding_names::kContextSequenceCountCarrier)
+        {
+            maxDims.d[0] = builder::emptyShapeInputProfileMax();
+        }
 
         if (!dimsLessEqual(minDims, optDims) || !dimsLessEqual(optDims, maxDims))
         {

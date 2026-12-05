@@ -298,6 +298,12 @@ Both PLE paths preserve Gemma4's embedding multiplier and use an FP8 pool
 input with dequantization inside the engine. Token and PLE options can be
 selected independently.
 
+The shared Gemma4 E2B PLE projection stays in FP16 during checkpoint
+quantization by default. Other Gemma4 models follow the selected backbone
+recipe for their shared projection. To quantize the E2B projection, pass
+`--quantize-gemma4-ple-projection` with `--quantization` to
+`trtedge quantize llm`. You can select PLE table quantization independently.
+
 ## Supported Methods
 
 | Component | Methods |

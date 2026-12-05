@@ -24,6 +24,7 @@ from torch.nn import functional as F
 from .... import config as config_module
 from ....checkpoint import checkpoint_utils, loader
 from ... import linear
+from . import precision
 
 
 @torch.library.custom_op("trt::safety_attention_plugin", mutates_args=())
@@ -267,8 +268,24 @@ class SafetyCausalLM(nn.Module):
 
 
 def load_safety_model_config(model_dir):
-    return config_module.ModelConfig.from_pretrained(
+    config = config_module.ModelConfig.from_pretrained(
         model_dir, default_attention_scale=lambda head_dim: head_dim**-0.5)
+    quant = config.quant
+    # InternVL's language_model.model wrapper leaves a model prefix after
+    # shared parsing; make_linear uses the unwrapped decoder namespace.
+    return dataclasses.replace(
+        config,
+        quant=dataclasses.replace(
+            quant,
+            excluded=[name.removeprefix("model.") for name in quant.excluded],
+            layer_overrides={
+                name.removeprefix("model."): value
+                for name, value in quant.layer_overrides.items()
+            },
+            layer_group_sizes={
+                name.removeprefix("model."): value
+                for name, value in quant.layer_group_sizes.items()
+            }))
 
 
 def load_safety_llm(model_dir,
@@ -285,6 +302,7 @@ def load_safety_llm(model_dir,
                                      num_hidden_layers=num_decoder_layers)
     model = SafetyCausalLM(config).half().eval()
     loader.load_weights(model, model_dir, device="cpu", mapping=config.mapping)
+    precision.validate_linears(model, loader.iter_checkpoint_keys(model_dir))
     if reduced_vocab_dir:
         from ....vocab_reduction.onnx_export import \
             apply_reduced_vocab_from_dir

@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -44,6 +45,7 @@
 
 using namespace trt_edgellm::rt::multiStage;
 using nlohmann::json;
+using trt_edgellm::rt::AudioChunk;
 using trt_edgellm::rt::AudioStreamChannel;
 using trt_edgellm::rt::SharedResources;
 using trt_edgellm::rt::StreamChannel;
@@ -56,6 +58,7 @@ namespace
 constexpr char const* kProducerRunner = "unittest.executor.producer";
 constexpr char const* kConsumerRunner = "unittest.executor.consumer";
 constexpr char const* kVocoderRunner = "unittest.executor.vocoder";
+constexpr char const* kAudioWriterRunner = "unittest.executor.audio_writer";
 //! Above any count a test asks for, so a producer's buffer never moves under a reader.
 constexpr size_t kMaxTokens = 64;
 //! Above the steps any test takes per member. A stage stepped past it throws rather than spinning.
@@ -88,6 +91,11 @@ struct StageRecord
 struct Probe
 {
     std::map<std::string, StageRecord> stages;
+    //! Every step and finish() of every stage, in order: "<stage>:step:<slot>:<status>" and
+    //! "<stage>:finish:<slot>:<reason>".
+    Strings events;
+    //! Called with the stage and the batch slot before each step.
+    std::function<void(std::string const&, int32_t)> onStep;
     //! For a stage that cancels its own request, as a caller's cancel landing mid-step would.
     MultiStageRuntime* runtime{nullptr};
     std::atomic<int32_t> wakes{0};
@@ -96,6 +104,8 @@ struct Probe
     void reset()
     {
         stages.clear();
+        events.clear();
+        onStep = nullptr;
         runtime = nullptr;
         wakes = 0;
         waiting = false;
@@ -122,17 +132,23 @@ StageRecord& record(std::string const& stage)
  *
  * Knobs: `publish` (false: never binds `tokens`); `hold_after` and `hold_steps` (once that many tokens are
  * written, kBlocked for that many steps); `throw_prepare_slot`, `fail_slot` (kFailed on that member's first
- * step), `throw_finish_slot`, `throw_report_slot` and `refuse_slot` (admit() says "busy"), each a batch slot;
+ * step), `throw_finish_slot`, `throw_report_slot`, `throw_admit_slot` and `refuse_slot` (admit() says "busy"), each a
+ * batch slot;
  * `throw_on_call` (the stepCohort() call, from 1, that throws); `throw_int` (the other throw_* knobs throw an
  * int rather than a std::exception); `cancel_slot` (cancels that member in its first step); `cancel_at_last` (cancels
- * in the step that reads the last token); `wait_for_wake` (the first step waits for the abandon wake registered in
- * prepare()); `report` (diagnostics() gives the request id and the member's step count).
+ * in the step that reads the last token) and `cancel_at_last_slot` (only that member's); `wait_for_wake` (the first
+ * step waits for the abandon wake registered in prepare()); `report` (diagnostics() gives the request id and the
+ * member's step count); `ends_audio` (finish() ends the audio sink it is handed as a vocoder does: an empty final
+ * chunk, then finish() with the reason that maps to the member's); `drains_on_finish` (finish() of a member it has
+ * not written all of ends what it writes for every member at its next step, as a backbone stepping a reply out of a
+ * session it shares with the cohort ends theirs too).
  */
 class FakeStage final : public IStage
 {
 public:
     explicit FakeStage(StageInitContext const& init)
         : mId(init.config->id)
+        , mPort(init.config->emits.empty() ? std::string("tokens") : init.config->emits.front().id)
         , mMaxBatch(init.maxBatch)
         , mReads(init.config->findInput("tokens") != nullptr)
         , mCount(init.config->config.value("count", 4))
@@ -143,14 +159,19 @@ public:
         , mThrowPrepareSlot(init.config->config.value("throw_prepare_slot", -1))
         , mThrowOnCall(init.config->config.value("throw_on_call", -1))
         , mFailSlot(init.config->config.value("fail_slot", -1))
+        , mFailReason(init.config->config.value("fail_reason", std::string{}))
         , mThrowFinishSlot(init.config->config.value("throw_finish_slot", -1))
         , mThrowReportSlot(init.config->config.value("throw_report_slot", -1))
         , mThrowInt(init.config->config.value("throw_int", false))
         , mRefuseSlot(init.config->config.value("refuse_slot", -1))
+        , mThrowAdmitSlot(init.config->config.value("throw_admit_slot", -1))
         , mCancelSlot(init.config->config.value("cancel_slot", -1))
         , mCancelAtLast(init.config->config.value("cancel_at_last", false))
+        , mCancelAtLastSlot(init.config->config.value("cancel_at_last_slot", -1))
         , mWaitForWake(init.config->config.value("wait_for_wake", false))
         , mReport(init.config->config.value("report", false))
+        , mEndsAudio(init.config->config.value("ends_audio", false))
+        , mDrainsOnFinish(init.config->config.value("drains_on_finish", false))
     {
         auto& seen = record(mId);
         ++seen.built;
@@ -173,6 +194,10 @@ public:
 
     bool admit(StageExecContext const& ctx, std::string& reason) override
     {
+        if (ctx.slot->batchSlot == mThrowAdmitSlot)
+        {
+            explode("admit exploded");
+        }
         if (ctx.slot->batchSlot == mRefuseSlot)
         {
             reason = "busy";
@@ -218,28 +243,13 @@ public:
     StageStatus step(StageExecContext& ctx) override
     {
         auto const slot = ctx.slot->batchSlot;
-        auto& row = mRows.at(static_cast<size_t>(slot));
-        ++record(mId).steps[slot];
-        if (++row.steps > kStepCap)
+        if (probe().onStep)
         {
-            throw std::runtime_error(mId + " was stepped past the cap");
+            probe().onStep(mId, slot);
         }
-        if (slot == mCancelSlot && row.steps == 1)
-        {
-            probe().runtime->cancel(*ctx.slot);
-        }
-        if (mWaitForWake && row.steps == 1)
-        {
-            probe().waiting = true;
-            std::unique_lock<std::mutex> lock(mWakeMutex);
-            bool const woken = mWakeCv.wait_for(lock, kWakeWait, [this]() { return mWoken; });
-            return woken ? StageStatus::kMore : StageStatus::kFailed;
-        }
-        if (slot == mFailSlot && row.steps == 1)
-        {
-            return StageStatus::kFailed;
-        }
-        return mReads ? read(ctx, row) : write(ctx, row);
+        auto const status = advance(ctx);
+        probe().events.push_back(mId + ":step:" + std::to_string(slot) + ":" + toString(status));
+        return status;
     }
 
     void stepCohort(std::vector<StageExecContext*> const& members, std::vector<StageStatus>& statuses) override
@@ -264,6 +274,21 @@ public:
     {
         auto const slot = ctx.slot->batchSlot;
         record(mId).finishes[slot].push_back(toString(reason));
+        probe().events.push_back(mId + ":finish:" + std::to_string(slot) + ":" + toString(reason));
+        if (mEndsAudio && ctx.audioSink != nullptr)
+        {
+            AudioChunk last;
+            last.isFinal = true;
+            ctx.audioSink->push(std::move(last));
+            ctx.audioSink->finish(reason == FinishReason::kCompleted ? trt_edgellm::rt::FinishReason::kEndId
+                    : reason == FinishReason::kCancelled             ? trt_edgellm::rt::FinishReason::kCancelled
+                                                                     : trt_edgellm::rt::FinishReason::kError);
+        }
+        if (mDrainsOnFinish && !mReads
+            && static_cast<int32_t>(mRows.at(static_cast<size_t>(slot)).values.size()) < countFor(slot))
+        {
+            mDrained = true;
+        }
         if (slot == mThrowFinishSlot)
         {
             explode("finish exploded");
@@ -273,6 +298,11 @@ public:
     void reset() override
     {
         ++record(mId).resets;
+    }
+
+    std::string failureReason(RequestSlot const& slot) const override
+    {
+        return slot.batchSlot == mFailSlot ? mFailReason : std::string{};
     }
 
     json diagnostics(RequestSlot const& slot) const override
@@ -306,10 +336,43 @@ private:
         throw std::runtime_error(message);
     }
 
+    StageStatus advance(StageExecContext& ctx)
+    {
+        auto const slot = ctx.slot->batchSlot;
+        auto& row = mRows.at(static_cast<size_t>(slot));
+        ++record(mId).steps[slot];
+        if (++row.steps > kStepCap)
+        {
+            throw std::runtime_error(mId + " was stepped past the cap");
+        }
+        if (slot == mCancelSlot && row.steps == 1)
+        {
+            probe().runtime->cancel(*ctx.slot);
+        }
+        if (mWaitForWake && row.steps == 1)
+        {
+            probe().waiting = true;
+            std::unique_lock<std::mutex> lock(mWakeMutex);
+            bool const woken = mWakeCv.wait_for(lock, kWakeWait, [this]() { return mWoken; });
+            return woken ? StageStatus::kMore : StageStatus::kFailed;
+        }
+        if (slot == mFailSlot && row.steps == 1)
+        {
+            return StageStatus::kFailed;
+        }
+        return mReads ? read(ctx, row) : write(ctx, row);
+    }
+
+    //! How many tokens a writer writes for batch slot @p slot.
+    int32_t countFor(int32_t slot) const
+    {
+        auto const index = static_cast<size_t>(slot);
+        return index < mCountBySlot.size() ? mCountBySlot[index] : mCount;
+    }
+
     StageStatus write(StageExecContext& ctx, Row& row)
     {
-        auto const slot = static_cast<size_t>(ctx.slot->batchSlot);
-        auto const count = slot < mCountBySlot.size() ? mCountBySlot[slot] : mCount;
+        auto const count = countFor(ctx.slot->batchSlot);
         if (static_cast<int32_t>(row.values.size()) == mHoldAfter && row.held < mHoldSteps)
         {
             ++row.held;
@@ -317,13 +380,13 @@ private:
         }
         row.values.push_back(
             static_cast<int32_t>(ctx.slot->requestId) * 100 + static_cast<int32_t>(row.values.size()) + 1);
-        bool const complete = static_cast<int32_t>(row.values.size()) == count;
+        bool const complete = mDrained || static_cast<int32_t>(row.values.size()) == count;
         if (mPublish)
         {
             PortValue value{row.values.data(), {static_cast<int64_t>(row.values.size())}, PortKind::kText,
                 static_cast<int32_t>(sizeof(int32_t))};
             value.complete = complete;
-            ctx.out->bind("tokens", value);
+            ctx.out->bind(mPort, value);
         }
         return complete ? StageStatus::kDone : StageStatus::kMore;
     }
@@ -345,7 +408,7 @@ private:
         {
             return StageStatus::kBlocked;
         }
-        if (mCancelAtLast)
+        if (mCancelAtLast || ctx.slot->batchSlot == mCancelAtLastSlot)
         {
             probe().runtime->cancel(*ctx.slot);
         }
@@ -363,6 +426,7 @@ private:
     }
 
     std::string const mId;
+    std::string const mPort; //!< The port a writer binds: the first it emits.
     int32_t const mMaxBatch;
     bool const mReads;
     int32_t const mCount;
@@ -373,16 +437,23 @@ private:
     int32_t const mThrowPrepareSlot;
     int32_t const mThrowOnCall;
     int32_t const mFailSlot;
+    std::string const mFailReason;
     int32_t const mThrowFinishSlot;
     int32_t const mThrowReportSlot;
     bool const mThrowInt;
     int32_t const mRefuseSlot;
+    int32_t const mThrowAdmitSlot;
     int32_t const mCancelSlot;
     bool const mCancelAtLast;
+    int32_t const mCancelAtLastSlot;
     bool const mWaitForWake;
     bool const mReport;
+    bool const mEndsAudio;
+    bool const mDrainsOnFinish;
     std::vector<Row> mRows;
     int32_t mCalls{0};
+    //! drains_on_finish has fired: every member's next write is its last.
+    bool mDrained{false};
     std::mutex mWakeMutex;
     std::condition_variable mWakeCv;
     bool mWoken{false};
@@ -416,7 +487,8 @@ StageRegistry fakeRunners(StageFactory consumer = &buildFake)
     return {{declaration(kProducerRunner, {"tokens", PortKind::kText}, {}, true), &buildFake},
         {declaration(kConsumerRunner, {"text", PortKind::kText}, {"tokens"}, true), consumer},
         // Does not batch, so a route through it seats one request whatever its max_batch.
-        {declaration(kVocoderRunner, {"audio", PortKind::kAudio}, {"tokens"}, false), &buildFake}};
+        {declaration(kVocoderRunner, {"audio", PortKind::kAudio}, {"tokens"}, false), &buildFake},
+        {declaration(kAudioWriterRunner, {"audio", PortKind::kAudio}, {}, true), &buildFake}};
 }
 
 //! A stage that reads the producer's tokens and emits one terminal port.
@@ -447,6 +519,19 @@ json withVocoder(
     return topology;
 }
 
+//! Two independent writers, both @p width wide, each holding a terminal: `text`, whose port is text, then `speech`,
+//! whose port is audio.
+json twoWriters(int32_t width, json text, json speech)
+{
+    json const textStage{{"id", "text"}, {"runner", kProducerRunner}, {"max_batch", width}, {"config", std::move(text)},
+        {"emits", json::array({{{"id", "tokens"}, {"kind", "text"}, {"terminal", true}}})}};
+    json const speechStage{{"id", "speech"}, {"runner", kAudioWriterRunner}, {"max_batch", width},
+        {"config", std::move(speech)},
+        {"emits", json::array({{{"id", "audio"}, {"kind", "audio"}, {"terminal", true}}})}};
+    return {{"schema_version", MultiStageConfig::kSchemaVersion}, {"label", "executor"},
+        {"stages", json::array({textStage, speechStage})}, {"terminals", json::array({"text:tokens", "speech:audio"})}};
+}
+
 //! What the producer writes for @p requestId.
 std::vector<int32_t> tokensOf(uint64_t requestId, int32_t count)
 {
@@ -475,6 +560,21 @@ bool stepped(std::string const& stage, int32_t slot)
     auto const& calls = record(stage).calls;
     return std::any_of(calls.begin(), calls.end(),
         [slot](std::vector<int32_t> const& call) { return std::find(call.begin(), call.end(), slot) != call.end(); });
+}
+
+//! Where in Probe::events the @p occurrence-th event starting with @p prefix is, counting from 1; -1 when there is
+//! none.
+int64_t position(std::string const& prefix, int32_t occurrence = 1)
+{
+    auto const& events = probe().events;
+    for (size_t index = 0; index < events.size(); ++index)
+    {
+        if (events[index].rfind(prefix, 0) == 0 && --occurrence == 0)
+        {
+            return static_cast<int64_t>(index);
+        }
+    }
+    return -1;
 }
 
 class MultiStageRuntimeTest : public ::testing::Test
@@ -946,6 +1046,23 @@ TEST_F(MultiStageRuntimeTest, AStepThatFailsEndsOnlyThatMember)
     EXPECT_EQ(record("consumer").received[0], tokensOf(slots[0]->requestId, 3));
 }
 
+// Given a cohort of two whose consumer returns kFailed on the second member's first step and gives a reason,
+// When the cohort runs,
+// Then that member fails with the reason after the stage's name in place of "step failed", while the first completes.
+TEST_F(MultiStageRuntimeTest, AStepThatFailsReportsTheReasonItsStageGives)
+{
+    MultiStageRuntime runtime;
+    load(runtime, pipeline(json{{"count", 3}}, json{{"fail_slot", 1}, {"fail_reason", "out of reply"}}, 2));
+    auto const slots = seat(runtime, 2);
+
+    auto const responses = run(runtime, slots);
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_FALSE(responses[1].ok);
+    EXPECT_EQ(responses[1].error, "stage 'consumer': out of reply");
+    EXPECT_TRUE(responses[0].ok) << responses[0].error;
+}
+
 // Given a cohort of two whose consumer, the stage holding the text terminal, throws in finish() for the first member,
 // When the cohort runs,
 // Then that member fails with an error naming the stage and its terminal reads kFailed, while the consumer still
@@ -1033,6 +1150,69 @@ TEST_F(MultiStageRuntimeTest, AnAdmissionRefusalNamesTheStageAndSeatsNothing)
     EXPECT_EQ(submit(runtime, error), nullptr);
     EXPECT_EQ(error, "stage 'consumer': refused the request: busy");
     EXPECT_EQ(run(runtime, {first}).size(), 1U);
+}
+
+// Given a consumer whose admit() throws a std::exception for the request a cohort would seat second,
+// When two requests are submitted,
+// Then the second is refused with "stage 'consumer': admit exploded" and takes no seat: the cohort runs the first
+// alone.
+TEST_F(MultiStageRuntimeTest, AnAdmissionThatThrowsNamesTheStageAndSeatsNothing)
+{
+    MultiStageRuntime runtime;
+    load(runtime, pipeline(json::object(), json{{"throw_admit_slot", 1}}, 2));
+    std::string error;
+    auto* const first = submit(runtime, error);
+    ASSERT_NE(first, nullptr) << error;
+
+    EXPECT_EQ(submit(runtime, error), nullptr);
+    EXPECT_EQ(error, "stage 'consumer': admit exploded");
+    EXPECT_EQ(run(runtime, {first}).size(), 1U);
+}
+
+// Given a consumer whose admit() throws an int for the request a cohort would seat second,
+// When two requests are submitted,
+// Then submit() returns rather than letting the int escape, refusing the second with
+// "stage 'consumer': unknown exception in admit()", and the cohort runs the first alone.
+TEST_F(MultiStageRuntimeTest, AnAdmissionThatThrowsANonStandardExceptionStaysInsideSubmit)
+{
+    MultiStageRuntime runtime;
+    load(runtime, pipeline(json::object(), json{{"throw_admit_slot", 1}, {"throw_int", true}}, 2));
+    std::string error;
+    auto* const first = submit(runtime, error);
+    ASSERT_NE(first, nullptr) << error;
+
+    RequestSlot* second = first;
+    EXPECT_NO_THROW(second = submit(runtime, error));
+    EXPECT_EQ(second, nullptr);
+    EXPECT_EQ(error, "stage 'consumer': unknown exception in admit()");
+    EXPECT_EQ(run(runtime, {first}).size(), 1U);
+}
+
+// Given a cohort of two on two independent writers, text then speech, where member 0 finishes speech in its first
+// step and text in its third while member 1 writes longer, and speech's third stepCohort() call, which holds member 1
+// alone, throws,
+// When the cohort runs,
+// Then member 0 is ok with both terminals completed, although its last stage finished earlier in the round that
+// threw, and only member 1 fails, with speech's message.
+TEST_F(MultiStageRuntimeTest, AMemberWhoseStagesAreAllDoneSurvivesALaterThrowInTheSameRound)
+{
+    MultiStageRuntime runtime;
+    load(
+        runtime, twoWriters(2, json{{"count_by_slot", {3, 6}}}, json{{"count_by_slot", {1, 6}}, {"throw_on_call", 3}}));
+    std::string error;
+    auto* const first = submit(runtime, error, /*audio=*/true);
+    ASSERT_NE(first, nullptr) << error;
+    auto* const second = submit(runtime, error, /*audio=*/true);
+    ASSERT_NE(second, nullptr) << error;
+
+    auto const responses = run(runtime, {first, second});
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_TRUE(responses[0].ok) << responses[0].error;
+    EXPECT_THAT(
+        reasonsOf(responses[0]), ::testing::UnorderedElementsAre("text:tokens:completed", "speech:audio:completed"));
+    EXPECT_FALSE(responses[1].ok);
+    EXPECT_THAT(responses[1].error, HasSubstr("stage 'speech': stepCohort exploded"));
 }
 
 // Given a topology whose consumer holds the text terminal and whose vocoder holds the audio terminal,
@@ -1148,4 +1328,153 @@ TEST_F(MultiStageRuntimeTest, ANonStdExceptionFromDiagnosticsFailsTheRequestInst
 
     ASSERT_EQ(responses.size(), 1U);
     EXPECT_EQ(responses[0].error, "stage 'consumer': unknown exception in diagnostics()");
+}
+
+// Given a cohort of two whose producer writes two tokens for the first member and six for the second
+// When the cohort runs
+// Then each stage finishes the first member once, with kCompleted, the producer before the consumer and both before
+// the producer's third step of the second member, which still receives all six of its tokens: a member whose stages
+// are all done is finished in the round its last one completes, not when its cohort-mate is
+TEST_F(MultiStageRuntimeTest, AMemberIsFinishedInTheRoundItsLastStageCompletes)
+{
+    MultiStageRuntime runtime;
+    load(runtime, pipeline(json{{"count_by_slot", {2, 6}}}, json::object(), 2));
+    auto const slots = seat(runtime, 2);
+
+    auto const responses = run(runtime, slots);
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_TRUE(responses[0].ok) << responses[0].error;
+    EXPECT_EQ(record("producer").finishes[0], Strings{"completed"});
+    EXPECT_EQ(record("consumer").finishes[0], Strings{"completed"});
+    EXPECT_TRUE(responses[1].ok) << responses[1].error;
+    EXPECT_EQ(record("consumer").received[1], tokensOf(slots[1]->requestId, 6));
+    auto const producerFinish = position("producer:finish:0:");
+    auto const consumerFinish = position("consumer:finish:0:");
+    auto const thirdStep = position("producer:step:1:", 3);
+    ASSERT_GE(producerFinish, 0);
+    ASSERT_GE(consumerFinish, 0);
+    ASSERT_GE(thirdStep, 0);
+    EXPECT_LT(producerFinish, consumerFinish);
+    EXPECT_LT(consumerFinish, thirdStep);
+}
+
+// Given a cohort of two whose producer writes two tokens for the first member and six for the second, and whose
+// consumer throws in finish() for the first
+// When the cohort runs
+// Then that finish runs, once, before the second member's last step, and fails the first member alone, with
+// "stage 'consumer': finish exploded" and its terminal reading kFailed, while the second completes with all its tokens
+TEST_F(MultiStageRuntimeTest, AFinishThrowForAMemberFinishedEarlyFailsOnlyThatMember)
+{
+    MultiStageRuntime runtime;
+    load(runtime, pipeline(json{{"count_by_slot", {2, 6}}}, json{{"throw_finish_slot", 0}}, 2));
+    auto const slots = seat(runtime, 2);
+
+    auto const responses = run(runtime, slots);
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_EQ(record("consumer").finishes[0], Strings{"completed"});
+    EXPECT_FALSE(responses[0].ok);
+    EXPECT_EQ(responses[0].error, "stage 'consumer': finish exploded");
+    EXPECT_EQ(reasonsOf(responses[0]), Strings{"consumer:text:failed"});
+    EXPECT_TRUE(responses[1].ok) << responses[1].error;
+    EXPECT_EQ(reasonsOf(responses[1]), Strings{"consumer:text:completed"});
+    EXPECT_EQ(record("consumer").received[1], tokensOf(slots[1]->requestId, 6));
+    auto const thrown = position("consumer:finish:0:");
+    auto const lastStep = position("consumer:step:1:done");
+    ASSERT_GE(thrown, 0);
+    ASSERT_GE(lastStep, 0);
+    EXPECT_LT(thrown, lastStep);
+}
+
+// Given a cohort of two whose producer writes two tokens for the first member and six for the second, and whose
+// consumer cancels the first member in the step that reads its last token, a step it ends with kDone
+// When the cohort runs
+// Then both stages finish the first member with kCancelled, before the second member's last step, and its terminal
+// reads kCancelled, while the second completes: a cancel seen in a member's last step is read before it is finished
+TEST_F(MultiStageRuntimeTest, AMemberCancelledInItsLastStepIsFinishedEarlyAsCancelled)
+{
+    MultiStageRuntime runtime;
+    probe().runtime = &runtime;
+    load(runtime, pipeline(json{{"count_by_slot", {2, 6}}}, json{{"cancel_at_last_slot", 0}}, 2));
+    auto const slots = seat(runtime, 2);
+
+    auto const responses = run(runtime, slots);
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_EQ(record("producer").finishes[0], Strings{"cancelled"});
+    EXPECT_EQ(record("consumer").finishes[0], Strings{"cancelled"});
+    EXPECT_TRUE(responses[0].ok) << responses[0].error;
+    EXPECT_EQ(reasonsOf(responses[0]), Strings{"consumer:text:cancelled"});
+    EXPECT_TRUE(responses[1].ok) << responses[1].error;
+    EXPECT_EQ(reasonsOf(responses[1]), Strings{"consumer:text:completed"});
+    auto const finished = position("consumer:finish:0:");
+    auto const lastStep = position("consumer:step:1:done");
+    ASSERT_GE(finished, 0);
+    ASSERT_GE(lastStep, 0);
+    EXPECT_LT(finished, lastStep);
+}
+
+// Given a cohort of two on two independent writers, text then speech, both writing one token for the first member and
+// six for the second, whose speech stage ends the audio sink it is handed as a vocoder does
+// When the cohort runs
+// Then the first member's audio channel has ended by the second member's next step on speech, with kEndId and a
+// single final chunk: a member's terminals end once its own stages are done, and only once
+TEST_F(MultiStageRuntimeTest, AMembersAudioEndsWhileItsCohortMateRuns)
+{
+    MultiStageRuntime runtime;
+    load(
+        runtime, twoWriters(2, json{{"count_by_slot", {1, 6}}}, json{{"count_by_slot", {1, 6}}, {"ends_audio", true}}));
+    std::string error;
+    auto* const first = submit(runtime, error, /*audio=*/true);
+    ASSERT_NE(first, nullptr) << error;
+    auto* const second = submit(runtime, error, /*audio=*/true);
+    ASSERT_NE(second, nullptr) << error;
+    std::vector<bool> firstEnded;
+    probe().onStep = [&](std::string const& stage, int32_t slot) {
+        if (stage == "speech" && slot == 1)
+        {
+            firstEnded.push_back(mAudio[0]->isFinished());
+        }
+    };
+
+    auto const responses = run(runtime, {first, second});
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_TRUE(responses[0].ok && responses[1].ok) << responses[0].error << responses[1].error;
+    EXPECT_EQ(firstEnded, (std::vector<bool>{false, true, true, true, true, true}));
+    EXPECT_EQ(mAudio[0]->finishReason(), trt_edgellm::rt::FinishReason::kEndId);
+    std::vector<bool> finals;
+    while (auto chunk = mAudio[0]->waitPop(std::chrono::milliseconds(0)))
+    {
+        finals.push_back(chunk->isFinal);
+    }
+    EXPECT_EQ(finals, std::vector<bool>{true});
+}
+
+// Given a cohort of two whose producer writes eight tokens for each member and, finishing a member it has not written
+// all of, ends what it writes for every member, and whose second member is cancelled in the producer's first step
+// When the cohort runs
+// Then the first member still receives all eight of its tokens, and both stages finish the second, with kCancelled,
+// once and only after the first member's last step: a member is finished early only once every stage of its own is
+// done, since a stage may reach its whole cohort when it finishes a member it still holds
+TEST_F(MultiStageRuntimeTest, OnlyAMemberWhoseStagesAreAllDoneIsFinishedEarly)
+{
+    MultiStageRuntime runtime;
+    probe().runtime = &runtime;
+    load(runtime, pipeline(json{{"count", 8}, {"cancel_slot", 1}, {"drains_on_finish", true}}, json::object(), 2));
+    auto const slots = seat(runtime, 2);
+
+    auto const responses = run(runtime, slots);
+
+    ASSERT_EQ(responses.size(), 2U);
+    EXPECT_TRUE(responses[0].ok) << responses[0].error;
+    EXPECT_EQ(record("consumer").received[0], tokensOf(slots[0]->requestId, 8));
+    EXPECT_EQ(record("producer").finishes[1], Strings{"cancelled"});
+    EXPECT_EQ(record("consumer").finishes[1], Strings{"cancelled"});
+    auto const finished = position("producer:finish:1:");
+    auto const lastStep = position("consumer:step:0:done");
+    ASSERT_GE(finished, 0);
+    ASSERT_GE(lastStep, 0);
+    EXPECT_GT(finished, lastStep);
 }

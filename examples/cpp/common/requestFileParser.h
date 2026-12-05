@@ -42,6 +42,9 @@ namespace exampleUtils
  *     "sampling_seed": uint64,                 // optional stable default seed
  *     "spec_proposal_sampling": str,           // auto (default), greedy, or probabilistic
  *     "logit_bias": {token_id: bias},         // optional default for all requests
+ *     "presence_penalty": float,              // optional default for all requests, [-2, 2], default 0
+ *     "frequency_penalty": float,             // optional default for all requests, [-2, 2], default 0
+ *     "repetition_penalty": float,            // optional default for all requests, > 0, default 1
  *     "guided_decoding": {                    // optional default for all requests
  *       <mode>: ...,                          // exactly one of json_object, json_schema, regex,
  *                                             //   ebnf, structural_tag, choice
@@ -63,6 +66,8 @@ namespace exampleUtils
  *       {
  *         "lora_name": str,                   // optional
  *         "logit_bias": {token_id: bias},     // optional, overrides top-level default
+ *         "presence_penalty": float,          // optional, overrides top-level default; likewise
+ *                                             //   frequency_penalty and repetition_penalty
  *         "guided_decoding": {...},           // optional, overrides top-level default
  *         "num_logprobs": int,                // optional, overrides top-level default (batch runs at max)
  *         "disable_spec_decode": bool,

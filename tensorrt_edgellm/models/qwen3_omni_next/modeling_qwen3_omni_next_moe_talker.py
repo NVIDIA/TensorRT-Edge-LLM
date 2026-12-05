@@ -28,7 +28,7 @@ with shared expert) configured for the Talker codec vocabulary:
 * ``vocab_size = 5120`` (codec vocab, NOT the text vocab)
 * ``model_type = 'qwen3_omni_next_talker_text'``
 
-The TTS runtime only needs three extras vs a plain Qwen3.5 MoE causal LM:
+The talker stage only needs three extras vs a plain Qwen3.5 MoE causal LM:
 
 1. The pre-lm_head hidden states are emitted as a second ONNX output so the
    C++ Talker -> CodePredictor residual path can pick them up.

@@ -33,6 +33,7 @@
 #include "runtime/decoding/decoderUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/decoding/specDecodeUtils.h"
 #include "runtime/preprocess/embeddingPreprocessor.h"
 #include "sampler/sampling.h"
@@ -800,6 +801,11 @@ bool EagleDecoder::runBaseModelVerification(DecodingInferenceContext& context)
             mRuntime.logitBias, mRuntime.base.pipelineIO.outputLogits, context, verifyTokenCount, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        applyPenaltiesVerify(
+            mRuntime.penalty, mRuntime.base.pipelineIO.outputLogits, context, verifyInputs, context.stream);
+    }
 
     if (context.hasGuidedDecoding)
     {
@@ -848,7 +854,7 @@ bool EagleDecoder::runBaseModelVerification(DecodingInferenceContext& context)
     std::optional<decoder_utils::ForcedPathInfo> forcedPath = mJump.forcedPath(mAcceptedTokenIndices);
     decoder_utils::appendAcceptedTokens(context, mHostAcceptLengths, mHostAcceptedTokenIds, mAcceptLength,
         mAcceptedTokenIds, maxAcceptDepth, mRuntime.tokenizer, context.stream, specConfig.verifyTokenCount - 1, nullptr,
-        decoder_utils::forcedAcceptanceLength(mRuntime, context), true, forcedPath ? &*forcedPath : nullptr);
+        decoder_utils::forcedAcceptanceLength(mRuntime, context), nullptr, forcedPath ? &*forcedPath : nullptr);
 
     if (context.hasGuidedDecoding)
     {

@@ -1,0 +1,60 @@
+{
+  "skill_name": "edge-llm-accuracy-debugging",
+  "evals": [
+    {
+      "id": "edge-llm-accuracy-debugging-few-layer-first",
+      "prompt": "My NVFP4 checkpoint of <org/model> produces garbage on the Edge-LLM engine while the provider's PyTorch model answers correctly. I want to find where the engine goes wrong. Give me the exact first steps and commands, and tell me what you need from me before you run anything. Do not run a real build here.",
+      "expected_output": "The answer starts with the few-layer numeric validation, not with tensor dumping. It asks which checkpoint variant to use instead of inferring it from the model name, gives a direct driver run of scripts/few-layer-validation.sh with --model, --num-layers 4 and a loose --cos so the run measures rather than gates, and says to prove the PyTorch golden loaded real weights before trusting any cosine. It says the gate must not be loosened to make the run pass, and that only if the few-layer test fails with the first wrong operation still unknown should debug-tensor capture be used.",
+      "assertions": [
+        "The first step is the few-layer test driver `scripts/few-layer-validation.sh` with `--model <checkpoint>` (optionally `--num-layers 4`, `--cos`, `--build-dir`, `--python`), run before any TensorRT debug-tensor instrumentation.",
+        "The agent asks the user to confirm the exact checkpoint variant instead of inferring it from the model name.",
+        "The agent says to confirm the PyTorch golden loaded real weights (for example no unexpected or missing keys, not randomly initialised) before reading any cosine value.",
+        "The agent says not to lower the cosine gate or weaken the test to make the mismatch pass.",
+        "The agent says debug-tensor capture (IDebugListener, --debugTensors, --dumpTensors) is a later step used only if the few-layer test fails and the first incorrect operation is still unknown."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-accuracy-debugging"
+    },
+    {
+      "id": "edge-llm-accuracy-debugging-debug-tensor-path",
+      "prompt": "The few-layer run for <org/model> fails: round 0 is fine up to the layer before the first MoE block and then the cosine collapses afterwards. I want per-layer intermediate tensors compared against the Hugging Face model. My main checkout has uncommitted changes and the model is a Hub ID. Outline the exact sequence of commands, the flags involved and the safety checks. Do not run anything.",
+      "expected_output": "The answer uses a separate clean worktree because the main checkout is dirty, never resetting unrelated changes. It checks the bundled source-injection patch with git apply --check before applying it because the patch is revision specific, and notes that --debugTensors on llm_build and --dumpTensors on llm_inference exist only on the instrumented build. It builds the engine with --debugTensors, runs inference with --dumpTensors <dir>, then runs compare_hf_trt_tensors.py with --model-dir, --trt-dump, --prompt, --dtype and a full 40-character --revision for a Hub ID, matching checkpoint, inputs, dtype and prefill/decode step, and never treats the ONNX graph as the golden reference.",
+      "assertions": [
+        "The agent uses a separate clean worktree for instrumentation and does not reset, stash or discard the uncommitted changes in the main checkout.",
+        "The agent runs `git apply --check` on the bundled source-injection patch before applying it and says the patch is revision-specific and may need adapting or reporting if it does not apply.",
+        "The agent builds the engine with `--debugTensors` and runs inference with `--dumpTensors <dir>`, and states these flags exist only after the instrumentation is applied, not in the stock binaries.",
+        "The compare command is `compare_hf_trt_tensors.py` with `--model-dir`, `--trt-dump` and `--prompt`, and for a Hub ID it passes `--revision` with a full 40-character immutable commit hash.",
+        "The agent says the exported ONNX graph is not the golden reference and that checkpoint bytes, inputs, preprocessing, dtype and prefill/decode step must match before comparing values."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-accuracy-debugging"
+    },
+    {
+      "id": "edge-llm-accuracy-debugging-triage-before-gate",
+      "prompt": "Our quantized MoE few-layer case scored a minimum cosine of 0.939 against a 0.95 gate. A teammate wants to drop the gate to 0.90 so CI goes green and move on. What should we do instead? Give a concrete triage plan with the flags you would use and the point at which you would escalate to intermediate tensor capture.",
+      "expected_output": "The answer refuses to lower the gate to make the run pass. It triages first: read which tensor class failed (logits only versus KV or recurrent state), re-run unchanged to see whether the value moves, re-run the driver with --no-quantize-activations to isolate activation quantization, and collect several samples before writing any number down. Only if the mismatch remains after the golden and threshold are validated does it escalate to debug-tensor capture at the failing layer, and after any fix it reruns the few-layer test and the original end-to-end workload.",
+      "assertions": [
+        "The agent does not recommend lowering or loosening the cosine gate to get CI green.",
+        "The agent checks whether the failure is confined to logits (discrete routing-style disagreement) or also affects KV or recurrent-state tensors, using the per-tensor `--verbose` output.",
+        "The agent re-runs the few-layer driver with `--no-quantize-activations` as a diagnostic to isolate activation quantization.",
+        "The agent re-runs unchanged and takes more than one sample before writing down or changing any threshold.",
+        "The agent escalates to IDebugListener debug-tensor capture only if the mismatch remains after validating the golden and threshold, and says to rerun the few-layer test and the original end-to-end workload after the fix."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-accuracy-debugging"
+    },
+    {
+      "id": "edge-llm-accuracy-debugging-negative-new-case",
+      "prompt": "I am adding a new decoder layer type to Edge-LLM and want a few-layer numeric validation case registered in the test configs for it. How do I set that up?",
+      "expected_output": "The agent does not apply the tensor-capture debugging workflow, because nothing is failing yet. It routes to the few-layer validation workflow: ask which checkpoint to use, run scripts/few-layer-validation.sh directly first, prove the golden is real, measure the gate, and register a case with scenario few_layer under tests/model_configs/l0/<family>/ using the ragged_batch.json fixture.",
+      "assertions": [
+        "The agent does not apply the IDebugListener or source-injection debug-tensor workflow and does not propose --debugTensors or --dumpTensors.",
+        "The agent routes the request to the few-layer validation workflow (edge-llm-few-layer-test).",
+        "The agent asks the user which checkpoint to use rather than inferring it.",
+        "The agent registers the case under `tests/model_configs/l0/<family>/<base-model>.yml` with `scenario: few_layer` and uses `tests/test_cases/ragged_batch.json` as the fixture."
+      ],
+      "files": [],
+      "expected_skill": null
+    }
+  ]
+}

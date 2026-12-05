@@ -80,9 +80,15 @@ def _quantize_gemma_ple(model, model_dir: str, output_dir: str,
 
 def _prepare_ngram_ple(model, model_dir: str, output_dir: str,
                        fp8_ple: bool) -> None:
-    """The n-gram scale is a checkpoint buffer; only FP8 conversion needs preparing."""
-    if fp8_ple and _ngram_table_dtype(model_dir) != "F8_E4M3":
+    """Pick the pool dtype: FP8 rows with the checkpoint scale buffer, or F16 rows unscaled."""
+    from .ple_source import NGRAM_TABLE_DTYPES
+
+    dtype = _ngram_table_dtype(model_dir)
+    if dtype not in NGRAM_TABLE_DTYPES:
+        raise ValueError(f"Unsupported n-gram table dtype: {dtype}")
+    if fp8_ple and dtype != "F8_E4M3":
         _quantize_ngram_table(model, model_dir, output_dir)
+    model._ngram_pool_fp8 = fp8_ple or dtype == "F8_E4M3"
 
 
 def _ngram_table_dtype(model_dir: str) -> str:

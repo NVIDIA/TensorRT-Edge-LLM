@@ -264,7 +264,9 @@ def collect_compiled_dependencies(context: common.BoundaryContext) \
                 continue
             observed.update((root_name, owner, path)
                             for path in build_metadata.load_dependency_paths(
-                                context.options, object_path))
+                                context.options, object_path,
+                                context.cmake_snapshot.compile_directories.get(
+                                    object_path)))
     return sorted(observed, key=lambda row: (row[0], row[1], str(row[2])))
 
 
@@ -285,9 +287,20 @@ def load_source_observation(
 def load_configured_generated_sources(
         context: common.BoundaryContext) -> typing.FrozenSet[pathlib.Path]:
     """Return exact generated source paths declared by the configured build."""
+    generated = set()
+    for target in context.cmake_snapshot.targets:
+        if target.name != "safetyBenchSourceRevision":
+            continue
+        if target.type != "UTILITY" or target.artifacts:
+            raise common.BoundaryError(
+                "Safety benchmark revision target must be a build-only utility"
+            )
+        generated.add(
+            (context.options.build_root /
+             "examples/safety/benchSourceRevision.h").resolve(strict=False))
     cache_path = context.options.build_root / "CMakeCache.txt"
     if not cache_path.is_file():
-        return frozenset()
+        return frozenset(generated)
     cache = common.read_text(cache_path, context.options.build_root,
                              8388608).splitlines()
     prefix = "EDGELLM_SAFETY_FMHA_ARTIFACT_DIR:"
@@ -296,7 +309,7 @@ def load_configured_generated_sources(
         if line.startswith(prefix) and "=" in line
     ]
     if not matches:
-        return frozenset()
+        return frozenset(generated)
     if len(matches) != 1:
         raise common.BoundaryError(
             "Safety FMHA artifact directory is duplicated in CMakeCache.txt")
@@ -304,6 +317,6 @@ def load_configured_generated_sources(
     if not artifact_root.is_absolute():
         raise common.BoundaryError(
             "Safety FMHA artifact directory is not absolute")
-    return frozenset({
-        (artifact_root / "safetyFmhaArtifacts.h").resolve(strict=False)
-    })
+    generated.add(
+        (artifact_root / "safetyFmhaArtifacts.h").resolve(strict=False))
+    return frozenset(generated)

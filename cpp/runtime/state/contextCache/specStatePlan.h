@@ -19,6 +19,7 @@
 
 #include "runtime/state/contextCache/blockHash.h"
 #include "runtime/state/contextCache/blockIndex.h"
+#include "runtime/state/contextCache/blockTree.h"
 #include "runtime/state/contextCache/cacheRecord.h"
 #include "runtime/state/contextCache/contextCacheConfig.h"
 #include "runtime/state/contextCache/contextCacheTypes.h"
@@ -41,7 +42,7 @@ struct SpecReusePlanInput
     int32_t inputTokenCount{};
     int32_t pageSize{};
     ContextCacheLookupPolicy lookupPolicy{ContextCacheLookupPolicy::kUseCache};
-    BaseBlockIndex const& baseIndex;
+    BlockTree const& baseIndex;
     SpecStateIndex const& specIndex;
     CacheRecordStore const& records;
 };

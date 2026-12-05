@@ -18,6 +18,7 @@ The public data structures follow the OpenAI tool-calling API shape.
 """
 
 import ast
+import copy
 import json
 import logging
 import os
@@ -131,13 +132,16 @@ def parse_assistant_output(
     parser = _select_parser(model_dir, tool_parser)
     events, malformed = parser.parse(text, tool_config)
     expanded: List[Dict[str, Any]] = []
-    for event in events:
+    reasoning = REASONING_PARSERS.resolve(reasoning_parser, model_dir)
+    for index, event in enumerate(events):
         if event["type"] == "content":
             expanded.extend(
-                _split_reasoning_events(event["text"],
-                                        reasoning_parser,
-                                        model_dir,
-                                        allow_implicit=False))
+                _split_reasoning_events(
+                    event["text"],
+                    reasoning_parser,
+                    model_dir,
+                    allow_implicit=(index == 0 and reasoning is not None
+                                    and reasoning.always_enabled)))
         else:
             expanded.append(event)
     return ParsedAssistantOutput(expanded, malformed=malformed)
@@ -282,6 +286,7 @@ class _MarkerFamily:
 
 _MARKER_FAMILIES: Tuple[_MarkerFamily, ...] = (
     _MarkerFamily(("<tool_call>", ), ("</tool_call>", )),
+    _MarkerFamily(("<|tool_call_start|>", ), ("<|tool_call_end|>", )),
     _MarkerFamily(("<tool_calls>", ), ("</tool_calls>", )),
     _MarkerFamily(("<toolcall>", ), ("</toolcall>", )),
     _MarkerFamily(("<toolcalls>", ), ("</toolcalls>", )),
@@ -606,7 +611,9 @@ class StreamingAssistantOutputParser:
             tool_config) if tool_config.parse_output else None
         reasoning = REASONING_PARSERS.resolve(reasoning_parser, model_dir)
         if allow_implicit_reasoning is None:
-            allow_implicit_reasoning = not tool_config.parse_output
+            allow_implicit_reasoning = (not tool_config.parse_output
+                                        or (reasoning is not None
+                                            and reasoning.always_enabled))
         self._reasoning = (reasoning.stream(
             allow_implicit=allow_implicit_reasoning) if reasoning else None)
         self._calls: Dict[int, ToolCall] = {}
@@ -682,6 +689,8 @@ class _ToolParserRegistry:
         parser = _GenericToolParser()
         self._parsers = {
             "generic": parser,
+            "lfm2": parser,
+            "lfm3": parser,
             "hermes": parser,
             "qwen3_xml": parser,
             "nemotron": parser,
@@ -869,6 +878,9 @@ class StreamingToolParser:
     def _probe(self) -> Iterable[ToolStreamEvent]:
         """Pick the call's mode; nothing has been emitted for it yet, so
         every degrade to "block" is lossless."""
+        if self._family.opens == ("<|tool_call_start|>", ):
+            self._state = "block"
+            return True
         if self._family.open_is_prefix:
             end = self._buffer.find(">")
             if end < 0:
@@ -1109,6 +1121,11 @@ def _parser_name_for_model(model_dir: str) -> str:
     except (OSError, ValueError):
         pass
     name = f"{model_type} {os.path.basename(model_dir).lower()}"
+    if model_type == "lfm2" or (not model_type and "lfm2" in name):
+        return "lfm2"
+    if model_type in ("lfm3", "lfm3_vl") or (not model_type
+                                             and "lfm3" in name):
+        return "lfm3"
     if "qwen3" in name and "coder" in name:
         return "qwen3_xml"
     if "qwen" in name:
@@ -1122,6 +1139,8 @@ def _parser_name_for_model(model_dir: str) -> str:
 
 def _parse_tool_block(block: str, tool_config: ToolConfig) -> List[ToolCall]:
     body = _strip_tool_tags(block)
+    if block.strip().startswith("<|tool_call_start|>"):
+        return _parse_pythonic_call_list(body, tool_config)
     calls = _parse_atem_calls(body, tool_config)
     if calls:
         return calls
@@ -1274,6 +1293,70 @@ def _parse_atem_calls(text: str, tool_config: ToolConfig) -> List[ToolCall]:
                      name=name,
                      arguments=_arguments_to_json(arguments)))
     return calls
+
+
+class _JsonLiterals(ast.NodeTransformer):
+    """Accept JSON literals in nested provider-template argument values."""
+
+    def visit_Name(self, node):
+        values = {"true": True, "false": False, "null": None}
+        return ast.Constant(values[node.id]) if node.id in values else node
+
+
+def _parse_pythonic_call_list(text: str,
+                              tool_config: ToolConfig) -> List[ToolCall]:
+    """Parse LFM tool lists as literal data, never executable expressions."""
+    try:
+        expression = ast.parse(text, mode="eval").body
+        if not isinstance(expression, ast.List):
+            return []
+        calls = []
+        for item in expression.elts:
+            if (not isinstance(item, ast.Call)
+                    or not isinstance(item.func, ast.Name) or item.args
+                    or not _tool_name_allowed(item.func.id, tool_config)):
+                return []
+            arguments = {}
+            for keyword in item.keywords:
+                if keyword.arg is None or keyword.arg in arguments:
+                    return []
+                arguments[keyword.arg] = ast.literal_eval(
+                    _JsonLiterals().visit(keyword.value))
+            calls.append(
+                ToolCall(id=_new_call_id(),
+                         name=item.func.id,
+                         arguments=json.dumps(arguments,
+                                              ensure_ascii=False,
+                                              allow_nan=False)))
+        return calls
+    except (SyntaxError, ValueError, TypeError, RecursionError):
+        return []
+
+
+def normalize_tool_history(messages: List[Dict[str, Any]],
+                           model_dir: str) -> List[Dict[str, Any]]:
+    """Decode OpenAI argument strings for templates requiring object values."""
+    if (not any(
+            message.get("tool_calls") or message.get("function_call")
+            for message in messages)
+            or _parser_name_for_model(model_dir) not in ("lfm2", "lfm3")):
+        return messages
+    normalized = copy.deepcopy(messages)
+    for message in normalized:
+        calls = message.get("tool_calls") or []
+        if not calls and message.get("function_call"):
+            calls = [{"function": message["function_call"]}]
+        for call in calls:
+            function = call.get("function", call)
+            arguments = function.get("arguments", {})
+            if isinstance(arguments, str):
+                arguments = json.loads(arguments) if arguments else {}
+            if not isinstance(arguments, dict):
+                raise ValueError(
+                    "The model's chat template requires object-valued tool-call arguments"
+                )
+            function["arguments"] = arguments
+    return normalized
 
 
 def _parse_pythonic_calls(text: str,

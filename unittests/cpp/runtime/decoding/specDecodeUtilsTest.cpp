@@ -21,9 +21,14 @@
 #include "runtime/decoding/decodingStrategy.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
+#include "runtime/state/boundedSwaKVPageManager.h"
 #include "substituteEngine.h"
 #include "testUtils.h"
+#include <algorithm>
 #include <gtest/gtest.h>
+#include <numeric>
+#include <vector>
 
 using namespace trt_edgellm::rt;
 
@@ -36,7 +41,8 @@ TEST(SpecTargetCommitTest, PreservesChainPrefixAndCompactsTreeAcrossBatch)
     CUDA_CHECK(cudaStreamCreate(&stream));
     HybridCacheManager::Config cacheConfig{};
     cacheConfig.maxBatchSize = 2;
-    cacheConfig.layerTypes = {HybridCacheManager::LayerType::kAttention};
+    cacheConfig.layerIsAttention = {true};
+    cacheConfig.requiresTargetTreeCommit = true;
     cacheConfig.kvConfig = {1, 2, 128, {{1, 64}}, trt_edgellm::DataType::kHALF};
     HybridCacheManager cache(cacheConfig, stream);
     cache.setActiveBatchSize(2);
@@ -67,11 +73,12 @@ TEST(SpecTargetCommitTest, PreservesChainPrefixAndCompactsTreeAcrossBatch)
     tokenizer::Tokenizer tokenizer;
     GuidedDecoder guided;
     LogitBias bias;
+    Penalty penalty;
     Tensor unused;
     std::filesystem::path checkpoint;
     DecodingRuntimeContext runtime{deployment, 2, checkpoint, checkpoint, {executor, tensorMap, shared, cache, io, {}},
-        {stepPreparer, embeddingPreprocessor, embedding, unused, nullptr, nullptr, nullptr}, tokenizer, bias, guided,
-        {unused, unused, unused, unused, unused, unused, unused, unused, unused},
+        {stepPreparer, embeddingPreprocessor, embedding, unused, nullptr, nullptr, nullptr}, tokenizer, bias, penalty,
+        guided, {unused, unused, unused, unused, unused, unused, unused, unused, unused},
         {unused, unused, unused, unused, unused}};
     DecodingInferenceContext context;
     context.activeBatchSize = 2;
@@ -123,6 +130,213 @@ TEST(SpecTargetCommitTest, PreservesChainPrefixAndCompactsTreeAcrossBatch)
     CUDA_CHECK(cudaStreamDestroy(stream));
 }
 
+class BoundedSpecTargetCommitTest : public ::testing::TestWithParam<trt_edgellm::DataType>
+{
+};
+
+TEST_P(BoundedSpecTargetCommitTest, AcceptedTreePayloadSurvivesRejectionAndNextRound)
+{
+    // Given distinct K/V in independently mapped full and bounded pools, when a partially accepted tree crosses a
+    // page boundary, then the next round reads precisely its accepted path and unchanged history in every pool/row.
+    using namespace trt_edgellm;
+    cudaStream_t stream;
+    CUDA_CHECK(cudaStreamCreate(&stream));
+    constexpr int32_t kCAPACITY{2048};
+    constexpr int32_t kHEAD_DIM{8};
+    HybridCacheManager::Config cacheConfig{};
+    cacheConfig.maxBatchSize = 2;
+    cacheConfig.layerIsAttention = {true, true};
+    cacheConfig.requiresTargetTreeCommit = true;
+    cacheConfig.kvConfig = {2, 2, kCAPACITY, {{1, kHEAD_DIM}, {1, kHEAD_DIM, 512}}, GetParam(),
+        static_cast<int32_t>(computeMinimumKvPoolPages(2, kCAPACITY)),
+        static_cast<int32_t>(computeMinimumSwaPoolPages(2, 512, 4, 1)), true, 4, 1};
+    HybridCacheManager cache(cacheConfig, stream);
+    cache.setActiveBatchSize(2);
+    SharedResources shared;
+    shared.kvPageTables.push_back(
+        std::make_unique<KVPageTable>(2, kCAPACITY / kTOKENS_PER_PAGE, cache.getKVCacheManager().numPages()));
+    auto& fullTable = *shared.kvPageTables.front();
+    for (int32_t slot = 0; slot < 2; ++slot)
+    {
+        std::vector<int32_t> pages(fullTable.maxPagesPerSeq());
+        std::iota(pages.rbegin(), pages.rend(), slot * fullTable.maxPagesPerSeq());
+        fullTable.setRow(slot, pages.data(), static_cast<int32_t>(pages.size()));
+    }
+    fullTable.upload(stream);
+    shared.swaKVPageTables.push_back(std::make_unique<KVPageTable>(
+        2, kCAPACITY / kTOKENS_PER_PAGE, cache.getKVCacheManager().numPages(1), KVPageTable::Mode::kSparseWindow));
+    auto& swaTable = *shared.swaKVPageTables.front();
+    BoundedSwaKVPageManager manager(cache, fullTable, swaTable, stream);
+    auto opened = manager.beginRequest(std::vector<ResidentRef>{{1, 1}, {0, 1}}, stream);
+    ASSERT_TRUE(opened.request.has_value());
+    auto& request = *opened.request;
+    ASSERT_EQ(manager.preparePrefill(request, {1022, 1023}), SwaKVCacheStatus::kOk);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    ASSERT_EQ(manager.completePrefill(request), SwaKVCacheStatus::kOk);
+
+    DeploymentConfig deployment{};
+    deployment.base.maxSupportedBatchSize = 2;
+    deployment.base.maxPhysicalTokens = 8;
+    deployment.base.recurrentPoolRows = 2;
+    deployment.specConfig.emplace();
+    deployment.specConfig->baseOutputHiddenDim = 8;
+    deployment.specConfig->verifyLayout = SpecVerifyLayout::kTree;
+    PipelineIO io;
+    io.baseHiddenStates = Tensor({2, 4, 8}, DeviceType::kGPU, DataType::kHALF);
+    io.stateIndices = Tensor({2}, DeviceType::kGPU, DataType::kINT32);
+    copyHostToDevice<int32_t>(io.stateIndices, {1, 0});
+    Tensor ids({2, 3}, DeviceType::kGPU, DataType::kINT32);
+    Tensor counts({2}, DeviceType::kGPU, DataType::kINT32);
+    Tensor rows({2, 3}, DeviceType::kGPU, DataType::kINT32);
+    copyHostToDevice<int32_t>(rows, {0, 3, -1, 0, 2, 3});
+    copyHostToDevice<int32_t>(counts, {2, 3});
+    copyHostToDevice<int32_t>(cache.getKVCacheLengths(), {1022, 1023});
+    substitute_engine::MockEngineExecutor executor;
+    TensorMap tensorMap;
+    EmbeddingData embedding;
+    EmbeddingPreprocessor embeddingPreprocessor(embedding, deployment.base);
+    StepPreparer stepPreparer(deployment.base);
+    tokenizer::Tokenizer tokenizer;
+    GuidedDecoder guided;
+    LogitBias bias;
+    Penalty penalty;
+    Tensor unused;
+    std::filesystem::path checkpoint;
+    DecodingRuntimeContext runtime{deployment, 2, checkpoint, checkpoint, {executor, tensorMap, shared, cache, io, {}},
+        {stepPreparer, embeddingPreprocessor, embedding, unused, nullptr, nullptr, nullptr}, tokenizer, bias, penalty,
+        guided, {unused, unused, unused, unused, unused, unused, unused, unused, unused},
+        {unused, unused, unused, unused, unused}};
+    DecodingInferenceContext context;
+    context.activeBatchSize = 2;
+    context.stream = stream;
+    size_t const tokenBytes = kHEAD_DIM * (GetParam() == DataType::kHALF ? sizeof(half) : 1);
+    std::vector<std::vector<uint8_t>> expected(8, std::vector<uint8_t>(kCAPACITY * tokenBytes));
+    std::vector<int32_t> const initial{1022, 1023};
+    std::vector<int32_t> endpoints = initial;
+
+    auto observe = [&] {
+        std::vector<uint8_t> actual;
+        std::vector<uint8_t> wanted;
+        for (int32_t layer = 0; layer < 2; ++layer)
+        {
+            auto const& table = layer == 0 ? fullTable : swaTable;
+            auto const pages = copyDeviceToHost<int32_t>(table.kernelView());
+            Tensor const& pool = cache.getCombinedKVCache(layer);
+            std::vector<uint8_t> host(static_cast<size_t>(pool.getShape().volume()) * tokenBytes / kHEAD_DIM);
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            CUDA_CHECK(cudaMemcpy(host.data(), pool.rawPointer(), host.size(), cudaMemcpyDeviceToHost));
+            for (int32_t row = 0; row < 2; ++row)
+            {
+                for (int32_t plane = 0; plane < 2; ++plane)
+                {
+                    auto const& logical = expected[4 * layer + 2 * row + plane];
+                    for (int32_t token = initial[row] - 2; token < endpoints[row]; ++token)
+                    {
+                        int32_t const page
+                            = pages[(2 * (1 - row) + plane) * table.maxPagesPerSeq() + token / kTOKENS_PER_PAGE];
+                        ELLM_CHECK(page >= 0, "Accepted history must be mapped on the next round");
+                        size_t const offset
+                            = (static_cast<size_t>(page) * kTOKENS_PER_PAGE + token % kTOKENS_PER_PAGE) * tokenBytes;
+                        actual.insert(actual.end(), host.begin() + offset, host.begin() + offset + tokenBytes);
+                        wanted.insert(wanted.end(), logical.begin() + token * tokenBytes,
+                            logical.begin() + (token + 1) * tokenBytes);
+                    }
+                }
+            }
+        }
+        EXPECT_EQ(actual, wanted);
+    };
+
+    for (int32_t round = 0; round < 2; ++round)
+    {
+        ASSERT_EQ(manager.prepareDecodeStep(request, 4), SwaKVCacheStatus::kOk);
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        if (round > 0)
+        {
+            observe();
+        }
+        for (int32_t layer = 0; layer < 2; ++layer)
+        {
+            auto const& table = layer == 0 ? fullTable : swaTable;
+            Tensor& pool = cache.getCombinedKVCache(layer);
+            std::vector<uint8_t> host(static_cast<size_t>(pool.getShape().volume()) * tokenBytes / kHEAD_DIM);
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            CUDA_CHECK(cudaMemcpy(host.data(), pool.rawPointer(), host.size(), cudaMemcpyDeviceToHost));
+            for (int32_t row = 0; row < 2; ++row)
+            {
+                for (int32_t plane = 0; plane < 2; ++plane)
+                {
+                    auto& logical = expected[4 * layer + 2 * row + plane];
+                    int32_t const begin = round == 0 ? endpoints[row] - 2 : endpoints[row];
+                    for (int32_t token = begin; token < endpoints[row] + 4; ++token)
+                    {
+                        int32_t const page
+                            = table.hostRow(1 - row)[plane * table.maxPagesPerSeq() + token / kTOKENS_PER_PAGE];
+                        ELLM_CHECK(page >= 0, "Verification proposal must be mapped");
+                        size_t const offset
+                            = (static_cast<size_t>(page) * kTOKENS_PER_PAGE + token % kTOKENS_PER_PAGE) * tokenBytes;
+                        uint8_t const marker
+                            = static_cast<uint8_t>(1 + 64 * layer + 16 * row + 8 * plane + token - begin + 128 * round);
+                        std::fill_n(host.begin() + offset, tokenBytes, marker);
+                        std::fill_n(logical.begin() + token * tokenBytes, tokenBytes, marker);
+                    }
+                }
+            }
+            CUDA_CHECK(cudaMemcpy(pool.rawPointer(), host.data(), host.size(), cudaMemcpyHostToDevice));
+        }
+        ELLM_CHECK(io.baseHiddenStates.reshape({2, 4, 8}), "Test hidden-state reshape failed");
+        CUDA_CHECK(cudaMemsetAsync(io.baseHiddenStates.rawPointer(), 0, 64 * sizeof(half), stream));
+        spec_decode::commitAcceptedTargetPath(runtime, context, SpecAcceptResult{ids, counts, &rows, 3}, 4);
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        for (int32_t layer = 0; layer < 2; ++layer)
+        {
+            for (int32_t row = 0; row < 2; ++row)
+            {
+                for (int32_t plane = 0; plane < 2; ++plane)
+                {
+                    auto& logical = expected[4 * layer + 2 * row + plane];
+                    auto const before = logical;
+                    std::vector<int32_t> const accepted
+                        = row == 0 ? std::vector<int32_t>{0, 3} : std::vector<int32_t>{0, 2, 3};
+                    for (size_t index = 0; index < accepted.size(); ++index)
+                    {
+                        std::copy_n(before.begin() + (endpoints[row] + accepted[index]) * tokenBytes, tokenBytes,
+                            logical.begin() + (endpoints[row] + index) * tokenBytes);
+                    }
+                }
+            }
+        }
+        endpoints[0] += 2;
+        endpoints[1] += 3;
+        ASSERT_EQ(
+            manager.completeDecodeStep(request, {{endpoints[0], endpoints[0] - 1}, {endpoints[1], endpoints[1] - 1}}),
+            SwaKVCacheStatus::kOk);
+    }
+    ASSERT_EQ(manager.prepareDecodeStep(request, 4), SwaKVCacheStatus::kOk);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    observe();
+    ASSERT_EQ(manager.completeDecodeStep(request, {{endpoints[0], endpoints[0] - 1}, {endpoints[1], endpoints[1] - 1}}),
+        SwaKVCacheStatus::kOk);
+    EXPECT_EQ(manager.finish(request), SwaKVCacheStatus::kOk);
+    CUDA_CHECK(cudaStreamDestroy(stream));
+}
+
+// MSVC does not accept preprocessor directives inside a macro argument, so the KV types are
+// listed outside INSTANTIATE_TEST_SUITE_P.
+namespace
+{
+std::vector<trt_edgellm::DataType> boundedSpecKvTypes()
+{
+    std::vector<trt_edgellm::DataType> types{trt_edgellm::DataType::kHALF};
+#if SUPPORTS_FP8
+    types.push_back(trt_edgellm::DataType::kFP8);
+#endif
+    return types;
+}
+} // namespace
+
+INSTANTIATE_TEST_SUITE_P(KvTypes, BoundedSpecTargetCommitTest, ::testing::ValuesIn(boundedSpecKvTypes()));
+
 TEST(SpecVerifyInputsTest, AcceptsRootInclusiveChainView)
 {
     // Given a root-inclusive [N,Q] chain view within capacity, when validating
@@ -130,6 +344,7 @@ TEST(SpecVerifyInputsTest, AcceptsRootInclusiveChainView)
     Tensor tokens({2, 4}, DeviceType::kGPU, trt_edgellm::DataType::kINT32);
     SpecDecodeConfig config{};
     config.maxVerifyTokens = 8;
+    config.verifyTokenCount = 4;
     config.maxPathLength = 4;
     SpecVerifyInputs inputs{tokens, nullptr, nullptr, nullptr, 2, 4, 4, SpecVerifyLayout::kChain};
     EXPECT_NO_THROW(spec_decode::validateSpecVerifyInputs(inputs, config));
@@ -144,19 +359,21 @@ TEST(SpecVerifyInputsTest, RejectsTreeWithoutReadyMetadata)
     Tensor depths({8}, DeviceType::kGPU, trt_edgellm::DataType::kINT32);
     SpecDecodeConfig config{};
     config.maxVerifyTokens = 8;
+    config.verifyTokenCount = 4;
     config.maxPathLength = 4;
     config.verifyLayout = SpecVerifyLayout::kTree;
     SpecVerifyInputs inputs{tokens, nullptr, &parents, &depths, 2, 4, 4, SpecVerifyLayout::kTree};
     EXPECT_THROW(spec_decode::validateSpecVerifyInputs(inputs, config), std::runtime_error);
 }
 
-TEST(SpecVerifyInputsTest, RejectsWidthBeyondEngineCapacity)
+TEST(SpecVerifyInputsTest, RejectsWidthBeyondVerifyCapacity)
 {
     // Given a target with four verify rows per request, when a descriptor
     // requests eight, then validation fails instead of truncating it.
     Tensor tokens({8}, DeviceType::kGPU, trt_edgellm::DataType::kINT32);
     SpecDecodeConfig config{};
     config.maxVerifyTokens = 4;
+    config.verifyTokenCount = 4;
     config.maxPathLength = 4;
     SpecVerifyInputs inputs{tokens, nullptr, nullptr, nullptr, 1, 8, 4, SpecVerifyLayout::kChain};
     EXPECT_THROW(spec_decode::validateSpecVerifyInputs(inputs, config), std::runtime_error);

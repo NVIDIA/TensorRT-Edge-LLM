@@ -15,8 +15,8 @@
 """
 TTS evaluation datasets for TensorRT Edge-LLM.
 
-Generates input JSON for llm_inference (with --enableAudioOutput) and a
-reference JSON for calculate_tts_score.py.
+Generates input JSON for multistage_inference and a reference JSON for
+calculate_tts_score.py.
 
 Supports two benchmark datasets:
 
@@ -30,7 +30,7 @@ Supports two benchmark datasets:
      HuggingFace: MiniMaxAI/TTS-Multilingual-Test-Set
 
 Output:
-    {output_dir}/tts_eval_dataset.json  - input for llm_inference
+    {output_dir}/tts_eval_dataset.json  - input for multistage_inference
     {output_dir}/tts_eval_reference.json - reference for calculate_tts_score.py
 """
 

@@ -24,15 +24,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <list>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace trt_edgellm
 {
 namespace rt
 {
+
+class BlockTree;
 
 //! Exact lookup identity for one published sequence-state checkpoint.
 //!
@@ -139,15 +141,22 @@ struct RecordInsertResult
     bool inserted{};
 };
 
-//! Owns complete cache records and their exact-key and record-level LRU indexes.
+//! Owns complete cache records and their exact-key index. Record eviction order is not a second LRU: it derives from
+//! the shared BlockTree access clock so a base-page hit refreshes its owning record's recency with no extra
+//! bookkeeping.
 //!
 //! The store owns host metadata but does not modify ResourcePools references or base/draft lookup indices; those
-//! cross-component updates belong to ContextCacheManager. Insertion updates the record map, exact-key index, and LRU
-//! as one transaction. An exact duplicate reuses the existing record and promotes it to MRU.
+//! cross-component updates belong to ContextCacheManager. Each record carries a monotonic recency stamp taken from the
+//! tree clock at insert and touch. lruToMru() folds that stamp together with the live tree recency of the record's
+//! terminal base page, so a record with a recently walked base path sorts toward MRU. Records with no base path
+//! (hybrid checkpoints) rank purely by their stamp. An exact duplicate reuses the existing record and restamps it.
+//! When constructed without a tree (standalone tests) the stamp alone orders records, matching a plain insertion LRU.
 class CacheRecordStore
 {
 public:
-    explicit CacheRecordStore(int32_t maxRecords);
+    //! If non-null, `tree` supplies the shared recency clock and must outlive this store. A null tree selects the
+    //! standalone fallback clock used by unit tests, where records order purely by insertion/touch sequence.
+    explicit CacheRecordStore(int32_t maxRecords, BlockTree const* tree = nullptr);
     CacheRecordStore(CacheRecordStore const&) = delete;
     CacheRecordStore& operator=(CacheRecordStore const&) = delete;
     CacheRecordStore(CacheRecordStore&&) = delete;
@@ -166,20 +175,29 @@ public:
     void setSpecState(RecordId id, SpecPagedStateRecord state);
     void touch(RecordId id);
     CacheRecord erase(RecordId id);
+    //! Record IDs ordered least-recently-used first, most-recently-used last. Order reflects the shared tree clock:
+    //! each record's effective recency is the larger of its own stamp and the live access recency of its terminal
+    //! base page, so a base-page hit alone moves the owning record toward MRU.
     std::vector<RecordId> lruToMru() const;
     size_t size() const noexcept;
     int32_t maxRecords() const noexcept;
 
 private:
+    //! Advance the shared tree clock, or an internal counter when no tree is attached.
+    uint64_t nextRecencyStamp() const;
+    //! Effective recency used for eviction ordering: max of the record's own stamp and its terminal base page recency.
+    uint64_t effectiveRecency(CacheRecord const& record, uint64_t recencySeq) const;
+
     struct Entry
     {
         CacheRecord record;
-        std::list<RecordId>::iterator lruPosition;
+        uint64_t recencySeq{};
     };
 
     RecordId mNextId{1};
     int32_t mMaxRecords{};
-    std::list<RecordId> mLru;
+    BlockTree const* mTree{};
+    mutable uint64_t mFallbackClock{};
     std::unordered_map<RecordId, Entry> mRecords;
     std::unordered_map<CacheRecordKey, RecordId> mExactIndex;
     std::unordered_map<HybridCheckpointKey, RecordId> mHybridIndex;

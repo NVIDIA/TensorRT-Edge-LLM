@@ -50,14 +50,6 @@ constexpr ComparedField kComparedFields[] = {
     // Final detokenization is one policy per request; residents must agree on it.
     {"skipSpecialTokens", [](auto const& a, auto const& b) { return a.skipSpecialTokens == b.skipSpecialTokens; }},
 
-    // The context holds one batch-wide token callback, so a callback-bearing request never shares
-    // a step: one request's callback would receive another's tokens. A callback on either side
-    // stalls the head until the session is empty.
-    {"onTokenGenerated",
-        [](auto const& a, auto const& b) {
-            return !a.onTokenGenerated.has_value() && !b.onTokenGenerated.has_value();
-        }},
-
     // Model-level overrides that reconfigure the step rather than one sequence.
     {"diffusionMaxDenoisingSteps",
         [](auto const& a, auto const& b) { return a.diffusionMaxDenoisingSteps == b.diffusionMaxDenoisingSteps; }},
@@ -75,9 +67,8 @@ constexpr ComparedField kComparedFields[] = {
     // Changes what the tokenizer emits, and so what the step is asked to continue.
     {"enableThinking", [](auto const& a, auto const& b) { return a.enableThinking == b.enableThinking; }},
 
-    // Outside the scope of batched execution; compared rather than ignored so that enabling one of
-    // them can never silently share a step with a request that has not.
-    {"generateAudio", [](auto const& a, auto const& b) { return a.generateAudio == b.generateAudio; }},
+    // Outside the scope of batched execution; compared rather than ignored so that setting it can
+    // never silently share a step with a request that has not.
     {"acceptHiddenLayer", [](auto const& a, auto const& b) { return a.acceptHiddenLayer == b.acceptHiddenLayer; }},
 };
 

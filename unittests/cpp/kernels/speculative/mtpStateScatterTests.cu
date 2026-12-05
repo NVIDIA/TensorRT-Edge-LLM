@@ -16,7 +16,6 @@
  */
 
 #include "kernels/speculative/mtpStateScatterKernels.h"
-#include "runtime/mambaCacheManager.h"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -307,32 +306,18 @@ TEST(MTPStateScatterAcceptedTreeConvTest, UsesLastNonNegativeAcceptedNodeId)
     constexpr int32_t kBatchSize = 3;
     constexpr int32_t kVerifyTreeSize = 6;
     constexpr int32_t kMaxAcceptLen = 4;
-    constexpr int32_t kRecurrentHeads = 2;
-    constexpr int32_t kRecurrentHeadDim = 2;
-    constexpr int32_t kRecurrentStateSize = 8;
     constexpr int32_t kConvDim = 8;
     constexpr int32_t kConvKernel = 2;
     constexpr int32_t kConvElements = kConvDim * kConvKernel;
 
-    rt::MambaCacheManager::Config cfg{};
-    cfg.numRecurrentLayers = kNumLayers;
-    cfg.maxBatchSize = kBatchSize;
-    cfg.recurrentStateNumHeads = kRecurrentHeads;
-    cfg.recurrentStateHeadDim = kRecurrentHeadDim;
-    cfg.recurrentStateSize = kRecurrentStateSize;
-    cfg.convDim = kConvDim;
-    cfg.convKernel = kConvKernel;
-    cfg.maxIntermediateSeqLen = kVerifyTreeSize;
-    cfg.recurrentStateType = trt_edgellm::DataType::kFLOAT;
-    cfg.convStateType = trt_edgellm::DataType::kHALF;
-
-    rt::MambaCacheManager mgr(cfg, nullptr);
-    mgr.reshapeIntermediateStates(kBatchSize, kVerifyTreeSize);
-
     int64_t const convSrcSize = static_cast<int64_t>(kBatchSize) * kVerifyTreeSize * kConvElements;
     int64_t const convDstSize = static_cast<int64_t>(kBatchSize) * kConvElements;
 
+    // The scatter kernel reads only the verify-pass conv source and writes only the live conv
+    // destination, so allocate those two per-layer buffers directly instead of standing up a store.
     __half const hSentinel = __float2half(kSentinel);
+    std::vector<__half*> convSrcDev(kNumLayers);
+    std::vector<__half*> convDstDev(kNumLayers);
     for (int32_t layer = 0; layer < kNumLayers; ++layer)
     {
         std::vector<__half> hConvSrc(convSrcSize);
@@ -350,10 +335,10 @@ TEST(MTPStateScatterAcceptedTreeConvTest, UsesLastNonNegativeAcceptedNodeId)
             }
         }
 
-        cudaMemcpy(mgr.getIntermediateConvState(layer).rawPointer(), hConvSrc.data(), convSrcSize * sizeof(__half),
-            cudaMemcpyHostToDevice);
-        cudaMemcpy(mgr.getConvState(layer).rawPointer(), hConvDst.data(), convDstSize * sizeof(__half),
-            cudaMemcpyHostToDevice);
+        cudaMalloc(&convSrcDev[layer], convSrcSize * sizeof(__half));
+        cudaMalloc(&convDstDev[layer], convDstSize * sizeof(__half));
+        cudaMemcpy(convSrcDev[layer], hConvSrc.data(), convSrcSize * sizeof(__half), cudaMemcpyHostToDevice);
+        cudaMemcpy(convDstDev[layer], hConvDst.data(), convDstSize * sizeof(__half), cudaMemcpyHostToDevice);
     }
 
     rt::Tensor acceptedNodeIds(
@@ -377,8 +362,7 @@ TEST(MTPStateScatterAcceptedTreeConvTest, UsesLastNonNegativeAcceptedNodeId)
 
     std::vector<MtpLayerInfo> infos;
     for (int32_t layer = 0; layer < kNumLayers; ++layer)
-        infos.push_back(
-            {nullptr, nullptr, mgr.getConvState(layer).rawPointer(), mgr.getIntermediateConvState(layer).rawPointer()});
+        infos.push_back({nullptr, nullptr, convDstDev[layer], convSrcDev[layer]});
     MtpLayerInfo* deviceInfos = uploadVec(infos);
     mtpScatterAcceptedTreeConvStates(deviceInfos, kNumLayers, kBatchSize, kBatchSize, kVerifyTreeSize, kConvElements,
         acceptedNodeIds.dataPointer<int32_t>(), kMaxAcceptLen, acceptLengths.dataPointer<int32_t>(),
@@ -390,8 +374,7 @@ TEST(MTPStateScatterAcceptedTreeConvTest, UsesLastNonNegativeAcceptedNodeId)
     for (int32_t layer = 0; layer < kNumLayers; ++layer)
     {
         std::vector<__half> convResult(convDstSize);
-        cudaMemcpy(convResult.data(), mgr.getConvState(layer).rawPointer(), convDstSize * sizeof(__half),
-            cudaMemcpyDeviceToHost);
+        cudaMemcpy(convResult.data(), convDstDev[layer], convDstSize * sizeof(__half), cudaMemcpyDeviceToHost);
 
         for (int32_t b = 0; b < kBatchSize; ++b)
         {
@@ -405,5 +388,8 @@ TEST(MTPStateScatterAcceptedTreeConvTest, UsesLastNonNegativeAcceptedNodeId)
                     << "layer=" << layer << " batch=" << b << " elem=" << e;
             }
         }
+
+        cudaFree(convSrcDev[layer]);
+        cudaFree(convDstDev[layer]);
     }
 }
