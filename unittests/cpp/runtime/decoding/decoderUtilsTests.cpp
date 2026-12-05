@@ -24,6 +24,7 @@
 #include "runtime/decoding/decodingStrategy.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/state/decodingInferenceContext.h"
 #include "runtime/state/pipelineIO.h"
 #include "runtime/state/sharedResources.h"
@@ -101,6 +102,45 @@ TEST(DecoderUtilsTests, FinishedSlotsIgnoreAcceptedTokens)
     EXPECT_EQ(context.committedLengths, std::vector<int32_t>({10, 21}));
     EXPECT_EQ(hostAcceptLengths.dataPointer<int32_t>()[0], 0);
     EXPECT_EQ(hostAcceptLengths.dataPointer<int32_t>()[1], 1);
+
+    CUDA_CHECK(cudaStreamDestroy(stream));
+}
+
+// Given two slots whose DDTree rounds kept 3 and 1 nodes (root included) of a 64-node verify tree,
+// When their accepted tokens are appended with those valid node counts,
+// Then each slot is charged its kept nodes minus the root as proposed drafts, not the tree capacity.
+TEST(DecoderUtilsTests, TreeRoundsChargeValidNodesAsProposedDrafts)
+{
+    cudaStream_t stream{};
+    CUDA_CHECK(cudaStreamCreate(&stream));
+
+    rt::DecodingInferenceContext context;
+    context.initialize(2, 8, std::nullopt, rt::OptionalInputTensors{}, "", stream);
+    context.tokenIds = {{100}, {200}};
+    context.currentGenerateLengths = {1, 1};
+    context.committedLengths = {10, 20};
+    context.shouldStopAfterAcceptedToken = [](int32_t, int32_t) { return false; };
+
+    rt::Tensor hostAcceptLengths({2}, rt::DeviceType::kCPU, DataType::kINT32);
+    rt::Tensor hostAcceptedTokenIds({2, 2}, rt::DeviceType::kCPU, DataType::kINT32);
+    rt::Tensor deviceAcceptLengths({2}, rt::DeviceType::kGPU, DataType::kINT32);
+    rt::Tensor deviceAcceptedTokenIds({2, 2}, rt::DeviceType::kGPU, DataType::kINT32);
+    copyHostToDevice<int32_t>(deviceAcceptLengths, {2, 1});
+    copyHostToDevice<int32_t>(deviceAcceptedTokenIds, {101, 102, 201, -1});
+
+    rt::Tensor deviceValidCounts({2}, rt::DeviceType::kGPU, DataType::kINT32);
+    rt::Tensor hostValidCounts({2}, rt::DeviceType::kCPU, DataType::kINT32);
+    copyHostToDevice<int32_t>(deviceValidCounts, {3, 1});
+    // Stale readback content must not be charged.
+    std::fill_n(hostValidCounts.dataPointer<int32_t>(), 2, 64);
+
+    constexpr int32_t kVerifyTreeCapacity = 64;
+    tokenizer::Tokenizer tokenizer;
+    rt::decoder_utils::ValidTreeCounts const treeCounts{&deviceValidCounts, &hostValidCounts};
+    rt::decoder_utils::appendAcceptedTokens(context, hostAcceptLengths, hostAcceptedTokenIds, deviceAcceptLengths,
+        deviceAcceptedTokenIds, 2, tokenizer, stream, kVerifyTreeCapacity - 1, nullptr, -1, &treeCounts);
+
+    EXPECT_EQ(context.proposedDraftTokens, std::vector<int64_t>({2, 0}));
 
     CUDA_CHECK(cudaStreamDestroy(stream));
 }
@@ -243,7 +283,10 @@ TEST(DecoderUtilsTests, SpecRaggedBindingsLeaveSkipSoftmaxTablesUntouched)
         = static_cast<int32_t>(computeMinimumKvPoolPages(base.maxSupportedBatchSize, base.maxKVCacheCapacity));
     base.kvCacheDtype = DataType::kHALF;
     base.ropeConfig.type = RopeType::kNoRope;
-    base.layerTypes.assign(1, HybridCacheManager::LayerType::kAttention);
+    LayerSpec attnSpec;
+    attnSpec.absLayerIdx = 0;
+    attnSpec.kv = KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8};
+    base.layers.push_back(std::move(attnSpec));
     base.kvLayerConfigs = {KVLayerConfig{/*numKVHeads=*/1, /*headDim=*/8}};
     base.kvSharingDonors = {-1};
     LLMEngineConfig const draft = base;
@@ -265,12 +308,13 @@ TEST(DecoderUtilsTests, SpecRaggedBindingsLeaveSkipSoftmaxTablesUntouched)
     tokenizer::Tokenizer tokenizer;
     GuidedDecoder guided;
     LogitBias bias;
+    Penalty penalty;
     Tensor unused;
     std::filesystem::path checkpoint;
     DecodingRuntimeContext runtime{deployment, 2, checkpoint, checkpoint,
         {executor, tensorMap, *shared, *shared->cacheManagers.at(0), io, {}},
-        {stepPreparer, embeddingPreprocessor, embedding, unused, nullptr, nullptr, nullptr}, tokenizer, bias, guided,
-        {unused, unused, unused, unused, unused, unused, unused, unused, unused},
+        {stepPreparer, embeddingPreprocessor, embedding, unused, nullptr, nullptr, nullptr}, tokenizer, bias, penalty,
+        guided, {unused, unused, unused, unused, unused, unused, unused, unused, unused},
         {unused, unused, unused, unused, unused}};
 
     void const* const prefillAddress = io.skipSoftmaxPrefillScale.rawPointer();

@@ -17,7 +17,7 @@ Qwen3-TTS Talker — speech codec token predictor.
 
 The Talker is a Qwen3-architecture LLM decoder fine-tuned on speech codec
 prediction.  It shares the Qwen3 transformer architecture but outputs both
-``logits`` and ``hidden_states`` (required by the TTS runtime for the
+``logits`` and ``hidden_states`` (required by the talker stage for the
 residual connection to the CodePredictor).
 
 Checkpoint prefix: ``talker.*``
@@ -41,7 +41,7 @@ __all__ = ["TalkerCausalLM"]
 class TalkerCausalLM(CausalLM):
     """Talker variant of CausalLM that also outputs hidden_states.
 
-    The TTS runtime requires ``hidden_states`` from the talker engine
+    The talker stage requires ``hidden_states`` from the talker engine
     for the residual connection to the CodePredictor.
     """
 

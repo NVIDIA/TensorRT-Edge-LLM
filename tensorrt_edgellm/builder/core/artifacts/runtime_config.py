@@ -14,12 +14,15 @@
 # limitations under the License.
 """Runtime configuration artifact builders."""
 
+import copy
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from tensorrt_edgellm.dflash import DFlashVersion
 
+from ...models.gemma4.configuration import (bounded_kv_capacities,
+                                            bounded_kv_pool_pages)
 from .. import contracts
 from ..config import LAYER_ATTN, LAYER_GDN, LAYER_MAMBA, DeviceConfig
 from ..ragged import builder_config_fields, checked_kv_pool_pages
@@ -68,7 +71,41 @@ def _tp_local_kv_layer_configs(kv_layer_configs: list, tp_size: int) -> list:
     return result
 
 
-def _tp_rank_overrides(config: Dict[str, Any], tp_size: int) -> Dict[str, Any]:
+def _tp_local_layers(layers: List[Dict[str, Any]], tp_size: int,
+                     shard_recurrent: bool) -> List[Dict[str, Any]]:
+    """Return the rank-local per-layer state table for a TP engine.
+
+    KV heads shard on every attention layer. Recurrent state shards only when
+    ``shard_recurrent`` is set (Gated DeltaNet); Mamba recurrent state is
+    replicated across ranks, so its states are left untouched.
+    """
+    local = copy.deepcopy(layers)
+    for entry in local:
+        kv = entry.get("kv")
+        if kv is not None and "num_kv_heads" in kv:
+            num_kv_heads = int(kv["num_kv_heads"])
+            if num_kv_heads % tp_size:
+                raise ValueError(
+                    f"TP size {tp_size} does not divide layers[{entry['idx']}]"
+                    f".kv.num_kv_heads={num_kv_heads}")
+            kv["num_kv_heads"] = num_kv_heads // tp_size
+        if not shard_recurrent:
+            continue
+        for state in entry.get("states", []):
+            if state["kind"] not in ("gdn", "conv"):
+                continue
+            dim = int(state["shape"][0])
+            if dim % tp_size:
+                raise ValueError(
+                    f"TP size {tp_size} does not divide layers[{entry['idx']}]"
+                    f" {state['kind']} state dimension {dim}")
+            state["shape"][0] = dim // tp_size
+    return local
+
+
+def _tp_rank_overrides(config: Dict[str, Any],
+                       tp_size: int,
+                       shard_recurrent: bool = False) -> Dict[str, Any]:
     sharded_dimensions = (
         "num_attention_heads",
         "num_key_value_heads",
@@ -93,7 +130,76 @@ def _tp_rank_overrides(config: Dict[str, Any], tp_size: int) -> Dict[str, Any]:
     if "kv_layer_configs" in config:
         overrides["kv_layer_configs"] = _tp_local_kv_layer_configs(
             config["kv_layer_configs"], tp_size)
+    if "layers" in config:
+        overrides["layers"] = _tp_local_layers(config["layers"], tp_size,
+                                               shard_recurrent)
     return overrides
+
+
+def _state_entry(kind: str, shape: List[int], dtype: str) -> Dict[str, Any]:
+    return {"kind": kind, "shape": [int(dim) for dim in shape], "dtype": dtype}
+
+
+def _emit_layers(cfg: DeviceConfig,
+                 capacities: List[int]) -> List[Dict[str, Any]]:
+    """Emit the dense per-layer state table in absolute decoder order.
+
+    One entry per decoder layer: an attention layer carries its KV geometry
+    (bounded capacity and donor, when set), a recurrent layer carries its mixer
+    state paired with the conv state, and a bare MLP/MoE layer carries only its
+    index. The C++ runtime reads this table verbatim, so it is dense even where
+    the legacy compact keys drop cacheless layers.
+    """
+    donor_local_by_abs: Dict[int, int] = {}
+    if cfg.num_kv_shared_layers > 0 and not cfg.shares_target_kv:
+        donors = _gemma_kv_donors(cfg)
+        abs_to_local: Dict[int, int] = {}
+        local_attn_idx = 0
+        for idx, layer_type in enumerate(cfg.layer_types):
+            if layer_type == LAYER_ATTN:
+                abs_to_local[idx] = local_attn_idx
+                local_attn_idx += 1
+        donor_local_by_abs = {
+            idx: abs_to_local[donors[idx]]
+            for idx in range(cfg.num_hidden_layers) if donors[idx] != -1
+        }
+    mc = cfg.mamba_cfg
+    gc = cfg.gdn_cfg
+    layers: List[Dict[str, Any]] = []
+    for idx, layer_type in enumerate(cfg.layer_types):
+        entry: Dict[str, Any] = {"idx": idx}
+        if layer_type == LAYER_ATTN:
+            kv: Dict[str, Any] = {
+                "num_kv_heads": cfg.layer_num_kv_heads(idx),
+                "head_dim": cfg.layer_head_dim(idx),
+            }
+            if capacities[idx]:
+                kv["kv_cache_capacity"] = capacities[idx]
+            if idx in donor_local_by_abs:
+                kv["kv_sharing_donor"] = donor_local_by_abs[idx]
+            entry["kv"] = kv
+        elif layer_type == LAYER_MAMBA:
+            entry["states"] = [
+                _state_entry("mamba2",
+                             [mc.num_heads, mc.head_dim, mc.ssm_state_size],
+                             "fp16"),
+                _state_entry("conv", [mc.conv_dim, mc.conv_kernel], "fp16"),
+            ]
+        elif layer_type == LAYER_GDN:
+            entry["states"] = [
+                _state_entry(
+                    "gdn",
+                    [gc.num_value_heads, gc.key_head_dim, gc.value_head_dim],
+                    "fp32"),
+                _state_entry("conv", [gc.conv_dim, gc.conv_kernel], "fp16"),
+            ]
+        if idx in cfg.ngram_layers:
+            entry.setdefault("states", []).append(
+                _state_entry("ngram_conv",
+                             [cfg.hc_hidden_size, cfg.ngram_conv_state_len],
+                             "fp16"))
+        layers.append(entry)
+    return layers
 
 
 def build_runtime_config(cfg: DeviceConfig, args) -> Dict[str, Any]:
@@ -159,6 +265,18 @@ def build_runtime_config(cfg: DeviceConfig, args) -> Dict[str, Any]:
             cfg.layer_head_dim(index),
         } for index in range(cfg.num_hidden_layers)]
 
+    capacities = bounded_kv_capacities(cfg, args)
+    if any(capacities):
+        out["layer_types"] = ["attention"] * cfg.num_hidden_layers
+        out["kv_layer_configs"] = [
+            dict(num_kv_heads=cfg.layer_num_kv_heads(index),
+                 head_dim=cfg.layer_head_dim(index),
+                 **({
+                     "kv_cache_capacity": capacity
+                 } if capacity else {}))
+            for index, capacity in enumerate(capacities)
+        ]
+
     if cfg.num_kv_shared_layers > 0 and not cfg.shares_target_kv:
         out["kv_sharing_donors"] = _gemma_kv_donors(cfg)
 
@@ -222,6 +340,8 @@ def build_runtime_config(cfg: DeviceConfig, args) -> Dict[str, Any]:
                 kv_cfgs.append(None)
         out["layer_types"] = norm_lt
         out["kv_layer_configs"] = kv_cfgs
+
+    out["layers"] = _emit_layers(cfg, capacities)
 
     if args.resolved_spec_role == contracts.SpecRole.DRAFT:
         out["draft_vocab_size"] = (cfg.reduced_vocab_size
@@ -299,6 +419,8 @@ def build_runtime_config(cfg: DeviceConfig, args) -> Dict[str, Any]:
                 "conv_kernel_size": cfg.dflash2_conv_kernel_size,
                 "conv_group_size": cfg.dflash2_conv_group_size,
             })
+            if cfg.hc_count > 1 and args.resolved_spec_role == contracts.SpecRole.BASE:
+                dflash["hc_tap_mode"] = cfg.dflash_hc_tap_mode
             if cfg.is_lilicorr:
                 dflash.update({
                     "projector_type":
@@ -367,13 +489,17 @@ def build_runtime_config(cfg: DeviceConfig, args) -> Dict[str, Any]:
         "max_kv_pool_pages": max_kv_pool_pages,
     }
     builder_config.update(builder_config_fields(cfg, args))
-    if args.resolved_spec_role == contracts.SpecRole.BASE:
+    if args.resolved_spec_role == contracts.SpecRole.BASE or cfg.shares_target_kv:
         builder_config["max_spec_verify_tokens"] = args.max_spec_verify_tokens
+    if any(capacities):
+        builder_config["num_swa_pages"] = bounded_kv_pool_pages(cfg, args)
     if args.resolved_spec_role == contracts.SpecRole.DRAFT:
         builder_config["max_spec_draft_tokens"] = args.max_spec_draft_tokens
     out["builder_config"] = builder_config
     if args.tp_size > 1:
-        overrides = _tp_rank_overrides(out, args.tp_size)
+        overrides = _tp_rank_overrides(out,
+                                       args.tp_size,
+                                       shard_recurrent=cfg.gdn_cfg is not None)
         out["rank_configs"] = [{
             "rank": rank,
             "engine": f"llm_world{args.tp_size}_rank{rank}.engine",

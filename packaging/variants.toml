@@ -228,6 +228,21 @@ embedded_target = "jetson-thor"
 cmake_args = []
 
 [[variants]]
+variant_id = "jetson-thor-jp72-cu13-sm110-trt11"
+platform_family = "jetson"
+platform_probe_source = "l4t"
+platform_probe_values = ["R39.2"]
+platform_release = "jp72"
+cpu_arch = "aarch64"
+cuda_runtime_soname = "libcudart.so.13"
+tensorrt_runtime_soname = "libnvinfer.so.11"
+gpu_sm = 110
+cute_dsl_artifact_tag = "sm_110"
+cuda_ctk_version = "13.2"
+embedded_target = "jetson-thor"
+cmake_args = []
+
+[[variants]]
 variant_id = "drive-thor-d72-cu13-sm110"
 platform_family = "drive"
 platform_probe_source = "driveos"
@@ -266,6 +281,21 @@ platform_release = "current"
 cpu_arch = "aarch64"
 cuda_runtime_soname = "libcudart.so.13"
 tensorrt_runtime_soname = "libnvinfer.so.10"
+gpu_sm = 121
+cute_dsl_artifact_tag = "sm_121"
+cuda_ctk_version = "13.0"
+embedded_target = "gb10"
+cmake_args = []
+
+[[variants]]
+variant_id = "dgx-spark-cu13-sm121-trt11"
+platform_family = "dgx-spark"
+platform_probe_source = "device-model"
+platform_probe_values = ["DGX Spark", "GB10"]
+platform_release = "current"
+cpu_arch = "aarch64"
+cuda_runtime_soname = "libcudart.so.13"
+tensorrt_runtime_soname = "libnvinfer.so.11"
 gpu_sm = 121
 cute_dsl_artifact_tag = "sm_121"
 cuda_ctk_version = "13.0"

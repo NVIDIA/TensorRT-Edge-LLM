@@ -44,6 +44,9 @@ constexpr int64_t kMaxGenerateLength{24};
 //! The tiny deployment's KV capacity, which the backbone stage is sized to.
 constexpr int64_t kMaxSeq{64};
 
+//! A request as multistage_inference submits a parsed one: its prompt on the messages input, and the request itself.
+using Ask = std::pair<std::string, rt::LLMGenerationRequest>;
+
 std::unique_ptr<rt::LLMInferenceRuntime> makeFakeRuntime(rt::DeploymentOptions const& deployment, cudaStream_t stream)
 {
     return std::make_unique<rt::LLMInferenceRuntime>(
@@ -68,8 +71,8 @@ protected:
         return writeModelDir("llmRunnerTests", makeTinyVanillaConfig());
     }
 
-    //! The graph tensorrt-edgellm-build writes for a text-only build.
-    void load(ms::MultiStageRuntime& runtime)
+    //! The graph tensorrt-edgellm-build writes for a text-only build, with the backbone's `incremental` as given.
+    void load(ms::MultiStageRuntime& runtime, bool incremental = false)
     {
         auto const input = [](char const* name, char const* from, char const* onMissing) {
             return Json{{"name", name}, {"from", from}, {"on_missing", onMissing}};
@@ -79,7 +82,7 @@ protected:
             {"stages",
                 Json::array({{{"id", "llm"}, {"runner", "llm.backbone"}, {"artifact", "."}, {"kind", "autoregressive"},
                     {"max_batch", kMaxBatchSize}, {"max_seq", kMaxSeq},
-                    {"config", {{"max_generate_length", kMaxGenerateLength}}},
+                    {"config", {{"max_generate_length", kMaxGenerateLength}, {"incremental", incremental}}},
                     {"inputs",
                         Json::array(
                             {input("prompt", "request:messages", "fail"), input("sampling", "request:sampling", "skip"),
@@ -90,12 +93,11 @@ protected:
         runtime.load(mModelDir.string(), mShared, &testRunners());
     }
 
-    //! A greedy request with its own generate budget, bound as multistage_inference binds a parsed request and
-    //! borrowed by the runtime until take().
-    ms::PortBindings payload(std::string const& prompt, int64_t maxGenerateLength)
+    //! @p ask bound as multistage_inference binds a parsed request, borrowed by the runtime until take().
+    ms::PortBindings payload(Ask const& ask)
     {
-        mPrompts.push_back(prompt);
-        mRequests.push_back(makeGreedyRequest(prompt, maxGenerateLength));
+        mPrompts.push_back(ask.first);
+        mRequests.push_back(ask.second);
         ms::PortBindings bindings;
         bindings.bind("request:llm_request",
             ms::PortValue{&mRequests.back(), {1}, ms::PortKind::kRequest,
@@ -104,6 +106,12 @@ protected:
             ms::PortValue{mPrompts.back().data(), {static_cast<int64_t>(mPrompts.back().size())}, ms::PortKind::kText,
                 /*elementBytes=*/1, /*complete=*/true});
         return bindings;
+    }
+
+    //! A greedy request with its own generate budget, bound as payload(Ask) binds it.
+    ms::PortBindings payload(std::string const& prompt, int64_t maxGenerateLength)
+    {
+        return payload({prompt, makeGreedyRequest(prompt, maxGenerateLength)});
     }
 
     //! The tokens each request's text channel receives when the requests are served as multistage_inference serves
@@ -160,6 +168,55 @@ protected:
         return replies;
     }
 
+    //! What one cohort did with each request submitted to it.
+    struct Cohort
+    {
+        std::vector<std::vector<int32_t>> replies; //!< The tokens its text channel received; empty when refused.
+        std::vector<std::string> refusals;         //!< Why it was refused; empty when it was seated.
+    };
+
+    //! Submits @p asks in order and runs the ones seated as one cohort.
+    Cohort runCohort(ms::MultiStageRuntime& runtime, std::vector<Ask> const& asks)
+    {
+        Cohort cohort{std::vector<std::vector<int32_t>>(asks.size()), std::vector<std::string>(asks.size())};
+        std::vector<std::shared_ptr<rt::StreamChannel>> channels(asks.size());
+        for (size_t index = 0; index < asks.size(); ++index)
+        {
+            ms::Sinks sinks;
+            sinks.text = rt::StreamChannel::create();
+            if (runtime.submit(payload(asks[index]), sinks, cohort.refusals[index]) != nullptr)
+            {
+                channels[index] = sinks.text;
+            }
+        }
+        for (auto const& response : runtime.run())
+        {
+            EXPECT_TRUE(response.ok) << response.error;
+        }
+        for (size_t index = 0; index < asks.size(); ++index)
+        {
+            if (channels[index] == nullptr)
+            {
+                continue;
+            }
+            auto& reply = cohort.replies[index];
+            while (auto chunk = channels[index]->tryPop())
+            {
+                reply.insert(reply.end(), chunk->tokenIds.begin(), chunk->tokenIds.end());
+            }
+        }
+        runtime.take();
+        return cohort;
+    }
+
+    //! The reply @p ask decodes in a cohort of its own on a fresh runtime.
+    std::vector<int32_t> alone(Ask const& ask, bool incremental)
+    {
+        ms::MultiStageRuntime runtime;
+        load(runtime, incremental);
+        return runCohort(runtime, {ask}).replies.front();
+    }
+
     rt::SharedResources mShared;
     std::deque<std::string> mPrompts;
     std::deque<rt::LLMGenerationRequest> mRequests;
@@ -177,4 +234,46 @@ TEST_F(LlmRunnerTest, EachRequestStopsAtItsOwnGenerateLength)
     ASSERT_EQ(replies.size(), 2U);
     EXPECT_EQ(replies[0].size(), 3U);
     EXPECT_EQ(replies[1].size(), 8U);
+}
+
+// Given the one-stage text graph over a fake engine that never decodes EOS, a greedy request, and a request with
+//       another prompt sampled at temperature 2 from the top 40 with a seed of its own
+// When the greedy request and then the sampled one are submitted to a backbone that runs a cohort as one decode loop,
+//      and to one that runs it incrementally
+// Then the whole-batch backbone refuses the sampled request beside the greedy one and serves it in a cohort of its
+//      own; the incremental one seats both in one cohort; and each reply is the one its request decodes alone on a
+//      backbone of the same kind
+TEST_F(LlmRunnerTest, RequestsWithDifferentSamplingShareOnlyAnIncrementalCohort)
+{
+    constexpr int64_t kReplyLength{8};
+    Ask const greedy{makePrompt(6, 0), makeGreedyRequest(makePrompt(6, 0), kReplyLength)};
+    Ask const greedyTwin{makePrompt(7, 1), makeGreedyRequest(makePrompt(7, 1), kReplyLength)};
+    Ask sampled = greedyTwin;
+    sampled.second.temperature = 2.0F;
+    sampled.second.topK = 40;
+    sampled.second.requests.front().samplingSeed = 5U;
+
+    for (bool const incremental : {false, true})
+    {
+        SCOPED_TRACE(incremental ? "incremental" : "whole batch");
+        auto const greedyAlone = alone(greedy, incremental);
+        auto const sampledAlone = alone(sampled, incremental);
+        // The fixture has to tell a sampled reply from a greedy one.
+        ASSERT_NE(sampledAlone, alone(greedyTwin, incremental));
+
+        ms::MultiStageRuntime runtime;
+        load(runtime, incremental);
+        auto const cohort = runCohort(runtime, {greedy, sampled});
+        EXPECT_EQ(cohort.replies[0], greedyAlone);
+        if (incremental)
+        {
+            EXPECT_TRUE(cohort.refusals[1].empty()) << cohort.refusals[1];
+            EXPECT_EQ(cohort.replies[1], sampledAlone);
+        }
+        else
+        {
+            EXPECT_FALSE(cohort.refusals[1].empty());
+            EXPECT_EQ(runCohort(runtime, {sampled}).replies.front(), sampledAlone);
+        }
+    }
 }

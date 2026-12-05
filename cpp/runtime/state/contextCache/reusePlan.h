@@ -31,7 +31,7 @@ namespace trt_edgellm
 namespace rt
 {
 
-class BaseBlockIndex;
+class BlockTree;
 //! Classification of a valid reuse plan; no value represents acquisition failure.
 enum class ReusePlanKind : uint8_t
 {
@@ -108,7 +108,7 @@ struct ReusePlan
 //!
 //! An exact block-aligned full-input match rewinds one full page so the caller can recompute the final token boundary.
 ReusePlan makeVanillaReusePlan(std::vector<BlockHash> const& inputFullBlockHashes, int32_t inputTokenCount,
-    int32_t pageSize, BaseBlockIndex const& index,
+    int32_t pageSize, BlockTree const& index,
     ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kUseCache);
 
 //! Build an exact hybrid/pure-recurrent reuse plan. Candidates may be unordered; the longest coherent checkpoint

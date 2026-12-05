@@ -50,7 +50,7 @@ public:
     void set(std::string const& name, Tensor& tensor);
 
     //! @brief Deleted rvalue overload — prevents callers from binding a moved-from
-    //! or local temporary whose storage would go out of scope before `bindAll`
+    //! or local temporary whose storage would go out of scope before `prepare()`
     //! dereferences the stored pointer.  Any attempt to pass a `Tensor&&` fails
     //! to compile as a deliberate tripwire.
     void set(std::string const& name, Tensor&& tensor) = delete;

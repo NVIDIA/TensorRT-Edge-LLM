@@ -19,11 +19,11 @@
 
 #include "common/executionPhase.h"
 #include "common/tensor.h"
+#include "kernels/speculative/cpSpecKernels.h"
 #include "runtime/config/llmEngineConfig.h"
 #include "runtime/exec/engineExecutor.h"
 #include "runtime/exec/raggedBatchBuilder.h"
 #include "runtime/exec/tensorMap.h"
-#include "runtime/preprocess/stepPreparer.h"
 #include "runtime/state/pipelineIO.h"
 #include "runtime/state/sharedResources.h"
 #include "sampler/sampling.h"
@@ -54,12 +54,23 @@ void prepareRaggedStep(rt::RaggedExecutionBatch& batch, rt::PipelineIO& io, rt::
     cudaStream_t stream);
 
 /*!
+ * @brief Drafts the next speculative round makes, if the rounds still in flight cannot change it.
+ *
+ * A round drafts min(window - 1, maxRemaining - 1), and a round in flight commits at most its verify width to any row.
+ * So while @p exactMaxRemaining, the most codes a row lacked at the last readback, exceeds the widths in flight,
+ * @p inFlightWindow, by at least @p window, the next round drafts window - 1 whatever they commit.
+ *
+ * @return window - 1, or -1 when the next round must wait for a readback.
+ */
+int32_t cpSpecDecidedDrafts(int32_t exactMaxRemaining, int32_t inFlightWindow, int32_t window);
+
+/*!
  * @brief Residual codebook prediction, one engine behind the talker.
  *
  * One frame is one sequence: the engine runs a two-row prefill and then either
  * `numRvqLayers - 1` decode steps or, with speculation on, draft/verify rounds. The KV cache
- * holds a single frame, so the talker resets it at the start of every frame and no state
- * crosses a frame boundary.
+ * holds a single frame and every prefill starts from an empty context, so no state crosses a
+ * frame boundary.
  *
  * This owns its engine, its weights and every workspace it touches. Two tensors belong
  * to the talker's codec vocabulary and are only borrowed: the code_0 embedding table
@@ -72,6 +83,11 @@ void prepareRaggedStep(rt::RaggedExecutionBatch& batch, rt::PipelineIO& io, rt::
 class CodePredictor
 {
 public:
+    CodePredictor() = default;
+    ~CodePredictor();
+    CodePredictor(CodePredictor const&) = delete;
+    CodePredictor& operator=(CodePredictor const&) = delete;
+
     /*!
      * @brief What the talker lends, checked once at load.
      *
@@ -98,10 +114,10 @@ public:
         //! Frames decoded since the batch's prefill, the same for every row; keys the offsets of the
         //! frame's non-speculative draws.
         int32_t frameIdx{-1};
-        //! Pinned host INT32, at least [activeBatchSize]: the talker's code_0, uploaded asynchronously.
+        //! Pinned host INT32, at least [activeBatchSize]: the talker's code_0.
         rt::Tensor const* codeZero{nullptr};
-        //! [activeBatchSize, talkerHiddenSize] FP16 device view of the talker's last hidden state.
-        rt::Tensor const* talkerLastHidden{nullptr};
+        //! [activeBatchSize] device pointers to each member's last talker hidden row, read in place.
+        __half const* const* talkerLastRows{nullptr};
         //! Only temperature/topK/topP are read; batch and vocabulary are re-derived per call.
         SamplingParams const* sampling{nullptr};
     };
@@ -131,9 +147,6 @@ public:
      */
     bool setContextMemory(rt::Tensor& memory);
 
-    //! Zero the KV lengths for @p batchSize sequences. One frame is one sequence.
-    void resetKvCache(int32_t batchSize, cudaStream_t stream);
-
     /*!
      * @brief Generate codes 1..numRvqLayers for one codec frame.
      *
@@ -143,8 +156,9 @@ public:
      */
     bool runFrame(FramePlan const& plan, std::vector<std::vector<int32_t>>& outputCodesPerBatch, cudaStream_t stream);
 
-    //! Capture one decode graph per batch size. Leaves the KV cache empty, ready for a frame.
-    bool captureDecodeGraphs(cudaStream_t stream);
+    //! Capture one prefill and one decode graph per batch size, and the verify graphs. Leaves the KV cache
+    //! empty, ready for a frame.
+    bool captureGraphs(cudaStream_t stream);
 
     //! Report and reset the speculation counters accumulated since the last call. No-op
     //! while speculation is off or no round has run.
@@ -165,20 +179,49 @@ public:
     rt::Tensor const& codecEmbedTable(int32_t layer) const;
 
 private:
+    //! One step's token-major metadata and RoPE rows, bound by name in place of PipelineIO's.
+    struct StepMetadata
+    {
+        rt::Tensor positions;
+        rt::Tensor queryStartOffsets;
+        rt::Tensor queryLengths;
+        rt::Tensor pastLengths;
+        rt::Tensor attentionSequenceLengths;
+        rt::Tensor logitsIndices;
+        rt::Tensor ropeCosSin;
+    };
+
     void loadEngine();
     void loadWeights();
     void allocateWorkspaces();
+    //! Write the prefill's metadata, the same for every frame of a width, and the decode metadata no step changes, and
+    //! build the prefill and decode maps over them.
+    void writeStepMetadata();
+    //! Bind @p metadata, the state indices and the page-table rows into @p map in place of PipelineIO's.
+    void bindStepMetadata(TensorMap& map, StepMetadata& metadata);
 
     //! Project a [batch, talkerHiddenSize] view through small_to_mtp into @p output, [batch, hiddenSize].
     //! Only for artifacts that carry the projection; without it the talker's width is already the code predictor's.
     void projectToCp(rt::Tensor const& source, rt::Tensor& output, int32_t batchSize, cudaStream_t stream);
 
+    //! Bind the cold two-row prefill of @p batchSize from mFrame.prefillInput into mFrame.logits and
+    //! mFrame.hiddenStates, scored through head 0. Every frame of that width binds the same, so it replays the graph
+    //! captured after it.
+    bool bindPrefillStep(int32_t batchSize, cudaStream_t stream);
+
     //! Two-row prefill scored through head 0; leaves the device head index at 0.
-    bool executePrefillStep(
-        rt::Tensor const& inputsEmbeds, rt::Tensor& outputLogits, rt::Tensor& outputHiddenStates, cudaStream_t stream);
+    bool executePrefillStep(int32_t batchSize, cudaStream_t stream);
+
+    //! Sample every row's code_1 from the prefill logits into row 0 of mFrame.codes.
+    void sampleCodeOne(int32_t batchSize, int32_t frameIdx, SamplingParams const& sampling, cudaStream_t stream);
 
     //! Bind the step-invariant decode tensors once per frame so every step hash-hits the graph.
     bool prepareDecodeBindings(int32_t activeBatchSize, cudaStream_t stream);
+
+    //! Write an autoregressive step's inputs at @p position from @p codes, embedded through codec table @p table and,
+    //! when @p codecHiddens is set, saved there at the talker's row stride.
+    void writeDecodeStep(int32_t const* codes, int32_t batchSize, int32_t table, int32_t position, int32_t lmHeadIndex,
+        __half* codecHiddens, cudaStream_t stream);
 
     // ---- speculative decoding over RVQ depth; all inert while mSpec.verifySize == 0 ----
 
@@ -187,15 +230,14 @@ private:
     //! Score \p rows hidden rows, each against the lm_head its selector plane names.
     void applyRowLmHeads(
         __half const* hiddens, int32_t hiddenPlane, int32_t headPlane, int32_t rows, cudaStream_t stream);
-    //! Publish this round's five row selectors in one upload.
-    void uploadRowSelectors(int32_t activeBatchSize, int32_t const* hostM, int32_t n, cudaStream_t stream);
+    //! Plane @p plane of the round block. The [maxBatch] INT64 verify logits rows lead, so they stay aligned; the
+    //! planes of maxBatch * K follow.
+    int32_t* roundPlane(int32_t plane);
     //! Embed the committed code and \p n drafts, each through the table its depth names.
     void buildVerifyInput(int32_t activeBatchSize, int32_t n, cudaStream_t stream);
-    //! One engine call over \p seqLen positions appended to each batch's committed context.
-    bool executeVerifyStep(int32_t activeBatchSize, int32_t seqLen, cudaStream_t stream);
-    //! Save the raw codec embeddings of freshly committed codes for the talker's residual.
-    void storeCodecHiddensForAccepted(rt::Tensor const& codeIds, int32_t activeBatchSize, int32_t stride,
-        int32_t const* hostM, int32_t offset, cudaStream_t stream, int32_t const* counts = nullptr);
+    //! One engine call over \p seqLen positions appended to each batch's committed context, whose lengths
+    //! @p pastLengths reports to the profiler.
+    bool executeVerifyStep(int32_t activeBatchSize, int32_t seqLen, int32_t const* pastLengths, cudaStream_t stream);
     //! Draft/verify/accept rounds until every batch holds numRvqLayers codes.
     bool runSpecDecodeFrame(FramePlan const& plan, int32_t activeBatchSize,
         std::vector<std::vector<int32_t>>& outputCodesPerBatch, cudaStream_t stream);
@@ -222,13 +264,21 @@ private:
     std::unique_ptr<EngineExecutor> mExec;
     std::unique_ptr<SharedResources> mResources;
     std::unique_ptr<PipelineIO> mPipelineIO;
-    std::unique_ptr<StepPreparer> mStepPreparer;
-    rt::RaggedExecutionBatch mRagged;
-    //! Per-step ragged lengths, sized at maxBatch so a frame never allocates.
-    std::vector<int32_t> mStepQueryLengths;
-    std::vector<int32_t> mStepPastLengths;
-    int32_t mPastLen{0};
+    //! PipelineIO's bindings, which the prefill, decode and verify maps copy before binding metadata of their own: no
+    //! step stages lengths on the host or rewrites the cache manager's.
     TensorMap mTensorMap;
+    TensorMap mPrefillTensorMap;
+    //! [maxBatch] rows written once: a narrower cohort's prefill is a prefix of the widest one.
+    StepMetadata mPrefillMetadata;
+    TensorMap mDecodeTensorMap;
+    //! [maxBatch] rows. Query offsets, lengths and logits rows never change and are written once; every step's
+    //! prologue rewrites the positions, lengths and RoPE rows.
+    StepMetadata mDecodeMetadata;
+    rt::Tensor mStateIndices; //!< 0..maxBatch-1: a frame's sequences are its cohort rows
+    rt::Tensor mKVPageTable;  //!< their rows of the identity page table, which nothing here rewrites
+    float const* mRopeTable{nullptr};
+    //! What PipelineIO hands the profiler for the steps it uploads.
+    std::vector<int32_t> mProfilePastLengths;
     rt::Tensor mExecContextMemory;
     int64_t mContextMemoryBytes{0};
 
@@ -250,18 +300,25 @@ private:
     {
         rt::Tensor lmHeadIdx; //!< Device index of the active lm_head.
         rt::Tensor prefillInput;
-        rt::Tensor codecIds;
+        //! One kernel::PrefillRowDesc per prefill row, uploaded once a frame: the talker's last hidden row and the
+        //! code_0 embedding row of every member.
+        rt::Tensor prefillRowDescs;
+        rt::Tensor hostPrefillRowDescs;
+        //! [talkerHidden] zeros: an out-of-range code_0 embeds to this row, as the embedding lookup gives.
+        rt::Tensor zeroTalkerRow;
+        //! [2 * maxBatch, talkerHidden] prefill rows before the projection; claimed only when there is one.
+        rt::Tensor prefillTalkerRows;
         rt::Tensor rawCodecEmbed;
         rt::Tensor codecEmbed;
         rt::Tensor projectedHidden;
         rt::Tensor hiddenStates;
         rt::Tensor logits;
-        rt::Tensor selectedIndices;
+        //! [numRvqLayers, maxBatch]: row r holds code r + 1 of every cohort row. The prefill samples row 0 and
+        //! autoregressive step s samples row s - 1, which step s + 1 embeds straight from here.
+        rt::Tensor codes;
+        //! Pinned mirror: one readback takes an autoregressive frame's codes.
+        rt::Tensor hostCodes;
         rt::Tensor samplingWorkspace;
-        rt::Tensor hostSelectedCodeIds;
-        //! Pinned [numRvqLayers - 1, maxBatch]: step k writes row k, one sync drains the frame.
-        rt::Tensor hostGenCodes;
-        rt::Tensor hostReuseKVCacheLengths;
     };
     FrameBuffers mFrame;
 
@@ -291,25 +348,42 @@ private:
         rt::Tensor logitsFp16;        //!< [maxBatch * K, codebook] grouped-head output
         rt::Tensor draftProbs;        //!< [maxBatch * (K - 1), codebook]
         rt::Tensor targetProbs;       //!< [maxBatch * K, codebook]
-        rt::Tensor draftTokenIds;     //!< [maxBatch, K - 1]
-        rt::Tensor acceptedTokenIds;  //!< [maxBatch, K]
-        rt::Tensor acceptLength;      //!< [maxBatch]
         rt::Tensor rawCodecEmbedRows; //!< [maxBatch * K, talkerHidden] pre-projection gather
+        //! What a round derives on the device from the committed counts: the verify logits rows, then planes of
+        //! maxBatch * K holding the five row selectors (draft hidden/head, verify hidden/head, verify codec table),
+        //! the proposal lengths, and the verify positions, query offsets, query lengths, past lengths and attention
+        //! lengths.
+        rt::Tensor roundBlock;
+        kernel::CpSpecRoundPlanes roundPlanes{};
+        //! Views into the round block, and RoPE rows gathered every round.
+        StepMetadata verifyMetadata;
+        TensorMap verifyTensorMap;
+        //! The accept kernel's output: [maxBatch] accept lengths, then the round's committed codes, packed
+        //! [batch, seqLen] in room for [maxBatch, K].
+        rt::Tensor roundResult;
+        //! The frame's round state: status, committed counts, base lengths, then the [maxBatch, numRvqLayers] codes.
+        rt::Tensor stateBlock;
+        kernel::CpSpecFrameState state{};
 
-        //! Five selector planes of stride maxBatch * K: draft hidden/head, verify hidden/head,
-        //! verify codec table. One upload per round covers all of them.
-        Upload rowIdx;
-        //! Two planes of the same stride: destination row in the talker's codec-hidden buffer,
-        //! and which RVQ table the code is embedded through.
-        Upload storeIdx;
-        Upload tablePtrs;       //!< One codec table pointer per RVQ depth, without the talker table
-        Upload proposalLengths; //!< [maxBatch]
+        Upload tablePtrs; //!< One codec table pointer per RVQ depth, without the talker table
 
-        // Pinned host state of a round: the accept results read back, and per-row bookkeeping.
-        rt::Tensor hostAcceptLength;
-        rt::Tensor hostAcceptedTokenIds;
-        rt::Tensor hostM;       //!< [maxBatch] codes committed so far this frame, per batch
-        rt::Tensor hostBaseLen; //!< [maxBatch] KV rows the verify pass appends onto
+        // Host state of the rounds: their pinned readbacks, and per-round and per-row bookkeeping.
+        //! Round r reads the whole state block back into pinned slot r and records event r, so a later round can go
+        //! out before r's readback lands. Every round commits a code to the row furthest behind, so a frame runs at
+        //! most numRvqLayers - 1 rounds.
+        rt::Tensor hostRoundStates;
+        std::vector<cudaEvent_t> roundReady;
+        //! Verify width and draft count of each round of the current frame.
+        std::vector<int32_t> roundWidths;
+        std::vector<int32_t> roundDrafts;
+        //! Every row's base length before its frame's first readback.
+        std::vector<int32_t> frameStartBaseLengths;
+
+        //! code_1 is sampled on the side stream while the first round drafts on the frame's stream, which joins it
+        //! before the first verify input embeds the code.
+        cudaStream_t sideStream{nullptr};
+        cudaEvent_t forkEvent{nullptr};
+        cudaEvent_t joinEvent{nullptr};
 
         // Sampling randomness and the verify binding.
         rt::Tensor uniformPool;

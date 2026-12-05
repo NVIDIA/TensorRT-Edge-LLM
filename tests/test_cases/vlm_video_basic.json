@@ -1,0 +1,34 @@
+{
+  "batch_size": 1,
+  "temperature": 1.0,
+  "top_p": 1.0,
+  "top_k": 1,
+  "max_generate_length": 128,
+  "requests": [
+    {
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "video",
+              "frames": [
+                "examples/multimodal/pics/woman_and_dog.jpeg",
+                "examples/multimodal/pics/woman_and_dog.jpeg",
+                "examples/multimodal/pics/woman_and_dog.jpeg",
+                "examples/multimodal/pics/woman_and_dog.jpeg",
+                "examples/multimodal/pics/woman_and_dog.jpeg"
+              ],
+              "fps": 2.0
+            },
+            {
+              "type": "text",
+              "text": "Describe the scene in these video frames."
+            }
+          ]
+        }
+      ],
+      "reference": "The image depicts a serene beach scene during what appears to be either sunrise or sunset, as indicated by the warm, golden light illuminating the sky and the horizon. A woman is sitting on the sand, wearing a plaid shirt and dark pants. She is interacting with a light-colored dog, possibly a Labrador Retriever, which is wearing a colorful harness. The dog is sitting on the sand, and the woman is extending her hand towards the dog, possibly giving it a high-five or a treat. The beach is relatively empty, with only a few footprints visible in the sand, and the ocean is calm with gentle waves."
+    }
+  ]
+}

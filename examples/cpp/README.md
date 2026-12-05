@@ -16,15 +16,20 @@ cmake --build build/cpp-examples --parallel
 
 The builder applications are `llm_build`, `visual_build`, `audio_build`, and
 `action_build`. Runtime applications are `llm_inference`, `llm_stream`,
-`llm_bench`, `action_inference`, `qwen3_tts_inference`, and
-`multistage_inference`.
+`llm_bench`, `action_inference`, and `multistage_inference`.
 
 `multistage_inference --config <dir>` runs the stage graph that
 `tensorrt-edgellm-build` writes into an engine directory as
-`multistage_config.json`. For Qwen3-Omni and Qwen3-TTS, it runs the same
-engines as `llm_inference --enable-audio-output` and `qwen3_tts_inference` and
-reads their request files; for example,
+`multistage_config.json`; `tensorrt-edgellm-build --graph-only` writes the
+graph for engines built another way. It reads the request files of
+`llm_inference` and, for Qwen3-TTS, the
+[TTS input file format](../../docs/source/user_guide/examples/tts.md#input-file-format).
+For example,
 `multistage_inference --config <dir> --prompt "Hello" --out-audio hello.wav`
 saves the speech to `hello.wav`. See the
 [multi-stage graph guide](../../docs/source/developer_guide/software-design/multi-stage-graph.md)
-for its usage and how it differs from those binaries.
+for its usage.
+
+> **Note:** Speech output from Qwen3-Omni and Qwen3-TTS runs only through
+> `multistage_inference`. The `qwen3_tts_inference` application is removed, and
+> `llm_inference` does not output speech.

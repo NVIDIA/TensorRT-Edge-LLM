@@ -183,9 +183,9 @@ def test_request_rejects_incompatible_tokenizer_vocabulary(
     value = json.loads(asset.read_text(encoding="utf-8"))
     vocab = value["model"]["vocab"]
     if defect == "sparse":
-        vocab.pop("token_100")
+        vocab.pop("token_107")
     else:
-        vocab["token_0"] = 1
+        vocab["<pad>"] = 1
     asset.write_text(json.dumps(value), encoding="utf-8")
 
     with pytest.raises(ConversionError, match="vocabulary"):

@@ -51,19 +51,21 @@ def _uses_spec_decode(config: TestConfig) -> bool:
                 or config.is_jetspec or config.is_domino or config.is_dspark)
 
 
-def _spec_verify_tokens_args(config: TestConfig) -> List[str]:
-    """Runtime ``--specVerifyTokens`` for inference commands.
+def should_omit_spec_verify_tokens(config: TestConfig) -> bool:
+    """Whether the runtime derives the chain verify count as proposal + 1."""
+    return (config.eagle_draft_top_k == 1
+            and (config.is_mtp or config.is_dflash or config.is_jetspec
+                 or config.is_domino or config.is_dspark))
 
-    ``svt`` is the runtime verify count and defaults to ``mvts``, the base
-    engine's verify capacity, so one engine can serve chain and tree runs and
-    EAGLE jump-forward gets its headroom. A chain run (edtk=1) of MTP/DFlash/
-    JetSpec/Domino/DSpark must not pass it: the runtime requires chain verify
-    tokens to equal proposal+1 and derives that value itself.
+
+def spec_verify_tokens_args(config: TestConfig) -> List[str]:
+    """Return C++ runtime verify arguments, omitting runtime-derived counts.
+
+    ``svt`` defaults to the base engine's ``mvts`` capacity. Chain modes
+    derive the count from their proposal length; EAGLE retains its explicit
+    count for jump-forward headroom.
     """
-    chain_derives_verify = (config.is_mtp or config.is_dflash
-                            or config.is_jetspec or config.is_domino
-                            or config.is_dspark)
-    if chain_derives_verify and config.eagle_draft_top_k == 1:
+    if should_omit_spec_verify_tokens(config):
         return []
     return [f"--specVerifyTokens={config.spec_verify_tokens}"]
 
@@ -557,7 +559,8 @@ def _generate_draft_build_commands(
         f"--maxInputLen={config.max_input_len}",
         f"--maxKVCacheCapacity={config.max_seq_len}",
         f"--maxBatchSize={config.max_batch_size}", "--specDraft",
-        f"--maxSpecDraftTokens={config.max_spec_draft_tokens}"
+        f"--maxSpecDraftTokens={config.max_spec_draft_tokens}",
+        f"--maxSpecVerifyTokens={config.max_spec_verify_tokens}"
     ])
 
     if config.max_kv_pool_pages is not None:
@@ -865,6 +868,37 @@ def generate_build_commands(
     return commands
 
 
+def _generate_tts_commands(
+        config: TestConfig,
+        executable_files: Dict[str, str]) -> List[Tuple[List[str], int]]:
+    """Write the stage graph of the TTS engines, then run the case on it.
+
+    The C++ builders write no graph. The talker engine directory holds no
+    tokenizer, so the exported one is passed.
+    """
+    engine_dir = config.get_llm_engine_dir()
+    graph_shell = _tensorrt_edgellm_module_shell("tensorrt_edgellm.builder", [
+        f"--model-dir={config.get_torch_model_dir()}",
+        f"--engine-dir={engine_dir}",
+        "--graph-only",
+    ])
+    cmd = [executable_files['multistage_inference']]
+    cmd.extend([
+        f"--config={engine_dir}",
+        f"--tokenizerDir={config.get_tts_tokenizer_dir()}",
+        f"--inputFile={config.get_test_case_file()}",
+        f"--outputFile={config.get_output_json_file()}",
+        f"--outputAudioDir={config.get_output_audio_dir()}",
+        "--wholeUtterance",
+        "--dumpProfile",
+    ])
+    if config.batch_size is not None:
+        cmd.append(f"--batchSize={config.batch_size}")
+    if config.debug:
+        cmd.append("--debug")
+    return [(["bash", "-c", graph_shell], 300), (cmd, 24000)]
+
+
 def generate_inference_commands(
         config: TestConfig,
         executable_files: Dict[str, str]) -> List[Tuple[List[str], int]]:
@@ -872,25 +906,12 @@ def generate_inference_commands(
     commands = []
 
     if config.model_type == ModelType.TTS:
-        cmd = [executable_files['qwen3_tts_inference']]
-        cmd.extend([
-            f"--talkerEngineDir={config.get_talker_engine_dir()}",
-            f"--code2wavEngineDir={config.get_code2wav_engine_dir()}",
-            f"--tokenizerDir={config.get_tts_tokenizer_dir()}",
-            f"--inputFile={config.get_test_case_file()}",
-            f"--outputFile={config.get_output_json_file()}",
-            f"--outputAudioDir={config.get_output_audio_dir()}",
-            "--dumpProfile",
-        ])
-        if config.batch_size is not None:
-            cmd.append(f"--batchSize={config.batch_size}")
-        if config.debug:
-            cmd.append("--debug")
-        commands.append((cmd, 24000))
-        return commands
+        return _generate_tts_commands(config, executable_files)
 
     if config.model_type == ModelType.VLA:
         cmd = [executable_files['action_inference']]
+        if not config.enable_action_cuda_graph:
+            cmd.append("--disable-action-cuda-graph")
         cmd.extend([
             f"--engineDir={config.get_llm_engine_dir()}",
             f"--multimodalEngineDir={config.get_visual_engine_dir()}",
@@ -925,7 +946,7 @@ def generate_inference_commands(
         cmd.append(f"--specDraftTopK={config.eagle_draft_top_k}")
         if not (config.is_dflash or config.is_jetspec or config.is_dspark):
             cmd.append(f"--specDraftStep={config.eagle_draft_step}")
-        cmd.extend(_spec_verify_tokens_args(config))
+        cmd.extend(spec_verify_tokens_args(config))
         if config.is_dspark:
             cmd.append(
                 f"--dsparkMaxProposalLen={config.max_spec_draft_tokens}")
@@ -965,6 +986,8 @@ def generate_e2e_bench_commands(
 
     if config.model_type == ModelType.VLA:
         cmd = [executable_files['action_inference']]
+        if not config.enable_action_cuda_graph:
+            cmd.append("--disable-action-cuda-graph")
         cmd.extend([
             f"--engineDir={config.get_llm_engine_dir()}",
             f"--multimodalEngineDir={config.get_visual_engine_dir()}",
@@ -983,22 +1006,7 @@ def generate_e2e_bench_commands(
         return commands
 
     if config.model_type == ModelType.TTS:
-        cmd = [executable_files['qwen3_tts_inference']]
-        cmd.extend([
-            f"--talkerEngineDir={config.get_talker_engine_dir()}",
-            f"--code2wavEngineDir={config.get_code2wav_engine_dir()}",
-            f"--tokenizerDir={config.get_tts_tokenizer_dir()}",
-            f"--inputFile={config.get_test_case_file()}",
-            f"--outputFile={config.get_output_json_file()}",
-            f"--outputAudioDir={config.get_output_audio_dir()}",
-            "--dumpProfile",
-        ])
-        if config.batch_size is not None:
-            cmd.append(f"--batchSize={config.batch_size}")
-        if config.debug:
-            cmd.append("--debug")
-        commands.append((cmd, 24000))
-        return commands
+        return _generate_tts_commands(config, executable_files)
 
     cmd = [executable_files['llm_inference']]
     cmd.extend([
@@ -1016,7 +1024,7 @@ def generate_e2e_bench_commands(
         cmd.append(f"--specDraftTopK={config.eagle_draft_top_k}")
         if not (config.is_dflash or config.is_jetspec or config.is_dspark):
             cmd.append(f"--specDraftStep={config.eagle_draft_step}")
-        cmd.extend(_spec_verify_tokens_args(config))
+        cmd.extend(spec_verify_tokens_args(config))
         if config.is_dspark:
             cmd.append(
                 f"--dsparkMaxProposalLen={config.max_spec_draft_tokens}")
@@ -1053,11 +1061,6 @@ def generate_kernel_bench_commands(
         executable_files: Dict[str, str]) -> List[Tuple[List[str], int]]:
     """Run request-backed benchmarks with a unique, structured result directory."""
     mode = config.bench_mode or 'fixed_round'
-    if mode not in {'fixed_round', 'generate'
-                    } or config.past_kv_len is not None:
-        raise ValueError(
-            "Use mode_fixed_round/mode_generate and ilN; legacy component modes/pkv are removed"
-        )
     output_dir = os.path.join(config.test_log_dir, 'bench_' + uuid.uuid4().hex)
     cmd = [
         executable_files['llm_bench'],

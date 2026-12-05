@@ -301,6 +301,7 @@ bool VisualBuilder::setupVisualOptimizationProfile(
     {
     case multimodal::ModelType::QWEN2_VL:
     case multimodal::ModelType::QWEN2_5_VL:
+    case multimodal::ModelType::LFM3_VL:
     case multimodal::ModelType::QWEN3_VL:
     case multimodal::ModelType::QWEN3_5:
     case multimodal::ModelType::QWEN3_OMNI_VISION_ENCODER:
@@ -416,6 +417,12 @@ bool VisualBuilder::setupQwenViTProfile(
         int32_t maxSeqLen = static_cast<int32_t>(mBuilderConfig.maxImageTokensPerImage * 4);
         result &= setOptimizationProfile(&profile, binding_names::kMaxSeqLenCarrier, createDims({1}),
             createDims({maxSeqLen / 2}), createDims({maxSeqLen}));
+    }
+
+    if (mModelType == multimodal::ModelType::LFM3_VL)
+    {
+        result &= setOptimizationProfile(&profile, binding_names::kSpatialIndices, createDims({minHW, 9}),
+            createDims({optHW, 9}), createDims({maxHW, 9}));
     }
 
     // Additional inputs

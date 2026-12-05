@@ -379,24 +379,41 @@ Set `stream=true` for SSE chunks ending in `data: [DONE]`. Set
 from the native generation result; normal inference does not run a second
 tokenization pass.
 
-The request contract includes sampling, stop strings, log probabilities,
-`logit_bias`, tools, `parallel_tool_calls`, thinking, structured output, and
-per-request speculative disablement. `ignore_eos=true` keeps generating
-past the end-of-sequence token until `max_tokens`, for fixed-length load tests.
-`seed` accepts an unsigned 64-bit request
-seed: a seeded request draws its own random stream and replays exactly whatever
-else is in the batch. A request without `seed` draws a fixed stream keyed on its
-batch row and decode step, so it repeats across runs when served alone, while
-requests sharing a batch draw different values. Set `seed` for evaluations.
-`top_k=-1` disables top-k filtering. `min_p` and text
-`repetition_penalty` are accepted for client compatibility, but the runtime
-currently supports only their defaults (`0.0` and `1.0`); non-default values
-are normalized to those defaults with a server warning. Nonzero
-`frequency_penalty` and `presence_penalty` remain unsupported and are rejected.
-Only `n=1` is supported.
+The request contract includes sampling, [penalties](#sampling-penalties),
+stop strings, log probabilities, `logit_bias`, tools, `parallel_tool_calls`,
+thinking, structured output, and per-request speculative disablement.
+`ignore_eos=true` keeps generating past the end-of-sequence token until
+`max_tokens`, for fixed-length load tests. `seed`
+accepts an unsigned 64-bit request seed: a seeded request draws its own random
+stream and replays exactly whatever else is in the batch. A request without
+`seed` draws a fixed stream keyed on its batch row and decode step, so it
+repeats across runs when served alone, while requests sharing a batch draw
+different values. Set `seed` for evaluations. `top_k=-1` disables top-k
+filtering. `min_p` is accepted for client compatibility, but the runtime
+currently supports only its default `0.0`; other values are normalized to it
+with a server warning. Only `n=1` is supported.
 Provider chat templating and the assistant generation prompt are enabled by
 default. Set `apply_chat_template=false` only for an already formatted prompt,
 or `add_generation_prompt=false` when continuing an existing assistant turn.
+
+### Sampling Penalties
+
+Three penalties make tokens already seen less likely. Chat and text completion
+requests accept them, and so does `SamplingParams` in the Python API:
+
+| Field | Default | Range |
+|---|---|---|
+| `presence_penalty` | `0.0` | `[-2.0, 2.0]` |
+| `frequency_penalty` | `0.0` | `[-2.0, 2.0]` |
+| `repetition_penalty` | `1.0` | Greater than 0 |
+
+- Values are checked as 32-bit floats. A value out of range or not finite
+  returns HTTP 400.
+- Under in-flight batching, requests with different penalties decode in the
+  same batch.
+- See [Sampling Penalties](../format/input-format.md#sampling-penalties) for
+  what each penalty counts and how penalties work with log probabilities,
+  speculative decoding, and guided decoding.
 
 ### Structured Output
 
@@ -450,9 +467,11 @@ trtedge serve Qwen/Qwen3.5-0.8B \
 ```
 
 Requests use OpenAI `tools`, `tool_choice`, assistant `tool_calls`, and matching
-`tool` messages. Parsed thinking is returned as `reasoning_content` only when
-the request sets `enable_thinking=true` or
-`chat_template_kwargs.enable_thinking=true`.
+`tool` messages. For models with switchable thinking, `reasoning_content` is
+returned when the request sets `enable_thinking=true` or
+`chat_template_kwargs.enable_thinking=true`. LFM2.5-2.6B always enables thinking
+in its provider template; the automatic parser detects this, and
+`enable_thinking=false` does not disable it.
 Streaming responses emit indexed tool-call deltas as soon as each generated
 call is complete and end with `finish_reason="tool_calls"`.
 
@@ -526,7 +545,8 @@ server; see [Nemotron-3.5-ASR](../../developer_guide/models/nemotron3_5_asr.md).
 ### Omni Audio Output
 
 When a model owns Talker, CodePredictor, and Code2Wav components, chat can
-return text and PCM audio:
+return text and PCM audio. An Omni model cannot be built with
+`--speculative-config`; the build refuses it.
 
 ```json
 {
@@ -536,11 +556,18 @@ return text and PCM audio:
 }
 ```
 
-The same runtime exposes `POST /v1/audio/speech` and `GET /v1/voices`. Speech
-output is 24 kHz, mono, signed 16-bit little-endian PCM. Both chat audio and
-speech requests accept `talker_temperature`, `talker_top_k`, `talker_top_p`,
-`repetition_penalty`, `max_audio_length`, `codec_chunk_frames`, and
-`talker_prefill_threshold` alongside `voice`.
+The same runtime exposes `GET /v1/voices`. Speech runs through the streaming
+stage graph the build writes in the engine bundle, so audio starts while the
+reply is still being written, and while the talker speaks the reply's text
+streams no faster than the talker reads it; its output is 24 kHz, mono, signed
+16-bit little-endian PCM. In a chat request, the `audio` object accepts
+`talker_temperature`, `talker_top_k`, `talker_top_p`, `repetition_penalty`, and
+`max_audio_length` alongside `voice`. This `repetition_penalty` applies to the
+talker's codec tokens; the top-level [`repetition_penalty`](#sampling-penalties)
+applies to the text reply. `codec_chunk_frames` and
+`talker_prefill_threshold` are accepted and ignored: the graph sets the vocoder
+window and when the talker starts. `POST /v1/audio/speech` says the given text
+with the talker alone, without a thinker pass.
 
 A TTS-only checkpoint uses the same model/cache contract from Python:
 
@@ -567,7 +594,8 @@ curl -s http://localhost:8000/v1/completions \
 ```
 
 Streaming uses SSE and supports a final usage chunk through
-`stream_options.include_usage=true`.
+`stream_options.include_usage=true`. Text completions accept the same
+[sampling penalties](#sampling-penalties) as chat.
 
 ## Anthropic Messages
 

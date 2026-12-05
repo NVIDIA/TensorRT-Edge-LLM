@@ -13,8 +13,9 @@ Use these prompts against the current checkout. Expected responses must follow
 only that deployment.
 
 **Expected:** Read both canonical READMEs, add one complete case under
-`tests/model_configs/l0/<family>/`, collect the owning priority, inspect its
-node IDs, and use the documented single-case selection. Choose a real full
+`tests/model_configs/l0/public/<family>/` (or `l0/private/<family>/` for an
+internal-only case), collect the owning priority, inspect its node IDs, and
+use the documented single-case selection. Choose a real full
 Hugging Face ID or absolute path, supported hardware, registered input file,
 and declared success metrics. Do not invent a pytest function or checkpoint.
 

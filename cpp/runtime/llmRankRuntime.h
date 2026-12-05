@@ -30,6 +30,7 @@
 #include "runtime/decoding/decoderRegistry.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/deviceFailure.h"
 #include "runtime/exec/engineExecutor.h"
 #include "runtime/exec/tensorMap.h"
@@ -100,6 +101,7 @@ struct VisionDpPlan;
  */
 class RuntimeSession;
 class RankRuntimeSession;
+struct HiddenCaptureTarget;
 
 //! What became of an admission attempt.
 enum class AdmitDecision : uint8_t
@@ -277,9 +279,10 @@ public:
         //! With @p deferMediaEncoders (a compact session) a media request's intent carries only the
         //! tokenization, media-token expansion, image digests and MRope; its encoders run in
         //! stageReservedMedia. Media that must run alone under a visual-token pruner is never deferred.
+        //! @p captureHidden bypasses the context cache, whose reused prefix would have no hidden-state rows.
         //! @p strategy is the decoder the batch runs the sequence on, latched by the caller.
         AdmissionIntent buildAdmissionIntent(LLMGenerationRequest const& request, int32_t originalIndex,
-            RequestId requestId, bool deferMediaEncoders, DecodingStrategy const& strategy);
+            RequestId requestId, bool deferMediaEncoders, bool captureHidden, DecodingStrategy const& strategy);
 
         //! Stage two: reserve what the sequence needs before it owns a slot -- the generate-budget
         //! check, the resident identity, under a context cache the page lease (setting the
@@ -336,8 +339,9 @@ public:
         PendingSeat seatSlot(AdmissionIntent intent);
 
         //! The second half: the seated batch-1 prefill, the context-cache ledger finalize, and the
-        //! lookahead-token pipeline. On failure the slot is terminal from birth.
-        AdmitDecision prefillSeated(PendingSeat pending);
+        //! lookahead-token pipeline. On failure the slot is terminal from birth. @p capture, when
+        //! set, receives the prompt's hidden states (see runBaseModelPrefill).
+        AdmitDecision prefillSeated(PendingSeat pending, HiddenCaptureTarget const* capture = nullptr);
 
         //! Retire a seated row whose prompt will not be completed: a cancel that landed before its
         //! final prompt chunk ran. Any live row qualifies, including one whose earlier chunks
@@ -573,10 +577,16 @@ public:
                              : metrics::MultimodalMetrics{};
     }
 
-    //! Get the embedding table (for Talker streaming pipeline)
-    rt::Tensor const& getEmbeddingTable() const
+    //! Width of the base model's hidden states, the row a hidden-state capture holds per token.
+    int32_t getBaseModelHiddenSize() const noexcept
     {
-        return mEmbedding.table;
+        return mDeployment.base.hiddenSize;
+    }
+
+    //! The most tokens one base-model context step takes: the base engine's max_input_len.
+    int32_t getBaseModelMaxInputLength() const noexcept
+    {
+        return mDeployment.base.maxSupportedInputLength;
     }
 
     //! @brief Get a base model hidden-states buffer for the requested layer index.
@@ -623,6 +633,14 @@ public:
         return mDecoderRegistry && mDecoderRegistry->hasSpeculativeDecoder();
     }
 
+    //! True when @p request would run on a speculative decoder, which reads one set of sampling parameters per batch
+    //! (DecodingInferenceContext::uniformSamplingParams); the default decoder samples each row with its own. It reads
+    //! only what the runtime fixed at load, so any thread may ask.
+    bool requiresUniformSampling(LLMGenerationRequest const& request) const noexcept
+    {
+        return mDecoderRegistry && mDecoderRegistry->select(request).isSpeculative();
+    }
+
     //! @brief Whether this deployment can take boundary admissions via prefillSlotInPlace.
     //!
     //! False for the static refusals prefillSlotInPlace would otherwise throw on mid-request:
@@ -644,6 +662,10 @@ public:
     //! @brief The batch dimension the engine was built with: the physical bound on how many
     //! sequences a batch can seat, and therefore on any scheduler's maxBatchSize.
     int32_t maxBatchSize() const noexcept;
+
+    //! Whether the base engine writes the buffer a thinker hidden-state capture reads: `accept_hidden_states`, or on a
+    //! non-speculative base `hidden_states`. A speculative base's `hidden_states` is the draft's feed instead.
+    bool baseEngineWritesAcceptHidden() const;
 
 private:
     //! The session is the one caller allowed to compose the runtime's request-scoped stages
@@ -674,7 +696,8 @@ private:
     bool prefillSlotInPlace(DecodingInferenceContext& context, DecodingStrategy& strategy, int32_t row,
         int32_t prefillStart = 0, SlotSeed const* mediaPayload = nullptr,
         ManagedKVCacheRequest* managedKVCacheRequest = nullptr,
-        ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kBypass, int32_t replayTailLength = 0);
+        ContextCacheLookupPolicy lookupPolicy = ContextCacheLookupPolicy::kBypass, int32_t replayTailLength = 0,
+        HiddenCaptureTarget const* capture = nullptr);
 
     //! Whether this deployment executes compact phase-8 steps.
     struct CompactCapability
@@ -696,14 +719,12 @@ private:
         kDeviceFailed,
     };
 
-    //! Why this deployment cannot run compact steps whatever kernels its layers have, or empty: features compact
-    //! steps do not drive, a per-layer embedding cache smaller than one compact step's rows, and engines that cannot
-    //! accept a phase-8 shape on both profiles.
+    //! Why this deployment cannot run compact steps whatever its backend supports, or empty: features compact steps
+    //! do not drive, and a per-layer embedding cache smaller than one compact step's rows.
     std::string compactPreconditionFailure(DecodingInferenceContext const& context) const;
 
-    //! @brief The deployment's compact capability: compactPreconditionFailure(), then compactExecutionGap() of the
-    //!        engine config on this GPU, then whether the engine was built for compact execution
-    //!        (LLMEngineConfig::compactExecution). Logs the outcome once.
+    //! @brief The deployment's compact capability: compactPreconditionFailure(), then the base executor's
+    //!        compactStepBlocker(). Logs the outcome once.
     CompactCapability resolveCompactCapability(DecodingInferenceContext const& context) const;
 
     //! @brief Allocate the per-slot media reservation of a compact multimodal deployment on its first
@@ -843,8 +864,8 @@ private:
     //! a deployment with an encoder.
     std::unique_ptr<CompactMediaReservation> mCompactMedia;
     std::unique_ptr<PipelineIO> mPipelineIO; //!< Per-pipeline I/O tensors
-    //! Scratch [maxSeq, baseOutputHiddenDim] used to shift baseHiddenStates down one row when folding a reused
-    //! checkpoint boundary into the draft prefill. Allocated only when futureDependencyTokens > 0.
+    //! Bounce buffer for the boundary fold's overlapping row moves within baseHiddenStates. Allocated only when
+    //! futureDependencyTokens > 0.
     rt::Tensor mBoundaryFoldScratch;
     bool mHybridSpecContextReuseDeployment{};
     //! How many future-dependency tokens the speculative mode requires at the checkpoint boundary. MTP and EAGLE use 1
@@ -857,6 +878,7 @@ private:
     std::filesystem::path mCheckpointDir;      //!< Provider checkpoint used during startup weight loading
     std::filesystem::path mDraftCheckpointDir; //!< Separate provider draft checkpoint, empty for integrated drafts
     LogitBias mLogitBias;                      //!< Runtime-owned resources that outlive decoding objects borrowing them
+    Penalty mPenalty;                          //!< Same lifetime contract as mLogitBias
     std::unique_ptr<DecodingRuntimeContext> mDecodingRuntimeContext;
     std::unique_ptr<DecoderRegistry> mDecoderRegistry;
     std::unique_ptr<StepPreparer> mStepPreparer;          //!< Per-step sequence preprocessor
@@ -913,14 +935,12 @@ private:
     rt::Tensor mHostMultimodalIndices; //!< Host pinned [batchSize, seqLen] staging for CPU-computed indices
     rt::Tensor mImageDigestRows; //!< Host pinned [kMaxImageDigestRows, 16] row scratch for the image content digest
 
-    // [6] Logprobs support tensors. Non-Diffusion paths allocate at construction to preserve existing behavior.
-    // DiffusionGemma allocates lazily when a request asks for numLogprobs because its row count is B * canvasLen.
+    // [6] Logprobs support tensors, grown by ensureLogprobsCapacity for the first request that asks for numLogprobs.
     rt::Tensor mDeviceLogprobsValues;  //!< GPU [logprobsRows, kMaxLogprobsK] top-K log-prob values
     rt::Tensor mDeviceLogprobsIndices; //!< GPU [logprobsRows, kMaxLogprobsK] top-K token indices
     rt::Tensor mHostLogprobsValues;    //!< CPU pinned D2H target for mDeviceLogprobsValues
     rt::Tensor mHostLogprobsIndices;   //!< CPU pinned D2H target for mDeviceLogprobsIndices
     rt::Tensor mGatheredLogits;        //!< GPU [logprobsRows, vocabSize] gathered accepted rows (EAGLE/MTP/DFlash)
-    int32_t mLogprobsMaxBatchDim{0};   //!< Max rows fed to extractTopKLogprobs; used only for workspace sizing
 
     // [8] Base model hidden states portal (Qwen3-Omni audio generation, future MTP).
     //     The actual buffers (engine-output and prefill-embeddings backup) live on
@@ -944,8 +964,14 @@ private:
     // Key functions to drive the runtime, defined in a consumer-producer pattern.
     // Consume tokenized IDS as input and produce hidden states for the whole sequence and first generated token.
     //! @throws std::runtime_error if a CUDA error occurs
+    //! @param capture A single-sequence prefill only: the accept-layer output of the computed
+    //!        positions is copied into the capture window at those positions, on the prefill's stream.
     bool runBaseModelPrefill(DecodingInferenceContext& context, ManagedKVCacheRequest* managedKVCacheRequest = nullptr,
-        bool sampleOutput = true, int32_t admissionSequenceIndex = -1);
+        bool sampleOutput = true, int32_t admissionSequenceIndex = -1, HiddenCaptureTarget const* capture = nullptr);
+
+    //! Copy the accept-layer rows @p batch just computed into @p capture's window at their prompt positions.
+    void copyPrefillHidden(
+        HiddenCaptureTarget const& capture, RaggedExecutionBatch const& batch, cudaStream_t stream) const;
 
     //! Hybrid speculative endpoint-reuse prefill. Publishes at the stable predecessor boundary. When
     //! futureDependencyTokens > 0 (MTP, EAGLE) the reused checkpoint's boundary hidden is folded into the draft prefill

@@ -36,6 +36,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from ...config import LAYER_GDN, ModelConfig
+from ...dflash import (DFLASH_HC_TAP_MODES, DFLASH_HC_TAP_NEXT_MIX,
+                       DFLASH_HC_TAP_STREAM_MEAN)
 from ..default.modeling_default import MLP, OnnxSpec
 from ..linear import (FP16Linear, NVFP4A16Linear, TPMode, is_int4_linear,
                       make_linear)
@@ -197,10 +199,10 @@ class Qwen4ExpPle(nn.Module):
 
     Row IDs depend on ``input_ids`` alone -- no hidden state reaches the hash -- so the runtime
     computes them before the engine runs and hands in a row map into its embedding pool. The
-    lookup itself is in the graph: ``ple_pool_gather`` reads the FP8 rows, dequantizes them and
-    concatenates the heads. What remains is the decision of how much of each token's n-gram vector
-    to write into each stream, and a dilated depthwise convolution that widens that decision over a
-    few tokens of lexical context.
+    lookup itself is in the graph: it reads the rows (dequantizing an FP8 pool; a BF16 or F16
+    table reaches it as an F16 pool) and concatenates the heads. What remains is the decision of
+    how much of each token's n-gram vector to write into each stream, and a dilated depthwise
+    convolution that widens that decision over a few tokens of lexical context.
 
     The gate is asymmetric: one key per stream ("how much"), one value shared by all of them
     ("what").  :meth:`forward` returns the injection; the caller adds it to the streams.
@@ -256,11 +258,15 @@ class Qwen4ExpPle(nn.Module):
     ) -> Tuple[torch.Tensor, torch.Tensor, "torch.Tensor | None"]:
         """Returns what to add to the residual streams, the next convolution state and, on a
         speculative base, the per-token states."""
-        # The gather returns the scale dtype; the checkpoint may store it as F32.
-        ngram_embeds = torch.ops.trt.ple_pool_gather(
-            ple_cache_pool, ple_row_map,
-            self.ple_embedding.ngram_embedding.weight_scale.to(
-                hidden_states.dtype))
+        if ple_cache_pool.dtype == torch.float8_e4m3fn:
+            # The gather returns the scale dtype; the checkpoint may store it as F32.
+            ngram_embeds = torch.ops.trt.ple_pool_gather(
+                ple_cache_pool, ple_row_map,
+                self.ple_embedding.ngram_embedding.weight_scale.to(
+                    hidden_states.dtype))
+        else:
+            ngram_embeds = torch.ops.trt.ple_pool_lookup(
+                ple_cache_pool, ple_row_map).flatten(-2)
         key_normed = self.norm_key(self.key_proj(ngram_embeds)).unflatten(
             -1, (self.hc_count, self.hidden_size))
         value = self.value_proj(ngram_embeds)
@@ -550,12 +556,13 @@ class Qwen4ExpDecoderLayer(nn.Module):
         conv_state: torch.Tensor,
         recurrent_state: torch.Tensor,
         ragged: dict,
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor,
-               torch.Tensor]:
-        mixed, injection_weights = self.attn_hyper_connection(hyper_states)
+        return_attn_mixed: bool = False,
+    ) -> Tuple:
+        attn_mixed, injection_weights = self.attn_hyper_connection(
+            hyper_states)
         (mixer_out, conv_out, rec_out, intermediate_conv,
          intermediate_rec) = self.linear_attn.forward_ragged(
-             mixed,
+             attn_mixed,
              conv_state,
              recurrent_state,
              ragged["query_start_offsets"],
@@ -570,18 +577,21 @@ class Qwen4ExpDecoderLayer(nn.Module):
              spec_verify_layout=ragged.get("spec_verify_layout"))
         hyper_states = Qwen4ExpGatedResidual.combine(hyper_states, mixer_out,
                                                      injection_weights)
-        return (self._apply_mlp(hyper_states), conv_out, rec_out,
-                intermediate_conv, intermediate_rec)
+        result = (self._apply_mlp(hyper_states), conv_out, rec_out,
+                  intermediate_conv, intermediate_rec)
+        return (*result, attn_mixed) if return_attn_mixed else result
 
     def forward_attention(
         self,
         hyper_states: torch.Tensor,
         past_key_value: torch.Tensor,
         ragged: dict,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        mixed, injection_weights = self.attn_hyper_connection(hyper_states)
+        return_attn_mixed: bool = False,
+    ) -> Tuple:
+        attn_mixed, injection_weights = self.attn_hyper_connection(
+            hyper_states)
         attn_out, present_kv = self.self_attn.forward_ragged(
-            mixed,
+            attn_mixed,
             past_key_value,
             ragged["rope_rotary_cos_sin"],
             ragged["query_start_offsets"],
@@ -596,7 +606,19 @@ class Qwen4ExpDecoderLayer(nn.Module):
             spec_verify_layout=ragged.get("spec_verify_layout"))
         hyper_states = Qwen4ExpGatedResidual.combine(hyper_states, attn_out,
                                                      injection_weights)
-        return self._apply_mlp(hyper_states), present_kv
+        result = (self._apply_mlp(hyper_states), present_kv)
+        return (*result, attn_mixed) if return_attn_mixed else result
+
+
+def dflash_stream_mean(hyper_states: torch.Tensor, hc_count: int,
+                       hidden_size: int) -> torch.Tensor:
+    """Average ``[tokens, hc_count * hidden_size]`` over its streams.
+
+    Used by ``stream_mean`` DFlash2 drafts (Qwen3.8-Flash-Next), which were
+    trained on each completed layer's output averaged over the residual streams.
+    """
+    return hyper_states.unflatten(-1, (hc_count, hidden_size)).to(
+        torch.float32).mean(dim=-2).to(hyper_states.dtype)
 
 
 class Qwen4ExpBackbone(nn.Module):
@@ -611,6 +633,7 @@ class Qwen4ExpBackbone(nn.Module):
     def __init__(self, config: ModelConfig) -> None:
         super().__init__()
         self.hc_count = config.hc_count
+        self.hidden_size = config.hidden_size
         self.ple_layers: List[int] = config.ngram_layers
         for layer_idx in self.ple_layers:
             if not 0 <= layer_idx < config.num_hidden_layers:
@@ -653,9 +676,12 @@ class Qwen4ExpBackbone(nn.Module):
         valid_tree_counts: "torch.Tensor | None" = None,
         spec_verify_layout: "torch.Tensor | None" = None,
         collect_intermediate_states: bool = False,
+        dflash_target_layer_ids: "List[int] | None" = None,
+        dflash_hc_tap_mode: str = DFLASH_HC_TAP_STREAM_MEAN,
     ) -> Tuple[torch.Tensor, torch.Tensor, Tuple, Tuple, Tuple, Tuple, Tuple,
-               Tuple, Tuple]:
-        """Returns the folded stream, the bus before the fold, and the per-layer states."""
+               Tuple, Tuple, "torch.Tensor | None"]:
+        """Returns the folded stream, the bus before the fold, the per-layer states, and
+        the DFlash feedback when ``dflash_target_layer_ids`` is set."""
         speculative = {
             "attention_position_ids": attention_position_ids,
             "packed_attention_mask": packed_attention_mask,
@@ -675,6 +701,12 @@ class Qwen4ExpBackbone(nn.Module):
         attn_idx = 0
         gdn_idx = 0
         ple_idx = 0
+        dflash_hidden_by_layer: dict = {}
+        dflash_target_set = set(dflash_target_layer_ids or [])
+        if dflash_target_set and dflash_hc_tap_mode not in DFLASH_HC_TAP_MODES:
+            raise ValueError(
+                f"Unsupported Qwen4-Exp DFlash hc_tap_mode {dflash_hc_tap_mode!r}; "
+                f"supported: {DFLASH_HC_TAP_MODES}")
         ragged = {
             "rope_rotary_cos_sin": rope_rotary_cos_sin,
             "positions": positions,
@@ -690,7 +722,8 @@ class Qwen4ExpBackbone(nn.Module):
             **speculative,
         }
 
-        for layer, layer_type in zip(self.layers, self.layer_types):
+        for layer_idx, (layer, layer_type) in enumerate(
+                zip(self.layers, self.layer_types)):
             if layer.ple is not None:
                 injection, ple_conv_out, ple_intermediate = layer.ple(
                     hyper_states,
@@ -714,11 +747,23 @@ class Qwen4ExpBackbone(nn.Module):
                     intermediate_ngram_conv_states_list.append(
                         ple_intermediate)
                 ple_idx += 1
+            capture_next_mix = (dflash_hc_tap_mode == DFLASH_HC_TAP_NEXT_MIX
+                                and layer_idx > 0
+                                and (layer_idx - 1) in dflash_target_set)
             if layer_type == LAYER_GDN:
-                (hyper_states, conv_out, rec_out, intermediate_conv,
-                 intermediate_rec) = layer.forward_gdn(
-                     hyper_states, conv_states[gdn_idx],
-                     recurrent_states[gdn_idx], ragged)
+                gdn_result = layer.forward_gdn(
+                    hyper_states,
+                    conv_states[gdn_idx],
+                    recurrent_states[gdn_idx],
+                    ragged,
+                    return_attn_mixed=capture_next_mix)
+                if capture_next_mix:
+                    (hyper_states, conv_out, rec_out, intermediate_conv,
+                     intermediate_rec, attn_mixed) = gdn_result
+                    dflash_hidden_by_layer[layer_idx - 1] = attn_mixed
+                else:
+                    (hyper_states, conv_out, rec_out, intermediate_conv,
+                     intermediate_rec) = gdn_result
                 present_conv_states_list.append(conv_out)
                 present_recurrent_states_list.append(rec_out)
                 if collect_intermediate_states:
@@ -726,19 +771,37 @@ class Qwen4ExpBackbone(nn.Module):
                     intermediate_recurrent_states_list.append(intermediate_rec)
                 gdn_idx += 1
             else:
-                hyper_states, present_kv = layer.forward_attention(
-                    hyper_states, past_key_values[attn_idx], ragged)
+                attn_result = layer.forward_attention(
+                    hyper_states,
+                    past_key_values[attn_idx],
+                    ragged,
+                    return_attn_mixed=capture_next_mix)
+                if capture_next_mix:
+                    hyper_states, present_kv, attn_mixed = attn_result
+                    dflash_hidden_by_layer[layer_idx - 1] = attn_mixed
+                else:
+                    hyper_states, present_kv = attn_result
                 present_key_values_list.append(present_kv)
                 attn_idx += 1
+            if (dflash_hc_tap_mode == DFLASH_HC_TAP_STREAM_MEAN
+                    and layer_idx in dflash_target_set):
+                dflash_hidden_by_layer[layer_idx] = dflash_stream_mean(
+                    hyper_states, self.hc_count, self.hidden_size)
 
         hidden_states = self.hyper_connection_mixer(hyper_states)
+        if (dflash_hc_tap_mode == DFLASH_HC_TAP_NEXT_MIX
+                and (len(self.layers) - 1) in dflash_target_set):
+            dflash_hidden_by_layer[len(self.layers) - 1] = hidden_states
+        dflash_hidden = (torch.cat(
+            [dflash_hidden_by_layer[i] for i in dflash_target_layer_ids],
+            dim=-1) if dflash_target_set else None)
         return (hidden_states, hyper_states, tuple(present_key_values_list),
                 tuple(present_conv_states_list),
                 tuple(present_recurrent_states_list),
                 tuple(present_ngram_conv_states_list),
                 tuple(intermediate_conv_states_list),
                 tuple(intermediate_recurrent_states_list),
-                tuple(intermediate_ngram_conv_states_list))
+                tuple(intermediate_ngram_conv_states_list), dflash_hidden)
 
 
 def _make_flat_wrapper_ragged(model: nn.Module, num_attn: int, num_gdn: int,
@@ -816,6 +879,14 @@ def _is_mtp_base_export(config: ModelConfig) -> bool:
     return bool(getattr(config, "mtp_base", False))
 
 
+def _is_dflash_base_export(config: ModelConfig) -> bool:
+    return bool(getattr(config, "dflash_base", False))
+
+
+def _is_spec_base_export(config: ModelConfig) -> bool:
+    return _is_mtp_base_export(config) or _is_dflash_base_export(config)
+
+
 class Qwen4ExpCausalLM(nn.Module):
     """Qwen4-Exp causal LM: multi-stream backbone + lm_head."""
 
@@ -830,6 +901,10 @@ class Qwen4ExpCausalLM(nn.Module):
     # recurrent at all. Declared separately from ``CONV_STATE_DTYPE`` so a model can bind this
     # state without binding a mixer one.
     NGRAM_CONV_STATE_DTYPE = torch.float16
+
+    # The zero-centered norms multiply in float32; a folded ``1 + weight``
+    # constant must not be downgraded to FP16 under that multiply.
+    match_fp32_elementwise_initializers = True
 
     def __init__(self, config: ModelConfig) -> None:
         super().__init__()
@@ -872,7 +947,7 @@ class Qwen4ExpCausalLM(nn.Module):
         num_attn = config.num_attn_layers
         num_gdn = config.num_gdn_layers
         num_ple = len(config.ngram_layers)
-        mtp_base = _is_mtp_base_export(config)
+        spec_base = _is_spec_base_export(config)
         assert gc is not None or num_gdn == 0, (
             "Qwen4-Exp requires gdn_cfg when any layer is a GDN layer")
         device = next(itertools.chain(self.parameters(),
@@ -944,7 +1019,7 @@ class Qwen4ExpCausalLM(nn.Module):
                                     device=device)
         # A verify step selects several rows per sequence.
         logits_indices = (torch.tensor(
-            [0, 2, 3], dtype=torch.int64, device=device) if mtp_base else
+            [0, 2, 3], dtype=torch.int64, device=device) if spec_base else
                           query_start_offsets[1:].to(torch.int64) - 1)
         conv_states: List[torch.Tensor] = [
             torch.zeros(pool_rows,
@@ -971,7 +1046,8 @@ class Qwen4ExpCausalLM(nn.Module):
             ple_args.append(
                 torch.zeros(_PLE_POOL_ROWS,
                             config.ple_embed_dim // config.ngram_heads,
-                            dtype=torch.float8_e4m3fn,
+                            dtype=torch.float8_e4m3fn if getattr(
+                                self, "_ngram_pool_fp8", True) else dtype16,
                             device=device))
             ple_args.append(
                 torch.zeros(physical_tokens,
@@ -1008,7 +1084,7 @@ class Qwen4ExpCausalLM(nn.Module):
             [f"present_conv_state_{i}" for i in range(num_gdn)] +
             [f"present_recurrent_state_{i}" for i in range(num_gdn)] +
             [f"present_ngram_conv_state_{i}" for i in range(num_ple)])
-        if mtp_base:
+        if spec_base:
             output_names.insert(1, "hidden_states")
             output_names += [
                 f"intermediate_conv_state_{i}" for i in range(num_gdn)
@@ -1069,7 +1145,7 @@ class Qwen4ExpCausalLM(nn.Module):
                 2: max_pages
             },
             {
-                0: logits_rows if mtp_base else sequences
+                0: logits_rows if spec_base else sequences
             },
         ]
         all_shapes += [{0: state_pool} for _ in range(num_gdn)]
@@ -1078,7 +1154,7 @@ class Qwen4ExpCausalLM(nn.Module):
             all_shapes.append({0: pool_capacity})
             all_shapes.append({0: tokens})
             all_shapes += [{0: state_pool} for _ in range(num_ple)]
-        if mtp_base:
+        if spec_base:
             packed_mask_width = torch.export.Dim("packed_mask_width",
                                                  min=1,
                                                  max=64)
@@ -1112,7 +1188,7 @@ class Qwen4ExpCausalLM(nn.Module):
             }]
 
         wrapped = _make_flat_wrapper_ragged(self, num_attn, num_gdn, num_ple,
-                                            mtp_base)
+                                            spec_base)
         wrapped.eval()
         return OnnxSpec(wrapped=wrapped,
                         args=args,
@@ -1148,11 +1224,16 @@ class Qwen4ExpCausalLM(nn.Module):
         spec_verify_layout: "torch.Tensor | None" = None,
     ) -> Tuple:
         mtp_base = _is_mtp_base_export(self.config)
+        dflash_base = _is_dflash_base_export(self.config)
+        if dflash_base and not self.config.dflash_target_layer_ids:
+            raise ValueError(
+                "A Qwen4-Exp DFlash base needs dflash_target_layer_ids from the "
+                "paired draft checkpoint")
         (hidden_states, pre_mixer_states, present_key_values,
          present_conv_states, present_recurrent_states,
          present_ngram_conv_states, intermediate_conv_states,
-         intermediate_recurrent_states,
-         intermediate_ngram_conv_states) = self.model.forward_ragged(
+         intermediate_recurrent_states, intermediate_ngram_conv_states,
+         dflash_hidden) = self.model.forward_ragged(
              inputs_embeds,
              past_key_values,
              rope_rotary_cos_sin,
@@ -1176,13 +1257,17 @@ class Qwen4ExpCausalLM(nn.Module):
              tree_depths=tree_depths,
              valid_tree_counts=valid_tree_counts,
              spec_verify_layout=spec_verify_layout,
-             collect_intermediate_states=mtp_base)
+             collect_intermediate_states=mtp_base or dflash_base,
+             dflash_target_layer_ids=(self.config.dflash_target_layer_ids
+                                      if dflash_base else None),
+             dflash_hc_tap_mode=self.config.dflash_hc_tap_mode)
         selected_hidden_states = torch.index_select(hidden_states, 0,
                                                     logits_indices)
         logits = self.lm_head(selected_hidden_states).to(torch.float32)
         # The MTP draft resumes the multi-stream bus, so it is fed the state
         # the mixer consumed, not the single stream the mixer produced.
-        emitted_hidden = pre_mixer_states if mtp_base else None
+        emitted_hidden = (dflash_hidden if dflash_base else
+                          pre_mixer_states if mtp_base else None)
         return (logits, emitted_hidden, present_key_values,
                 present_conv_states, present_recurrent_states,
                 present_ngram_conv_states, intermediate_conv_states,

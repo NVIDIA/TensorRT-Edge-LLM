@@ -15,7 +15,6 @@
 """Unit tests for ${ROOT} expansion in model-owned YAML checkpoint references."""
 
 import pytest
-import yaml
 
 from . import model_test_config, shared_roots
 
@@ -53,9 +52,7 @@ def load_checkpoint(monkeypatch, tmp_path):
                 }],
             }],
         }
-        description = "## Summary\n<!-- EDGE_LLM_L0_TESTS -->\n```yaml\n" + yaml.safe_dump(
-            document) + "```\n"
-        tests = model_test_config.load_model_tests("l0_e2e_a30", description)
+        tests = model_test_config.load_model_tests("l0_e2e_a30", document)
         return tests[0].model_parameters["checkpoint_dir"]
 
     return load

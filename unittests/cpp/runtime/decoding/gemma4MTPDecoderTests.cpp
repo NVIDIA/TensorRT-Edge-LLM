@@ -17,6 +17,7 @@
 
 // Gemma4 MTP speculative decoding assembled around two substitute engines.
 
+#include "penaltyReference.h"
 #include "specSessionSupport.h"
 #include "substituteEngine.h"
 
@@ -203,6 +204,38 @@ TEST_F(Gemma4MtpAssemblyTest, AcceptsTheWholeChainInOneRoundWhenEachPositionGenu
     EXPECT_EQ(response.finishReasons[0], rt::FinishReason::kLength);
 }
 
+// Given a base that peaks at one token on every row, a request with presence 2 and frequency 2, and an assistant
+//       proposing exactly the continuation those penalties give, so every draft repeats none of the tokens before it
+// When one round runs
+// Then the whole chain is accepted in that round -- each verify row counted the drafts on its path, not only the
+//      committed output -- and the output is the host's penalized greedy decode
+TEST_F(Gemma4MtpAssemblyTest, PenalizesEachVerifyRowAlongItsDraftPath)
+{
+    PenaltyParams const params{2.0F, 2.0F, 1.0F};
+    auto const expected = penalizedGreedy(
+        promptTokenIds("a"), kVerifySize + 1, params, [](int32_t, int32_t) { return fakeLogitRow(kAgreedToken); });
+    auto baseEngine = makeEngine();
+    auto draftEngine = makeEngine();
+    ON_CALL(*baseEngine, execute(::testing::_)).WillByDefault(emit(agreedLogitsRows(kAgreedToken)));
+    auto draftForwards = std::make_shared<int32_t>(0);
+    ON_CALL(*draftEngine, execute(::testing::_)).WillByDefault([this, draftForwards, expected](cudaStream_t stream) {
+        int32_t const token = expected[static_cast<size_t>(1 + (*draftForwards)++ % kDraftingStep)];
+        writeLogits(*mLogits, kVocabSize, agreedLogitsRows(token), stream, mLogitsScale);
+        return true;
+    });
+    auto runtime = makeRuntime(makeArtifacts(std::move(baseEngine), std::move(draftEngine)));
+
+    auto request = makeGreedyRequest("a", kVerifySize + 1);
+    request.requests[0].presencePenalty = params.presence;
+    request.requests[0].frequencyPenalty = params.frequency;
+    rt::LLMGenerationResponse response;
+    ASSERT_TRUE(runtime.handleRequest(request, response, mStream));
+    ASSERT_EQ(response.outputIds.size(), 1U);
+    EXPECT_EQ(response.outputIds[0], expected);
+    ASSERT_EQ(response.specVerifyCounts.size(), 1U);
+    EXPECT_EQ(response.specVerifyCounts[0], 1) << "the penalized chain must be accepted in one round";
+}
+
 } // namespace
 
 // Given a Gemma4 MTP deployment and two prompts
@@ -211,4 +244,12 @@ TEST_F(Gemma4MtpAssemblyTest, AcceptsTheWholeChainInOneRoundWhenEachPositionGenu
 TEST_F(Gemma4MtpAssemblyTest, Seating)
 {
     expectSeating();
+}
+
+// Given a Gemma4 MTP session with an unpenalized resident
+// When a penalized sequence is seated beside it
+// Then each decodes as it does alone (see expectPenalizedJoinerMatchesSolo)
+TEST_F(Gemma4MtpAssemblyTest, PenalizedJoinerSeating)
+{
+    expectPenalizedJoinerMatchesSolo();
 }

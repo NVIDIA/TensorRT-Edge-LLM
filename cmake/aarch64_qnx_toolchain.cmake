@@ -110,10 +110,8 @@ if(NOT CUDA_CTK_VERSION)
   message(FATAL_ERROR "CUDA_CTK_VERSION must specify the CUDA Toolkit version.")
 endif()
 
-option(QNX_SAFE_CUDA "Use Safe CUDA and the DRIVE QNX Safety lifecycle"
-       "${EDGELLM_SAFETY_ONLY_PACKAGE}")
-if(QNX_SAFE_CUDA)
-  set(_qnx_cuda_default_root "/usr/local/cuda-safe-${CUDA_CTK_VERSION}")
+if(IS_QNX_SAFE)
+  set(_qnx_cuda_default_root "/usr/local/cuda-${CUDA_CTK_VERSION}-safe")
 else()
   set(_qnx_cuda_default_root "/usr/local/cuda-${CUDA_CTK_VERSION}")
   if(QNX_SAFE_PDK_ROOT)
@@ -171,10 +169,10 @@ endif()
 foreach(_qnx_cuda_include "${CUDA_DIR}/include" "${CUDA_TARGET_DIR}/include"
                           "${CUDA_PLATFORM_INCLUDE_DIR}")
   if(EXISTS "${_qnx_cuda_include}/cuda_runtime_api.h")
-    if(QNX_SAFE_CUDA AND NOT EXISTS
-                         "${_qnx_cuda_include}/cuda_runtime_api_safe_ex.h")
-      message(FATAL_ERROR "QNX_SAFE_CUDA requires Safe CUDA target headers")
-    elseif(NOT QNX_SAFE_CUDA
+    if(IS_QNX_SAFE AND NOT EXISTS
+                       "${_qnx_cuda_include}/cuda_runtime_api_safe_ex.h")
+      message(FATAL_ERROR "QNX Safety requires Safe CUDA target headers")
+    elseif(NOT IS_QNX_SAFE
            AND EXISTS "${_qnx_cuda_include}/cuda_runtime_api_safe_ex.h")
       message(
         FATAL_ERROR "Standard QNX CUDA must not use Safe CUDA target headers")
@@ -196,6 +194,11 @@ if(CUDA_TARGET_DIR)
 endif()
 if(DEFINED TRT_PACKAGE_DIR)
   list(APPEND CMAKE_FIND_ROOT_PATH "${TRT_PACKAGE_DIR}")
+endif()
+# FindTensorRTSafe.cmake accepts TENSORRT_SAFE_ROOT; the cross find mode is
+# ONLY, so the package must be a find root for it to be found.
+if(TENSORRT_SAFE_ROOT)
+  list(APPEND CMAKE_FIND_ROOT_PATH "${TENSORRT_SAFE_ROOT}")
 endif()
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
@@ -220,12 +223,12 @@ set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
     CMAKE_CUDA_COMPILER
     CMAKE_CUDA_ARCHITECTURES
     QNX_SAFE_PDK_ROOT
-    QNX_SAFE_CUDA
+    IS_QNX_SAFE
     EDGELLM_SAFETY_ONLY_PACKAGE
     AARCH64_BUILD
     QNX_BUILD)
 
-if(QNX_SAFE_CUDA)
+if(IS_QNX_SAFE)
   set(QNX_SAFE_PDK_ROOT
       ""
       CACHE PATH "DRIVE QNX Safety PDK root containing lib-target")
@@ -235,14 +238,15 @@ if(QNX_SAFE_CUDA)
   endif()
   set(CMAKE_CUDA_RUNTIME_LIBRARY None)
   set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-  # SafeCUDA requires legacy launches and the DRIVE lifecycle-check libraries.
+  # Safe CUDA uses safety-compatible device code, legacy launches and DRIVE
+  # lifecycle checks.
   set(_qnx_safe_link_flags
       "-L${QNX_SAFE_PDK_ROOT}/lib-target -lslog2 -lnvdvms_client -lnvos_s3_safety"
   )
   string(
     APPEND
     CMAKE_CUDA_FLAGS_INIT
-    " --cudart=shared --cudadevrt=none -legacy-launch-seq ${_qnx_safe_link_flags}"
+    " --cudart=shared --cudadevrt=none --safety-compatibility -legacy-launch-seq ${_qnx_safe_link_flags}"
   )
   string(
     APPEND CMAKE_EXE_LINKER_FLAGS_INIT

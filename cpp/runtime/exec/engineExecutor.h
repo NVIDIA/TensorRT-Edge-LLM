@@ -19,13 +19,11 @@
 
 #include "common/executionPhase.h"
 #include "common/tensor.h"
-#include "common/trtUtils.h"
 #include "runtime/config/deploymentConfig.h"
 #include "runtime/config/llmEngineConfig.h"
 #include "runtime/exec/tensorMap.h"
 #include "runtime/exec/tensorRegistry.h"
 #include "runtime/weight/refitWeights.h"
-#include <NvInferRuntime.h>
 #include <cstddef>
 #include <cstdint>
 #include <cuda_runtime.h>
@@ -73,23 +71,26 @@ bool validateRaggedInferenceDims(
     InferenceDims const& dims, int32_t profileIndex, bool allowSelectBeyondPhysicalTokens = false) noexcept;
 class RtxRuntimeCache;
 
+//! Runtime-side checks of a step's dimensions against the registry, before any binding. Logs the first violation.
+bool validateStepDims(TensorRegistry const& registry, int32_t profileIndex, InferenceDims const& dims);
+
 /*!
  * @brief Engine execution interface with a prepare/execute split.
  *
  * The production implementation owns a TRT runtime, engine, and execution context:
  *
- *  - @c prepare() sets the optimization profile and delegates binding to
- *    TensorRegistry::bindAll().
+ *  - @c prepare() sets the optimization profile and binds every TensorRegistry tensor.
  *  - @c execute() replays a cached CUDA graph when the binding state matches,
  *    otherwise falls back to enqueueV3.
  *  - @c captureGraph() captures a new CUDA graph for the current bindings.
  *
  * EngineExecutor knows nothing about models, phases, or features. It is abstract so callers can be exercised without a
- * serialized engine on disk; the factories below are the only way to obtain the TRT-backed implementation.
+ * serialized engine on disk, and so an engine directory can select another backend through its backend.json (see
+ * backends/builtinBackends.h). This header compiles without TensorRT; a backend implements this class.
  *
  * Implementations divide into two roles. `prepare`/`execute`/`captureGraph`/`setContextMemory`/
  * `getRequiredContextMemorySize` run per request and a substitute must implement them. The introspection accessors
- * (`getEngine` and the binding queries) run once, during startup validation, and a substitute may reject them.
+ * (the binding and shape queries) run once, during startup validation, and a substitute may reject them.
  */
 class EngineExecutor
 {
@@ -121,7 +122,8 @@ public:
     /*!
      * @brief Switch optimization profile, resolve shapes, bind all tensors.
      *
-     * @param profileIndex TRT optimization profile index
+     * @param profileIndex TRT optimization profile index: 0 for context steps, 1 for generation steps. A backend
+     *        without profiles takes what the step does from dims.executionPhaseLen (an ExecutionPhase).
      * @param dims Symbolic dimension values for this step
      * @param map Name-to-tensor mapping
      * @param stream CUDA stream for the async profile switch
@@ -179,18 +181,40 @@ public:
     //! @brief Return the data type of a named binding.
     virtual trt_edgellm::DataType getBindingDataType(char const* name) const = 0;
 
-    //! @brief Return a profile shape (min/opt/max) for a named binding.
-    virtual nvinfer1::Dims getProfileShape(
-        char const* name, int32_t profileIndex, nvinfer1::OptProfileSelector selector) const = 0;
+    //! @brief Return whether a named binding is a model input.
+    virtual bool isInputTensor(char const* name) const
+    {
+        return hasIOTensor(name);
+    }
 
-    //! @brief Return the engine's build-time shape of a named input or output, with -1 for each dynamic dimension.
-    //!
-    //! Unlike getProfileShape(), this also answers for outputs, whose static dimensions no profile records. An unknown
-    //! name returns `Dims{-1, {}}` (nbDims == -1).
-    virtual nvinfer1::Dims getTensorShape(char const* name) const = 0;
+    //! @brief Return the shape the model declares for a named binding, -1 where it varies by step; nullopt when the
+    //!        binding or its shape is not declared.
+    virtual std::optional<Coords> declaredShape([[maybe_unused]] char const* name) const
+    {
+        return std::nullopt;
+    }
 
-    //! @brief Access the underlying TRT engine for generic introspection.
-    virtual nvinfer1::ICudaEngine const& getEngine() const noexcept = 0;
+    //! @brief Return the largest shape an input accepts in steps of @p profileIndex; nullopt when the input or the
+    //!        profile is not declared.
+    virtual std::optional<Coords> maxInputShape(
+        [[maybe_unused]] char const* name, [[maybe_unused]] int32_t profileIndex) const
+    {
+        return std::nullopt;
+    }
+
+    //! @brief Why this model cannot run compact (ExecutionPhase::kMixedPrefillDecode) steps under @p config, or empty
+    //!        when it can. The runtime asks once, at startup: under ifbSchedulingMode auto it serves single-cohort
+    //!        steps and logs the reason, under mixed it fails with it.
+    virtual std::string compactStepBlocker([[maybe_unused]] LLMEngineConfig const& config) const
+    {
+        return "this backend does not run compact (mixed prefill/decode) steps";
+    }
+
+    //! @brief Startup checks of the model against @p config. The default checks bindings and data types through the
+    //!        queries above (validateAgainstEngine); TensorRT also checks its optimization profiles. A backend that
+    //!        cannot serve @p config overrides this and throws, naming what it declines.
+    //! @throws std::runtime_error naming @p label when a check fails
+    virtual void certify(LLMEngineConfig const& config, char const* label) const;
 
     //! @brief execute() calls that replayed a captured CUDA graph, over the executor's life.
     virtual uint64_t graphLaunches() const noexcept
@@ -261,7 +285,7 @@ public:
     //! @brief Snapshot of binding addresses and shapes — used for graph-cache verification.
     struct BindingSnapshot
     {
-        std::vector<std::pair<uintptr_t, nvinfer1::Dims>> bindings;
+        std::vector<std::pair<uintptr_t, Coords>> bindings;
 
         bool operator==(BindingSnapshot const& rhs) const noexcept;
     };

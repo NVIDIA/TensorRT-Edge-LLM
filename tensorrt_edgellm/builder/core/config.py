@@ -24,7 +24,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from tensorrt_edgellm.dflash import (LILICORR_PROJECTOR_TYPE, DFlashContract,
+from tensorrt_edgellm.dflash import (DFLASH_HC_TAP_STREAM_MEAN,
+                                     LILICORR_PROJECTOR_TYPE, DFlashContract,
                                      DFlashVersion, resolve_dflash_contract)
 from tensorrt_edgellm.skip_softmax import resolve as resolve_skip_softmax
 
@@ -97,6 +98,7 @@ class DeviceConfig:
     max_position_embeddings: int
     model_dir: str = ""
     root_model_type: str = ""
+    raw_root_model_type: str = ""
     rope_scaling: Optional[dict] = None
     original_max_position_embeddings: Optional[int] = None
     partial_rotary_factor: float = 1.0
@@ -192,6 +194,7 @@ class DeviceConfig:
     dflash2_selector_top_k: int = 0
     dflash2_output_multiplier: float = 1.0
     dflash2_final_logit_softcapping: float = 0.0
+    dflash_hc_tap_mode: str = DFLASH_HC_TAP_STREAM_MEAN
     dflash_causal_head: bool = False
     dflash_projector_type: str = ""
     # LiLiCorr candidate-lattice head (is_lilicorr).
@@ -475,6 +478,8 @@ class DeviceConfig:
             model_type=model_type,
             model_dir=model_dir,
             root_model_type=bundle.root_model_type,
+            raw_root_model_type=(getattr(bundle, "raw_root_model_type", "")
+                                 or bundle.root_model_type),
             hidden_size=hidden_size,
             num_hidden_layers=int(llm["num_hidden_layers"]),
             num_attention_heads=num_attn_heads,
@@ -581,7 +586,7 @@ class DeviceConfig:
                                     or {}).get("block_size", 0)),
             dflash2_mask_token_id=int((llm.get("dflash_config")
                                        or {}).get("mask_token_id", -1)),
-            dflash2_is_causal=bool(llm.get("is_causal", True)),
+            dflash2_is_causal=dflash_contract.is_causal,
             dflash2_conv_kernel_size=int((llm.get("dflash_config")
                                           or {}).get("conv_kernel_size", 0)),
             dflash2_conv_group_size=int((llm.get("dflash_config")

@@ -17,15 +17,17 @@
 Row IDs are a function of ``input_ids`` alone, so the runtime hashes them before the engine runs
 and hands in a row map into its embedding pool; the table itself stays in the checkpoint, which is
 what keeps a table larger than the rest of the model out of the engine. The lookup is in the graph:
-``ple_pool_gather`` reads the quantized rows, dequantizes them and concatenates the heads. What
-remains is the decision of how much of each token's n-gram vector to write into each residual
-stream, and a dilated depthwise convolution that widens that decision over a few tokens of lexical
-context.
+it reads the rows (dequantizing an FP8 pool; a BF16 or F16 table reaches it as an F16 pool) and
+concatenates the heads. What remains is the decision of how much of each token's n-gram vector to
+write into each residual stream, and a dilated depthwise convolution that widens that decision over
+a few tokens of lexical context.
 """
 
 import math
 
 import numpy as np
+
+from tensorrt_edgellm.checkpoint.ple_source import NGRAM_TABLE_DTYPES
 
 from ...ops import BuildContext, Linear, Module, RaggedDecoderInputs, Tensor
 from ...ops import functional as F
@@ -52,6 +54,17 @@ class Qwen4ExpPle(Module):
     def __init__(self, ctx: BuildContext, prefix: str) -> None:
         super().__init__(ctx, prefix)
         cfg = ctx.cfg
+        tables = [
+            self.key(f"ple_embedding.ngram_embedding.{shard}weight")
+            for shard in ("shard_0.", "")
+        ]
+        table = next((name for name in tables if self.weights.has(name)), None)
+        if table is None:
+            raise KeyError(f"checkpoint has no n-gram table: {tables[0]!r}")
+        table_dtype = self.weights.dtype(table)
+        if table_dtype not in NGRAM_TABLE_DTYPES:
+            raise ValueError(f"Unsupported n-gram table dtype: {table_dtype}")
+        self.table_fp8 = table_dtype == "F8_E4M3"
         self.conv_kernel = cfg.ple_conv_kernel_size
         # Adjacent n-grams overlap, so dilating by the n-gram order samples
         # non-overlapping windows.
@@ -95,8 +108,12 @@ class Qwen4ExpPle(Module):
                 tree_depths: Tensor = None,
                 collect_intermediate: bool = False):
         cfg = self.cfg
-        ngram_embeds = F.ple_pool_gather(ple_cache_pool, ple_row_map,
-                                         self._table_scale())
+        if self.table_fp8:
+            ngram_embeds = F.ple_pool_gather(ple_cache_pool, ple_row_map,
+                                             self._table_scale())
+        else:
+            ngram_embeds = F.ple_pool_lookup(ple_cache_pool,
+                                             ple_row_map).reshape((0, -1))
         streams = (0, cfg.hc_count, cfg.hidden_size)
         key_normed = self.norm_key(
             self.key_proj(ngram_embeds)).reshape(streams)

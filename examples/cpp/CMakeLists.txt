@@ -99,8 +99,6 @@ add_dependencies(llm_bench benchSourceRevision)
 target_include_directories(llm_bench PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 edgellm_add_cpp_application(action_inference TensorRTEdgeLLM::Core
                             edgellmApplicationSupport)
-edgellm_add_cpp_application(qwen3_tts_inference TensorRTEdgeLLM::Core
-                            edgellmApplicationSupport)
 edgellm_add_cpp_application(multistage_inference TensorRTEdgeLLM::Core
                             edgellmApplicationSupport)
 
@@ -110,7 +108,7 @@ if(NOT WIN32)
 endif()
 
 set(_edgellm_runtime_applications llm_inference llm_bench action_inference
-                                  qwen3_tts_inference multistage_inference)
+                                  multistage_inference)
 if(TARGET llm_stream)
   list(APPEND _edgellm_runtime_applications llm_stream)
 endif()

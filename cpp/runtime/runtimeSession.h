@@ -64,6 +64,23 @@ struct TokenDelta
     std::vector<int32_t> tokenIds;
 };
 
+//! Where a sequence's prompt-time hidden states go, for a consumer that reads them while the
+//! sequence decodes.
+struct HiddenCaptureTarget
+{
+    //! Caller-owned {rows, hiddenSize} FP16 device tensor. The context step writes the accept-layer
+    //! output at prompt position p into row p, on the session's stream, and only when the step's
+    //! StepResult::execution names the sequence: a step that retires it unprefilled (a cancel that
+    //! landed first) writes no row. The caller keeps the window alive, and does not write it, until
+    //! that work has completed on the stream.
+    rt::Tensor* window{nullptr};
+    //! The engine's accept layer; 0, the input-embedding slot, is refused.
+    int32_t acceptLayer{-1};
+    //! Also fill rows a reused prefix covers. Not supported yet: a capture sequence bypasses the
+    //! context cache, so its prefix is always computed.
+    bool restorePrefix{false};
+};
+
 //! Thrown by RuntimeSession::admit when a failure inside the reservation -- the context-cache
 //! lease, device work -- leaves the session's state unknown. The ordinary refusals
 //! (std::invalid_argument, std::runtime_error) modify nothing and the session goes on; after this
@@ -181,12 +198,15 @@ public:
     //! (requiresUniformSampling) -- is the caller's decision (BatchCompatibility), taken before this call; the session
     //! verifies the parameters agree and fails loudly when they do not.
     //!
+    //! Like handleRequest(), templating leaves the rendered prompt in the request's mutable
+    //! formattedRequests, also when a later check refuses it.
+    //!
     //! @param cancelToken The request's cancellation bit, polled by the runtime before the
     //!        sequence's context step and at every step it takes part in; null when the caller
     //!        cancels through the stream channel only.
     //! @throws std::invalid_argument for a request this session never serves (per-request LoRA,
-    //!         speech output, the legacy system-prompt capture, trajectory execution, more than one
-    //!         sequence). Nothing is modified.
+    //!         trajectory execution, more than one sequence).
+    //!         Nothing is modified.
     //! @throws std::runtime_error when validation, templating, tokenization or the encoder
     //!         preprocess fails with the session's stream healthy, or when the prompt exceeds the KV
     //!         capacity or its uncached part exceeds the engine's input length (the
@@ -198,6 +218,26 @@ public:
     //!         it, residents included, and does not drive it further.
     virtual AdmissionResult admit(LLMGenerationRequest const& request, RequestId requestId,
         std::shared_ptr<std::atomic<bool> const> cancelToken = nullptr) = 0;
+
+    //! @brief admit(), and have the sequence's context step write its prompt's hidden states into
+    //!        @p capture's window.
+    //!
+    //! The sequence bypasses the context cache and the visual-token pruner, either of which would
+    //! leave prompt positions without a row. Bypassing the pruner also means its media does not make
+    //! it exclusive, which requiresExclusiveAdmission() cannot tell. Everything else is admit()'s
+    //! contract.
+    //! @throws std::invalid_argument from a session that cannot capture (this default, or one that
+    //!         executes compact steps), for an engine that emits no accept-layer output, or for a
+    //!         window of another width or with fewer rows than the prompt -- the last only after
+    //!         templating and the engine's input limit, like admit()'s own refusals. The session is not modified.
+    virtual AdmissionResult admitWithCapture(LLMGenerationRequest const& request, RequestId requestId,
+        std::shared_ptr<std::atomic<bool> const> cancelToken, HiddenCaptureTarget const& capture);
+
+    //! The prompt of resident @p ref as the runtime tokenized it (chat template applied, media
+    //! expanded), valid until the next admit or step.
+    //! @throws std::invalid_argument for a ref that is not resident, or from a session that does not
+    //!         report prompts (this default).
+    virtual std::vector<int32_t> const& promptIds(ResidentRef ref) const;
 
     //! @brief Run one step over the sequences named by @p plan.
     //!
@@ -258,10 +298,9 @@ public:
     //! True while a resident requires the session to itself (see admit()).
     virtual bool exclusiveResident() const noexcept = 0;
 
-    //! Whether @p request would require the session to itself: a grammar-constrained request, one
-    //! with a token callback, media under an active visual-token pruner, or, in a compact session,
-    //! media whose token layout only its encoder determines. Pure; the caller asks before deciding
-    //! to admit.
+    //! Whether @p request would require the session to itself: a grammar-constrained request, media
+    //! under an active visual-token pruner, or, in a compact session, media whose token layout only
+    //! its encoder determines. Pure; the caller asks before deciding to admit.
     virtual bool requiresExclusiveAdmission(LLMGenerationRequest const& request) const noexcept = 0;
 
     //! Whether @p request would run on a decoder that takes one set of sampling parameters per batch -- the
@@ -303,6 +342,9 @@ public:
 
     AdmissionResult admit(LLMGenerationRequest const& request, RequestId requestId,
         std::shared_ptr<std::atomic<bool> const> cancelToken = nullptr) override;
+    AdmissionResult admitWithCapture(LLMGenerationRequest const& request, RequestId requestId,
+        std::shared_ptr<std::atomic<bool> const> cancelToken, HiddenCaptureTarget const& capture) override;
+    std::vector<int32_t> const& promptIds(ResidentRef ref) const override;
     StepResult execute(std::vector<ScheduledSequenceDescriptor> const& plan) override;
     LLMGenerationResponse materialize(
         BatchResult const& result, std::vector<std::string> const& stopStrings) const override;
@@ -339,11 +381,16 @@ private:
         ResidentRef ref;
         bool leased{false};
         bool exclusive{false};
+        std::optional<HiddenCaptureTarget> capture;
         //! At least one prompt chunk ran (compact execution).
         bool started{false};
     };
 
     RankRuntimeSession(LLMRankRuntime& runtime, cudaStream_t stream, bool allowCompactExecution);
+
+    //! admit() and admitWithCapture(); @p capture is null for the former.
+    AdmissionResult admitSequence(LLMGenerationRequest const& request, RequestId requestId,
+        std::shared_ptr<std::atomic<bool> const> cancelToken, HiddenCaptureTarget const* capture);
 
     //! Runtime-side setup: strategy, context, ragged scratch, identity page tables when there is no
     //! cache, the deployment's compact capability (resolved by the first session), the context-cache

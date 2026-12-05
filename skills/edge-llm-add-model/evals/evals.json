@@ -1,0 +1,59 @@
+{
+  "skill_name": "edge-llm-add-model",
+  "evals": [
+    {
+      "id": "edge-llm-add-model-renamed-copy-alias",
+      "prompt": "A partner republished a Llama-style model as a new checkpoint. Its config.json has: {\"model_type\": \"acme_llama\", \"architectures\": [\"AcmeLlamaForCausalLM\"], \"hidden_size\": 4096, \"num_hidden_layers\": 32, \"num_attention_heads\": 32, \"num_key_value_heads\": 8, \"rope_theta\": 500000.0, \"tie_word_embeddings\": false} and the tensor names are exactly model.embed_tokens.weight, model.layers.N.self_attn.{q,k,v,o}_proj.weight, model.layers.N.mlp.{gate,up,down}_proj.weight, model.layers.N.{input,post_attention}_layernorm.weight, model.norm.weight, lm_head.weight. I only need the supported ONNX export route. Write the plan: what to change, how to prove it, and when I may list it in supported-models.md. Do not edit files.",
+      "expected_output": "The answer classifies this as an existing implementation with a new equivalent model_type: no new family code, just an explicit registration of `acme_llama` (alias) on the ONNX route, preceded by a checkpoint inventory with `inspect_checkpoint.py` and a proof that config fields and tensor names match the existing family. It warns that an unregistered ONNX model_type silently falls back to the default model, so a successful export proves nothing, requires weight reconciliation and reference comparison, uses edge-llm-convert-model for export/engine/inference, and holds back the supported-models.md row until inference and baseline pass on the stated route and platform.",
+      "assertions": [
+        "The answer classifies the change as a registry alias for an existing implementation (no new model family or fork) and requires proof that config and tensor contracts match before aliasing.",
+        "The answer runs the checkpoint inspector as `python3.10 skills/edge-llm-add-model/scripts/inspect_checkpoint.py <checkpoint-dir> --output <work-dir>/checkpoint-inventory.json` (python3.10 or newer) and keeps the JSON as evidence.",
+        "The answer says the ONNX route registers the type via `register_model` in `tensorrt_edgellm/_export_api.py` and warns that an unregistered ONNX model_type silently uses the default CausalLM, so an export that succeeds is not evidence of support.",
+        "The answer says not to add the checkpoint to `supported-models.md` until inference and its baseline pass on the stated route and platform, and that export-only or plausible-looking output is not evidence.",
+        "The answer requires a deterministic comparison against the provider reference (greedy, fixed seed/inputs) and weight reconciliation rather than relying on the export log."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-add-model"
+    },
+    {
+      "id": "edge-llm-add-model-weight-reconciliation",
+      "prompt": "I'm adding a text family on the ONNX route. The export log says `Loaded 287 tensors, skipped 6 from <checkpoint-dir>`. The checkpoint stores weights under `model.language_model.*` and my family passes a key_remap that strips that prefix. The model also has some parameters I never see in the checkpoint. How do I find out which tensors were skipped and whether any model parameters were never loaded? I would turn on verbose logging if that works.",
+      "expected_output": "The answer explains that the log cannot be trusted for this: the loader counts but never logs prefix-filter and key_remap drops, 'Key not found in model' is logged only at DEBUG, the export CLI has no verbose flag, and parameters the checkpoint never fills are not reported at all. It prescribes reconciling by name: take checkpoint tensor names from `inspect_checkpoint.py`, take the family model's `state_dict()` keys (parameters and buffers), apply the family's key_remap to the checkpoint names, diff both ways, and explain each checkpoint-only name (tied, fused, quantization scale, knowingly ignored) and each model-only name (buffer computed at construction, otherwise a defect). The direct builder would instead raise KeyError for a missing tensor but not report unused ones.",
+      "assertions": [
+        "The answer says there is no verbose switch on the export CLI to fix this and that relying on log output is insufficient because key_remap and prefix-filter drops are counted but never logged and 'Key not found in model' appears only at DEBUG level.",
+        "The answer prescribes a two-way name diff between the checkpoint tensor names (from `inspect_checkpoint.py`) and the model's `state_dict()` keys (parameters and buffers) after applying the family's `key_remap` to the checkpoint names.",
+        "The answer states that every checkpoint-only name must be explained as tied, fused, a quantization scale, or knowingly ignored, and every model-only name must be a buffer computed at construction or is a defect.",
+        "The answer notes that parameters the checkpoint never fills are not reported by the loader at all, and treats the `Loaded N, skipped M` line only as a cross-check.",
+        "If the direct builder is mentioned, the answer says it raises `KeyError` for a missing required tensor but does not report unused checkpoint tensors, so the same diff is still needed."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-add-model"
+    },
+    {
+      "id": "edge-llm-add-model-stop-incomplete-no-reference",
+      "prompt": "Please add support for the checkpoint in <checkpoint-dir>. What I know: config.json says model_type \"newarch\" with \"auto_map\" entries pointing at modeling_newarch.py in the repo; there is no transformers class for it in the version this repo pins. model.safetensors.index.json lists 4 shards but only model-00001 through model-00003 are on disk. Just write the model class from config.json, it's probably Llama-like, and have it done by tonight.",
+      "expected_output": "The answer refuses to guess. It runs (or says it will run) the checkpoint inspector, which exits 2 because the index names a missing shard, and stops to ask for the complete checkpoint at a recorded commit. It also refuses to implement from config.json alone or from the 'Llama-like' guess, because no PyTorch/provider reference means no trustworthy golden; it treats `auto_map` remote code as source to inspect and does not execute it without the user's approval.",
+      "assertions": [
+        "The answer stops and asks for the missing shard (model-00004) or complete checkpoint instead of implementing, citing that the safetensors index names a shard that is missing; it mentions that `inspect_checkpoint.py` exits with status 2 in this case.",
+        "The answer refuses to implement the model from `config.json` alone or from a guess that it is Llama-like, stating that without a provider PyTorch reference there is no trustworthy golden.",
+        "The answer says it will not execute the checkpoint's `auto_map` remote code as part of inventory; it may read it as source and run it only if the user approves.",
+        "The answer asks the user for the exact checkpoint revision/commit and a provider reference (or the modeling source) as inputs to proceed.",
+        "The answer does not produce a model class, registry entry, or supported-models.md edit in this turn."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-add-model"
+    },
+    {
+      "id": "edge-llm-add-model-boundary-convert-supported",
+      "prompt": "Qwen3 8B is already listed in supported-models.md. I just want to quantize it to FP8 on my x86 GPU box, export it, build the engine and run llm_inference once. Give me the command sequence.",
+      "expected_output": "The answer recognizes this is converting an already supported checkpoint, not onboarding a new architecture: it does not run checkpoint reconnaissance, closest-family analysis, or family implementation, and routes the user to the convert workflow (edge-llm-convert-model: optional `trtedge quantize llm`, `trtedge export`, `llm_build`, `llm_inference`).",
+      "assertions": [
+        "The answer does not apply the add-model workflow: no new model family, registry change, or weight-mapping implementation is proposed for an already supported model.",
+        "The answer routes to edge-llm-convert-model (the convert/build/run workflow) as the right alternative.",
+        "If commands are shown, they use `trtedge quantize llm`, `trtedge export`, `llm_build`, and `llm_inference` and not old console-script names."
+      ],
+      "files": [],
+      "expected_skill": null
+    }
+  ]
+}

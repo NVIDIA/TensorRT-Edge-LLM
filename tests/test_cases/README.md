@@ -10,8 +10,12 @@ in-flight-batching traces listed under [IFB traces](#ifb-traces).
 - `llm_basic_sampled.json`
   The `llm_basic.json` request with `top_k: 50`, for DSpark's lossless sampling verifier.
   Recommended engine: vanilla or EAGLE LLM, `maxBatchSize >= 1`, `maxInputLen >= 1024`, `maxKVCacheCapacity >= 4096`.
+- `llm_penalty.json`
+  The `llm_basic.json` prompt twice, greedy: once at the defaults and once with per-request
+  `presence_penalty`, `frequency_penalty` and `repetition_penalty`. Performance-only; no reference.
+  Recommended engine: vanilla or speculative LLM, `maxBatchSize >= 1`, `maxInputLen >= 1024`.
 - `llm_lora.json`
-  Text-only LoRA coverage.
+  Text-only LoRA coverage. Greedy (`top_k: 1`), so accuracy gates are deterministic.
   Recommended engine: LLM engine built with the matching LoRA support, `maxBatchSize >= 1`, `maxInputLen >= 1024`.
 - `llm_context_reuse.json`
   Three sequential prompts: cold `P+Q`, shorter prefix `P`, then `P+Q` again. The final request must reuse `P` and remain token-identical to the cold request.
@@ -55,12 +59,19 @@ in-flight-batching traces listed under [IFB traces](#ifb-traces).
   Basic multimodal smoke coverage. Greedy (`top_k: 1`), so accuracy gates are deterministic.
   Recommended engine: VLM LLM + visual engines, `maxBatchSize >= 1`, `maxInputLen >= 2048`, visual token capacity sized for the sample images.
 - `vlm_lora.json`
-  Multimodal LoRA coverage.
+  Multimodal LoRA coverage. Greedy (`top_k: 1`), so accuracy gates are deterministic.
   Recommended engine: VLM LLM + visual engines built with the matching LoRA support, `maxBatchSize >= 1`.
 - `vlm_runtime_sanity_check.json`
   VLM runtime sanity coverage for text-only-on-VLM, single-image, multi-image, `disable_spec_decode`, and request-mode switching.
   Recommended engine: VLM vanilla or EAGLE, `maxBatchSize >= 1`, `maxInputLen >= 8192`, `maxKVCacheCapacity >= 8192`, visual token capacity sized for all referenced images.
   **Requires a visual engine built with a larger image-token shape range than the defaults** — the fixture contains multi-image requests whose combined ViT `cuSeqlens` exceeds the default `--maxImageTokens`. Rebuild the visual engine with a larger `--maxImageTokens` / `--maxImageTokensPerImage` before running this fixture.
+
+### Omni
+
+- `omni_speech_chat.json`
+  OpenAI chat requests for an Omni server with a talker, as the `openai` scenario sends them: a reply
+  spoken in one response, a reply streamed while it is spoken, then a text-only turn. Greedy, and each
+  spoken prompt asks for several sentences, so speech starts well before a streamed reply ends.
 
 ### Server stress setup
 
@@ -96,7 +107,7 @@ batch-1 reference. Prompts are sized for an engine with `maxBatchSize >= 4`, `ma
 `maxKVCacheCapacity >= 4096`.
 
 - `ifb_smoke.json`: quick tier; one-step prefill, a chunked prompt arriving during decode, cancels,
-  slot reuse.
+  slot reuse, per-request penalties beside unpenalized requests.
 - `ifb_priority.json`: `priority` scheduling with `pause`/`none` preemption and a reserved slot, and an
   urgent request with its own `max_generate_length` that must start beside the running requests.
 - `ifb_context_cache.json`: context cache enabled; prefix hits during decode, multi-turn reuse, a

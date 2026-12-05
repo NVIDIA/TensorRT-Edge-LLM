@@ -68,6 +68,7 @@ def export_fc2(args: argparse.Namespace) -> tuple[str, str]:
         mma_tiler_mn=mma_tiler_mn,
         cluster_shape_mn=cluster_shape_mn,
         use_blkred=True,
+        store_routed_partials=args.store_routed_partials,
         raster_along_m=False,
         b_tensor_l_sizes=(args.dummy_experts,),
     )
@@ -161,6 +162,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dummy-hidden-size", type=int, default=256)
     parser.add_argument("--dummy-intermediate-size", type=int, default=128)
     parser.add_argument("--export_only", action="store_true")
+    parser.add_argument("--store-routed-partials", action="store_true")
     return parser.parse_args()
 
 

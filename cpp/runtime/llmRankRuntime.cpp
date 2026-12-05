@@ -37,7 +37,6 @@
 #include "multimodal/qwen3/qwen3vlViTRunner.h"
 #include "profiling/nvtx_wrapper.h"
 #include "profiling/timer.h"
-#include "runtime/config/compactCapability.h"
 #include "runtime/contextCacheRequest.h"
 #include "runtime/debug/layerDebugger.h"
 #include "runtime/decoding/decoderRegistry.h"
@@ -69,8 +68,6 @@
 #include <utility>
 #include <vector>
 
-using namespace nvinfer1;
-
 namespace trt_edgellm
 {
 namespace
@@ -92,6 +89,9 @@ struct CacheBatchRestore
         cacheManager.restoreActiveBatchSize(batch);
     }
 };
+
+//! Rows of the boundary-fold bounce buffer; a move of any length goes through it in chunks.
+constexpr int64_t kBOUNDARY_FOLD_SCRATCH_ROWS{256};
 
 } // namespace
 
@@ -182,7 +182,7 @@ void LLMRankRuntime::initializeFromEngineDir(DeploymentOptions const& options, c
         = createDeploymentConfig(baseConfigPath, draftConfigPath, draftingConfig, globalRank, worldSize);
     // EngineExecutor captures the active KV-pool geometry in its tensor registry.
     // Select the immutable runtime policy before constructing that registry.
-    artifacts.deployment.selectSwaKVCacheMode(options.contextCacheConfig.enabled);
+    artifacts.deployment.selectSwaKVCacheMode(options.contextCacheConfig.enabled, options.requiresSeatedAdmission);
     artifacts.deployment.runtimeCachePath = runtimeCachePath;
     if (draftingConfig.has_value() && artifacts.deployment.specDecodeMode() == SpecDecodeMode::kMTP)
     {
@@ -219,7 +219,7 @@ void LLMRankRuntime::initializeFromEngineDir(DeploymentOptions const& options, c
     LOG_INFO("Base EngineExecutor successfully loaded from %s.", baseEnginePath.c_str());
 
     artifacts.weights.validateAgainstEngine(*artifacts.baseExecutor, "base");
-    validateAgainstEngine(artifacts.deployment.base, *artifacts.baseExecutor, "base");
+    artifacts.baseExecutor->certify(artifacts.deployment.base, "base");
     validateRecurrentVerifyMetadataBindings(artifacts.deployment, *artifacts.baseExecutor);
 
     // Validate the draft engine ABI before its sidecar geometry is used to allocate
@@ -303,9 +303,6 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
     ExternalWeightManager draftWeights = std::move(artifacts.draftWeights);
     auto vocabMap = std::move(artifacts.vocabMap);
 
-    // The same engine uses bounded SWA pages whenever the active runtime mode supports them and the reduced pool
-    // saves memory.
-    mDeployment.selectSwaKVCacheMode(contextCacheConfig.enabled);
     if (mDeployment.base.supportsBoundedSwaKVCache())
     {
         LOG_INFO("SWA KV cache storage mode: %s (context reuse %s, bounded pages %d, full pages %d).",
@@ -357,7 +354,10 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
     else
     {
         mSharedResources = SharedResources::createForLLM(mDeployment.base, loraWeightsMap, stream);
-        mPipelineIO = std::make_unique<PipelineIO>(PipelineIO::createForLLM(mDeployment.base, stream));
+        bool const hasHiddenStatesOutput = mBaseExecutor->hasIOTensor(binding_names::kOutputHiddenStates)
+            || mBaseExecutor->hasIOTensor(binding_names::kAcceptHiddenStates);
+        mPipelineIO
+            = std::make_unique<PipelineIO>(PipelineIO::createForLLM(mDeployment.base, stream, hasHiddenStatesOutput));
     }
     *mSharedResources->externalWeightManager = std::move(preparedWeights);
 
@@ -449,18 +449,12 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
         ? getTopPProbabilitiesWorkspaceSize(
               mMaxRuntimeBatchSize * mDeployment.specConfig->verifyTokenCount, mDeployment.base.outputVocabSize)
         : 0;
-    // DiffusionGemma logprobs require B*canvasLen rows, which is a GiB-scale log-softmax workspace for 26B.
-    // Keep that allocation off the default serving path and grow it lazily only for numLogprobs requests.
-    mLogprobsMaxBatchDim
-        = mDeployment.base.isDiffusionBackbone ? 0 : mMaxRuntimeBatchSize * mDeployment.maxAcceptedTokensPerRound();
-    size_t const logprobsWorkspaceSize = mLogprobsMaxBatchDim > 0
-        ? getExtractTopKLogprobsWorkspaceSize(mLogprobsMaxBatchDim, mDeployment.base.outputVocabSize, kMaxLogprobsK)
-        : 0U;
+    // Logprobs buffers (a full-vocabulary log-softmax per row) grow when the first numLogprobs request is admitted.
     size_t const maxSamplingWorkspaceSize = hasDraft
         ? std::max({vanillaSamplingWorkspaceSize,
               getSelectAllTopKWorkspaceSize(vanillaSamplingRows, mDeployment.base.outputVocabSize, 1),
-              draftTopKWorkspaceSize, dsparkBaseTopKWorkspaceSize, dflash2TopPWorkspaceSize, logprobsWorkspaceSize})
-        : std::max(vanillaSamplingWorkspaceSize, logprobsWorkspaceSize);
+              draftTopKWorkspaceSize, dsparkBaseTopKWorkspaceSize, dflash2TopPWorkspaceSize})
+        : vanillaSamplingWorkspaceSize;
     check::check(maxSamplingWorkspaceSize <= static_cast<size_t>(std::numeric_limits<int64_t>::max()),
         "Sampling workspace size exceeds tensor dimension range");
     int64_t const maxSamplingWorkspaceLen = static_cast<int64_t>(std::max<size_t>(maxSamplingWorkspaceSize, 1U));
@@ -509,11 +503,6 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
             "LLMRankRuntime::mMultimodalIndices");
         mHostMultimodalIndices = rt::Tensor({mMaxRuntimeBatchSize, maxInputLength}, rt::DeviceType::kCPU,
             DataType::kINT32, "LLMRankRuntime::mHostMultimodalIndices");
-
-        if (mLogprobsMaxBatchDim > 0)
-        {
-            ensureLogprobsCapacity(mLogprobsMaxBatchDim, kMaxLogprobsK);
-        }
     }
     catch (std::exception const& e)
     {
@@ -547,6 +536,7 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
         setLogitBiasVocabMap(
             mLogitBias, mBaseVocabMappingTable, mDeployment.base.vocabSize, mDeployment.base.reducedVocabSize, stream);
     }
+    configurePenalty(mPenalty, mDeployment.base.outputVocabSize, mLogitBias.fullToReducedVocabMap, stream);
 
     // -----------------------------------------------------------------------
     // 12. Guided decoding. Needs the tokenizer and the reduced-vocab map above.
@@ -618,7 +608,7 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
                 "Alpamayo action runner does not support YaRN RoPE scaling");
             mActionRunner = std::make_unique<Alpamayo1ActionRunner>(actionDir, mCheckpointDir.string(), stream,
                 mSharedResources->cacheManagers[0]->getKVCacheManager().getConfig(), mapping.tensorParallelSize,
-                mapping.tensorParallelRank, mDeployment.base.kvCacheScales);
+                mapping.tensorParallelRank, mDeployment.base.kvCacheScales, options.enableActionCudaGraph);
             LOG_INFO("Alpamayo 1 action expert loaded.");
         }
 
@@ -677,8 +667,9 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
             if (mSpecFutureDependencyTokens > 0)
             {
                 rt::Coords const bhShape = mPipelineIO->baseHiddenStates.getShape();
-                mBoundaryFoldScratch = rt::Tensor({bhShape[1], bhShape[2]}, rt::DeviceType::kGPU,
-                    mPipelineIO->baseHiddenStates.getDataType(), "LLMRankRuntime::mBoundaryFoldScratch");
+                mBoundaryFoldScratch
+                    = rt::Tensor({std::min(kBOUNDARY_FOLD_SCRATCH_ROWS, bhShape[1]), bhShape[2]}, rt::DeviceType::kGPU,
+                        mPipelineIO->baseHiddenStates.getDataType(), "LLMRankRuntime::mBoundaryFoldScratch");
                 mBoundaryFoldMaxRows = math::cast<int32_t>(bhShape[1]);
             }
         }
@@ -713,9 +704,11 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
     int64_t const actionContextMemorySize = mActionRunner ? mActionRunner->getRequiredContextMemorySize() : 0;
     int64_t const sharedContextMemorySize = std::max({baseContextMemorySize, strategyContextMemorySize,
         visionContextMemorySize, audioContextMemorySize, actionContextMemorySize});
-    mSharedExecContextMemory = rt::Tensor({sharedContextMemorySize}, rt::DeviceType::kGPU,
+    // rt::Tensor cannot be empty; a backend that needs no scratch still gets one byte.
+    mSharedExecContextMemory = rt::Tensor({std::max<int64_t>(sharedContextMemorySize, 1)}, rt::DeviceType::kGPU,
         trt_edgellm::DataType::kUINT8, "LLMRankRuntime::mSharedExecContextMemory");
-    mBaseExecutor->setContextMemory(mSharedExecContextMemory);
+    ELLM_CHECK(mBaseExecutor->setContextMemory(mSharedExecContextMemory),
+        "the base model executor rejected its execution context memory; see the error above");
     if (mDecoderRegistry)
     {
         mDecoderRegistry->setContextMemory(mSharedExecContextMemory);
@@ -731,6 +724,7 @@ void LLMRankRuntime::initializeCommon(ModelArtifacts&& artifacts, DeploymentOpti
     if (mActionRunner)
     {
         mActionRunner->setContextMemory(mSharedExecContextMemory);
+        mActionRunner->initializeCudaGraphs(stream, *mSharedResources->cacheManagers[0]);
     }
     LOG_INFO(
         "Setup shared execution context memory: %zu bytes (base requires: %zu, strategy requires: %zu, vision "
@@ -800,7 +794,6 @@ void LLMRankRuntime::ensureLogprobsCapacity(int32_t logprobsRows, int32_t topK)
                 DataType::kFLOAT, "LLMRankRuntime::mGatheredLogits");
         }
     }
-    mLogprobsMaxBatchDim = std::max(mLogprobsMaxBatchDim, logprobsRows);
 }
 
 void LLMRankRuntime::buildDecodingRuntimeContext()
@@ -818,7 +811,7 @@ void LLMRankRuntime::buildDecodingRuntimeContext()
         mDeviceLogprobsValues, mDeviceLogprobsIndices, mHostLogprobsValues, mHostLogprobsIndices, mGatheredLogits};
     mDecodingRuntimeContext.reset(
         new DecodingRuntimeContext{mDeployment, mMaxRuntimeBatchSize, mCheckpointDir, mDraftCheckpointDir,
-            baseResources, preprocessResources, *mTokenizer, mLogitBias, mGuidedDecoder, sampling, logprobs});
+            baseResources, preprocessResources, *mTokenizer, mLogitBias, mPenalty, mGuidedDecoder, sampling, logprobs});
     mDecodingRuntimeContext->benchmark = &mBenchmarkOptions;
 
     // Zero disables jump-forward on the decoders that read the bound (jumpForwardRequested). A catch-up row carries
@@ -1362,7 +1355,6 @@ bool LLMRankRuntime::GenerationSession::advance()
     }
     emitChunks(mContext, *mRuntime.mTokenizer);
 
-    emitTokenCallbacks(mContext);
     mContext.generationRound += 1;
     for (int32_t i = 0; i < mContext.activeBatchSize; ++i)
     {
@@ -1848,7 +1840,6 @@ bool LLMRankRuntime::GenerationSession::executeCompactStep(
     {
         int32_t const row = rows[static_cast<size_t>(executionRow)].row;
         emitChunk(mContext, row, *mRuntime.mTokenizer);
-        emitTokenCallbackForSlot(mContext, row);
     }
     if (hasDecodeRow)
     {
@@ -1870,7 +1861,7 @@ bool LLMRankRuntime::GenerationSession::executeCompactStep(
     return true;
 }
 
-AdmitDecision LLMRankRuntime::GenerationSession::prefillSeated(PendingSeat pending)
+AdmitDecision LLMRankRuntime::GenerationSession::prefillSeated(PendingSeat pending, HiddenCaptureTarget const* capture)
 {
     mRuntime.selectProfilingTimer();
     int32_t const row = pending.row;
@@ -1893,7 +1884,7 @@ AdmitDecision LLMRankRuntime::GenerationSession::prefillSeated(PendingSeat pendi
         }
         if (!mRuntime.prefillSlotInPlace(mContext, *mStrategy, row, pending.prefillStart,
                 pending.hasMedia ? &pending.mediaPayload : nullptr, mManagedRequest, pending.lookupPolicy,
-                pending.replayTailLength))
+                pending.replayTailLength, capture))
         {
             return failAdmission();
         }
@@ -1934,7 +1925,7 @@ AdmitDecision LLMRankRuntime::GenerationSession::prefillSeated(PendingSeat pendi
     // The seated prefill's lookahead token takes the per-token pipeline a decode step runs over
     // the batch, for this one row and in the same order: cancellation, the thinking latch and
     // the reasoning gate, the finish decision, detokenization and stop matching, the stop-string
-    // override, the chunk to the row's channel and the token callback. One path for every
+    // override, and the chunk to the row's channel. One path for every
     // produced token: a sequence whose first token is already terminal (EOS, or a budget of one)
     // is finished -- and its streaming consumer told so -- right here, instead of being evicted
     // with a channel nobody ever finishes; and a sequence that goes on has its first token on the
@@ -1946,13 +1937,12 @@ AdmitDecision LLMRankRuntime::GenerationSession::prefillSeated(PendingSeat pendi
     decodeSlot(mContext, row, *mRuntime.mTokenizer);
     applyStopMatch(row);
     emitChunk(mContext, row, *mRuntime.mTokenizer);
-    emitTokenCallbackForSlot(mContext, row);
     return AdmitDecision::kAdmitted;
 }
 
 LLMRankRuntime::GenerationSession::AdmissionIntent LLMRankRuntime::GenerationSession::buildAdmissionIntent(
     LLMGenerationRequest const& request, int32_t originalIndex, RequestId requestId, bool deferMediaEncoders,
-    DecodingStrategy const& strategy)
+    bool captureHidden, DecodingStrategy const& strategy)
 {
     mRuntime.selectProfilingTimer();
     ELLM_CHECK(request.requests.size() == 1, "admission takes one sequence at a time.");
@@ -1966,7 +1956,7 @@ LLMRankRuntime::GenerationSession::AdmissionIntent LLMRankRuntime::GenerationSes
     // request bypasses the lookup the way the blocking path does (ContextCacheRequest::lookupPolicyFor).
     auto const lookupPolicy = [&](SlotSeed const& seed) {
         return ContextCacheRequest::lookupPolicyFor(
-            request, /*outputThinkerEmbeddings=*/false, mRuntime.mediaTokenIds(), {seed.imageContentDigests});
+            request, captureHidden, mRuntime.mediaTokenIds(), {seed.imageContentDigests});
     };
 
     SlotSeed seed;
@@ -1976,6 +1966,7 @@ LLMRankRuntime::GenerationSession::AdmissionIntent LLMRankRuntime::GenerationSes
     // the sampler indexes the output vocabulary, and a raw full-vocabulary id would bias the wrong
     // token on a reduced-vocabulary engine.
     seed.logitBias = normalizeLogitBias(mRuntime.mLogitBias, item.logitBias, originalIndex);
+    seed.penalty = penaltyParamsOf(item);
     seed.skipSpecialTokens = request.skipSpecialTokens;
     // The sequence's own decoding settings; the budget is settled by the caller once the prompt
     // length is known, and the logprobs buffers are sized at the seat (seatSlot).
@@ -2008,10 +1999,11 @@ LLMRankRuntime::GenerationSession::AdmissionIntent LLMRankRuntime::GenerationSes
         // residents would silently skip it and generate a different answer than the same request
         // run by itself. Under a pruner, media runs alone: the seed says so, and the session admits
         // it only into an empty session (RuntimeSession::requiresExclusiveAdmission is how the
-        // scheduler learns this before it decides to admit). Media whose token layout only its encoder
-        // determines cannot be deferred, so in a compact session it runs alone, single-cohort, the same way.
-        seed.requiresExclusiveSession
-            = mRuntime.mVisualPruner != nullptr || (deferMediaEncoders && mRuntime.mediaLayoutNeedsEncoder(request));
+        // scheduler learns this before it decides to admit). A capturing sequence is never pruned. Media whose
+        // token layout only its encoder determines cannot be deferred, so in a compact session it runs alone,
+        // single-cohort, the same way.
+        seed.requiresExclusiveSession = (mRuntime.mVisualPruner != nullptr && !captureHidden)
+            || (deferMediaEncoders && mRuntime.mediaLayoutNeedsEncoder(request));
         seed.audioBuffers = item.audioBuffers;
 
         // A single-sequence view of the request for the request-level preprocess. The chat
@@ -2027,6 +2019,9 @@ LLMRankRuntime::GenerationSession::AdmissionIntent LLMRankRuntime::GenerationSes
             "admission: chat template failed.");
         single.formattedRequests = {formatted};
         seed.systemPrompt = formatted.formattedSystemPrompt;
+        // The blocking path's contract (RuntimeCoordinator::prepareRequestState): the caller can read
+        // what the template rendered.
+        request.formattedRequests = single.formattedRequests;
 
         if (deferMediaEncoders && mRuntime.mCompactMedia != nullptr && !seed.requiresExclusiveSession)
         {
@@ -2053,6 +2048,7 @@ LLMRankRuntime::GenerationSession::AdmissionIntent LLMRankRuntime::GenerationSes
             "admission: chat template failed.");
         seed.promptTokenIds = mRuntime.mTokenizer->encode(formatted.formattedCompleteRequest, false);
         seed.systemPrompt = formatted.formattedSystemPrompt;
+        request.formattedRequests = {std::move(formatted)};
     }
     ELLM_CHECK(!seed.promptTokenIds.empty(), "admission: the prompt tokenized to nothing.");
     // Under a context cache the lease keys every media run by its content, so a prompt whose
@@ -2545,9 +2541,16 @@ int32_t LLMRankRuntime::maxBatchSize() const noexcept
     return mMaxRuntimeBatchSize;
 }
 
+bool LLMRankRuntime::baseEngineWritesAcceptHidden() const
+{
+    return !mPipelineIO->outputHiddenStates.isEmpty()
+        && (mBaseExecutor->hasIOTensor(binding_names::kAcceptHiddenStates)
+            || (!mDeployment.base.isSpecDecodeBase && mBaseExecutor->hasIOTensor(binding_names::kOutputHiddenStates)));
+}
+
 bool LLMRankRuntime::prefillSlotInPlace(DecodingInferenceContext& context, DecodingStrategy& strategy, int32_t row,
     int32_t prefillStart, SlotSeed const* mediaPayload, ManagedKVCacheRequest* managedKVCacheRequest,
-    ContextCacheLookupPolicy lookupPolicy, int32_t replayTailLength)
+    ContextCacheLookupPolicy lookupPolicy, int32_t replayTailLength, HiddenCaptureTarget const* capture)
 {
     ELLM_CHECK(row >= 0 && row < context.activeBatchSize, "prefillSlotInPlace: row must be a live execution row.");
     ELLM_CHECK(mContextCache != nullptr || prefillStart == 0,
@@ -2669,12 +2672,16 @@ bool LLMRankRuntime::prefillSlotInPlace(DecodingInferenceContext& context, Decod
             lookupPolicy != ContextCacheLookupPolicy::kBypass, lookupPolicy != ContextCacheLookupPolicy::kBypass);
     if (!hybridSpecEndpointReuse)
     {
-        if (!runBaseModelPrefill(context, managedKVCacheRequest, /*sampleOutput=*/true, /*admissionSequenceIndex=*/row))
+        if (!runBaseModelPrefill(
+                context, managedKVCacheRequest, /*sampleOutput=*/true, /*admissionSequenceIndex=*/row, capture))
         {
             return false;
         }
         return strategy.seatRow(context, row);
     }
+    ELLM_CHECK(capture == nullptr,
+        "prefillSlotInPlace: a hidden-state capture bypasses context reuse, so it never takes the hybrid speculative "
+        "endpoint-reuse prefill, which writes no capture.");
     struct EndpointReuseScope
     {
         DecodingInferenceContext& context;
@@ -2721,9 +2728,6 @@ std::string LLMRankRuntime::compactPreconditionFailure(DecodingInferenceContext 
     {
         return "speculative and diffusion deployments run single-cohort steps";
     }
-#if IS_TRT_RTX
-    return "TensorRT-RTX engines may run on a GPU other than the one they were built for";
-#endif
     if (base.maxSupportedBatchSize < 2)
     {
         return "compact steps pair prompt rows with decode rows, which needs maxBatchSize >= 2; the engine's "
@@ -2788,25 +2792,6 @@ std::string LLMRankRuntime::compactPreconditionFailure(DecodingInferenceContext 
     {
         return "the layer debugger dumps single-cohort steps only";
     }
-    // Steps with prompt rows run on the prefill profile and decode-only subsets on the decode profile
-    // (compactStepProfileIndex).
-    for (auto const& [profile, name] : {std::pair{kPrefillProfile, "prefill"}, std::pair{kDecodeProfile, "decode"}})
-    {
-        nvinfer1::Dims maxPhase{};
-        try
-        {
-            maxPhase = mBaseExecutor->getProfileShape(
-                binding_names::kExecutionPhaseMarker, profile, nvinfer1::OptProfileSelector::kMAX);
-        }
-        catch (std::exception const&)
-        {
-            maxPhase.nbDims = 0;
-        }
-        if (maxPhase.nbDims != 1 || maxPhase.d[0] < static_cast<int64_t>(ExecutionPhase::kMixedPrefillDecode))
-        {
-            return std::string("the engine's ") + name + " profile does not admit compact execution";
-        }
-    }
     return {};
 }
 
@@ -2820,20 +2805,11 @@ LLMRankRuntime::CompactCapability LLMRankRuntime::resolveCompactCapability(
         LOG_INFO("Compact execution unavailable: %s.", capability.reason.c_str());
         return capability;
     }
-    int32_t const sm = getSMVersion();
-    capability.reason = compactExecutionGap(mDeployment.base, sm);
-    // The plugins size the compact workspace at build time; only the builder's report says that they all reserved it.
-    if (capability.reason.empty() && !mDeployment.base.compactExecution)
-    {
-        capability.reason
-            = "the engine was not built for compact execution (builder_config.compact_execution in its "
-              "config.json is not true); the builder writes that field when every compact-capable layer reserved "
-              "its compact workspace at build, and its log names the layers that did not";
-    }
+    capability.reason = mBaseExecutor->compactStepBlocker(mDeployment.base);
     capability.compact = capability.reason.empty();
     if (capability.compact)
     {
-        LOG_INFO("Compact execution supported on SM%d.", sm);
+        LOG_INFO("Compact execution supported on SM%d.", getSMVersion());
     }
     else
     {
@@ -3206,7 +3182,6 @@ std::unique_ptr<LLMRankRuntime::SteppedGeneration> LLMRankRuntime::beginGenerati
     context.proposalSampling = request.proposalSampling;
     context.diffusionMaxDenoisingSteps = request.diffusionMaxDenoisingSteps;
     context.outputThinkerEmbeddings = outputThinkerEmbeddings;
-    context.onTokenGenerated = request.onTokenGenerated;
     context.enableThinking = request.enableThinking;
 
     // Reasoning markers, looked up once: -1 when the tokenizer has no such token. Shared with
@@ -3215,6 +3190,7 @@ std::unique_ptr<LLMRankRuntime::SteppedGeneration> LLMRankRuntime::beginGenerati
     std::vector<int32_t> const reasoningEndIds = reasoningEndMarkers(*mTokenizer);
 
     prepareLogitBias(mLogitBias, request, context);
+    preparePenalties(request, context);
 
     // Compile each slot's grammar before any GPU work, so a failure marks just that slot.
     context.hasGuidedDecoding = false;
@@ -3343,10 +3319,6 @@ std::unique_ptr<LLMRankRuntime::SteppedGeneration> LLMRankRuntime::beginGenerati
     // to the prompt length so streaming emits only generated tokens.
     for (int32_t i = 0; i < context.activeBatchSize; ++i)
     {
-        if (static_cast<size_t>(i) < context.callbackEmittedTokenCounts.size())
-        {
-            context.callbackEmittedTokenCounts[i] = static_cast<int32_t>(context.tokenIds[i].size());
-        }
         if (request.streamChannels.empty() || !request.streamChannels[i])
         {
             continue;
@@ -3452,8 +3424,7 @@ std::unique_ptr<LLMRankRuntime::SteppedGeneration> LLMRankRuntime::beginGenerati
     // so a checkpoint reuses across turns regardless of the token that follows it. Enabled only when the request looks
     // up or publishes state (not a bypass request) and the deployment uses speculative decoding over a hybrid base.
     bool const requestCacheEnabled = managedRequest != nullptr && managedRequest->hasContextReuse()
-        && request.contextCacheLookupPolicy != ContextCacheLookupPolicy::kBypass && !request.generateAudio
-        && !context.outputThinkerEmbeddings;
+        && request.contextCacheLookupPolicy != ContextCacheLookupPolicy::kBypass && !context.outputThinkerEmbeddings;
     bool const hybridSpecContextReuse = shouldUseHybridSpecEndpointReuse(
         decodingStrategy.kind(), mHybridSpecContextReuseDeployment, requestCacheEnabled, requestCacheEnabled);
     bool const textOnly = !context.visualEmbeddings.has_value() && !context.audioEmbeddings.has_value();
@@ -3513,14 +3484,12 @@ std::unique_ptr<LLMRankRuntime::SteppedGeneration> LLMRankRuntime::beginGenerati
         return nullptr;
     }
 
-    // Streaming consumers (e.g. the Qwen3-Omni Talker) run concurrently with
-    // the base model's decode loop and read the prefill-time input embeddings
-    // and engine hidden_states output. Copy both into `streamingPrefill`
-    // between prefill and the first decode step — the live PipelineIO buffers
-    // are reshaped to `{B, 1, H}` and overwritten by every decode iteration.
+    // The capture is read after handleRequest() returns, but every decode iteration reshapes the
+    // live PipelineIO buffers to `{B, 1, H}` and overwrites them, so copy the prefill-time input
+    // embeddings and engine hidden_states output into `streamingPrefill` before the first decode step.
     if (outputThinkerEmbeddings)
     {
-        ELLM_CHECK(!mPipelineIO->outputHiddenStates.isEmpty(),
+        ELLM_CHECK(baseEngineWritesAcceptHidden(),
             std::string("Thinker hidden-state capture requested but the base engine exposes no "
                         "accept-layer output; re-export the thinker so it emits '")
                 + binding_names::kAcceptHiddenStates + "'.");
@@ -3860,8 +3829,22 @@ bool LLMRankRuntime::validateRequestConfig(LLMGenerationRequest const& request)
             return false;
         }
     }
+    // Block diffusion samples a whole canvas without the logits hooks penalties apply at, so they would be ignored.
+    if (hasPenalties(request) && mDeployment.base.isDiffusionBackbone)
+    {
+        LOG_ERROR(
+            "presence_penalty, frequency_penalty and repetition_penalty are not supported by a block-diffusion "
+            "engine.");
+        return false;
+    }
     for (int32_t i = 0; i < activeBatchSize; ++i)
     {
+        std::string penaltyError;
+        if (!validatePenaltyParams(penaltyParamsOf(request.requests[i]), penaltyError))
+        {
+            LOG_ERROR("Request %d: %s", i, penaltyError.c_str());
+            return false;
+        }
         bool const hasPreTokenizedInput
             = i < static_cast<int32_t>(request.preTokenizedInputIds.size()) && !request.preTokenizedInputIds[i].empty();
         if (request.requests[i].messages.empty() && !hasPreTokenizedInput)
@@ -4458,10 +4441,8 @@ bool LLMRankRuntime::runHybridSpecPrefill(DecodingInferenceContext& context, Dec
         int32_t const slotStartRow = slot * seqDim;
         size_t const slotOffset = static_cast<size_t>(slotStartRow) * rowBytes;
         auto* slotBase = static_cast<std::byte*>(mPipelineIO->baseHiddenStates.rawPointer()) + slotOffset;
-        CUDA_CHECK(cudaMemcpyAsync(mBoundaryFoldScratch.rawPointer(), slotBase,
-            static_cast<size_t>(chunkLength) * rowBytes, cudaMemcpyDeviceToDevice, context.stream));
-        CUDA_CHECK(cudaMemcpyAsync(slotBase + rowBytes, mBoundaryFoldScratch.rawPointer(),
-            static_cast<size_t>(chunkLength) * rowBytes, cudaMemcpyDeviceToDevice, context.stream));
+        moveRowsUp(slotBase + rowBytes, slotBase, chunkLength, rowBytes, mBoundaryFoldScratch.rawPointer(),
+            mBoundaryFoldScratch.getShape()[0], context.stream);
         return managedKVCacheRequest.restoreHybridSpecBoundaryHidden(
             sequenceIndex(slot), mPipelineIO->baseHiddenStates, slotStartRow);
     };
@@ -4671,12 +4652,9 @@ bool LLMRankRuntime::runHybridSpecPrefill(DecodingInferenceContext& context, Dec
                 int32_t const validRows = context.effectivePrefillLengths[s];
                 if (validRows > 0)
                 {
-                    // Source and destination may overlap (stride difference is typically 1 row), so bounce through
-                    // the scratch buffer which is already sized to hold mBoundaryFoldMaxRows rows.
-                    CUDA_CHECK(cudaMemcpyAsync(mBoundaryFoldScratch.rawPointer(), base + srcOffset,
-                        static_cast<size_t>(validRows) * rowBytes, cudaMemcpyDeviceToDevice, context.stream));
-                    CUDA_CHECK(cudaMemcpyAsync(base + dstOffset, mBoundaryFoldScratch.rawPointer(),
-                        static_cast<size_t>(validRows) * rowBytes, cudaMemcpyDeviceToDevice, context.stream));
+                    // Source and destination may overlap (stride difference is typically 1 row).
+                    moveRowsUp(base + dstOffset, base + srcOffset, validRows, rowBytes,
+                        mBoundaryFoldScratch.rawPointer(), mBoundaryFoldScratch.getShape()[0], context.stream);
                 }
             }
         }
@@ -4755,8 +4733,28 @@ bool LLMRankRuntime::runHybridSpecPrefill(DecodingInferenceContext& context, Dec
     return true;
 }
 
+void LLMRankRuntime::copyPrefillHidden(
+    HiddenCaptureTarget const& capture, RaggedExecutionBatch const& batch, cudaStream_t stream) const
+{
+    // The output's rows are the step's query tokens in order; for one unpruned sequence those are
+    // prompt positions [pastLength, pastLength + queryLength).
+    ELLM_CHECK(batch.queryLengths.size() == 1 && batch.pastLengths.size() == 1
+            && batch.shape.physicalTokens == batch.queryLengths.front(),
+        "A hidden-state capture covers one unpruned sequence per prefill.");
+    Tensor const& hidden = mPipelineIO->outputHiddenStates;
+    int32_t const start = batch.pastLengths.front();
+    int32_t const rows = batch.queryLengths.front();
+    auto const window = capture.window->getShape();
+    ELLM_CHECK(start + rows <= window[0] && window[1] == mDeployment.base.hiddenSize,
+        "The prompt's hidden states do not fit the capture window.");
+    size_t const rowBytes = static_cast<size_t>(window[1]) * rt::utils::getTypeSize(hidden.getDataType());
+    CUDA_CHECK(cudaMemcpyAsync(static_cast<char*>(capture.window->rawPointer()) + static_cast<size_t>(start) * rowBytes,
+        hidden.rawPointer(), static_cast<size_t>(rows) * rowBytes, cudaMemcpyDeviceToDevice, stream));
+}
+
 bool LLMRankRuntime::runBaseModelPrefill(DecodingInferenceContext& context,
-    ManagedKVCacheRequest* managedKVCacheRequest, bool sampleOutput, int32_t admissionSequenceIndex)
+    ManagedKVCacheRequest* managedKVCacheRequest, bool sampleOutput, int32_t admissionSequenceIndex,
+    HiddenCaptureTarget const* capture)
 {
     TIME_STAGE(metrics::StageNames::kLLM_PREFILL, context.stream);
     NVTX_SCOPED_RANGE(nvtx_base_prefill,
@@ -5006,7 +5004,7 @@ bool LLMRankRuntime::runBaseModelPrefill(DecodingInferenceContext& context,
         && managedKVCacheRequest->hasBoundedSwa();
     // The coordinator currently rejects multi-device pruning, and setVisualPrunerConfig excludes action execution.
     if (mVisualPruner && !boundedSwaContextReuse && executionKVAllEmpty && !mDeployment.base.isDiffusionBackbone
-        && !context.outputThinkerEmbeddings && context.layerDebugger == nullptr)
+        && !context.outputThinkerEmbeddings && capture == nullptr && context.layerDebugger == nullptr)
     {
         // The pruner reports one count per row it executed, and it sizes its output to that. The
         // context's per-slot vector is wider than that under a seated prefill: the batch-one
@@ -5085,14 +5083,8 @@ bool LLMRankRuntime::runBaseModelPrefill(DecodingInferenceContext& context,
         }
         scatterActiveMRopeToResident(*mPipelineIO, batch, mDeployment.base, context.stream);
     }
-    prepareRaggedKVPageTable(
-        *mPipelineIO, *mSharedResources->kvPageTables[0], batch.shape.numSequences, context.stream);
-    if (mDeployment.base.usesBoundedSwaKVCache())
-    {
-        KVPageTable* const swaPageTable = mSharedResources->getSwaKVPageTable(0);
-        check::check(swaPageTable != nullptr, "Bounded SWA page table is missing.");
-        prepareRaggedSwaKVPageTable(*mPipelineIO, *swaPageTable, batch.shape.numSequences, context.stream);
-    }
+    prepareTargetPageTables(
+        *mPipelineIO, *mSharedResources, mDeployment.base, 0, batch.shape.numSequences, context.stream);
     prepareRaggedRope(*mPipelineIO, *mSharedResources, mDeployment.base, batch.shape.physicalTokens,
         batch.shape.numSequences, context.stream);
     check::check(mPipelineIO->inputsEmbeds.reshape({batch.shape.physicalTokens, mDeployment.base.hiddenSize}),
@@ -5149,6 +5141,10 @@ bool LLMRankRuntime::runBaseModelPrefill(DecodingInferenceContext& context,
     {
         context.committedLengths[static_cast<size_t>(i)] += context.effectivePrefillLengths[static_cast<size_t>(i)];
     }
+    if (capture != nullptr)
+    {
+        copyPrefillHidden(*capture, batch, context.stream);
+    }
     bool const captureReady = managedKVCacheRequest == nullptr
         || (admissionSequenceIndex >= 0 ? managedKVCacheRequest->enqueueSequenceAdmissionCapture(admissionSequenceIndex)
                                         : managedKVCacheRequest->enqueuePrefillCaptures());
@@ -5173,6 +5169,10 @@ bool LLMRankRuntime::runBaseModelPrefill(DecodingInferenceContext& context,
         applyLogitBias(mLogitBias, mPipelineIO->outputLogits, context, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        applyPenalties(mPenalty, mPipelineIO->outputLogits, context, context.stream);
+    }
 
     if (context.hasGuidedDecoding)
     {
@@ -5276,8 +5276,6 @@ bool LLMRankRuntime::runBaseModelPrefill(DecodingInferenceContext& context,
     {
         decoder_utils::collectLogprobsFromHost(*mDecodingRuntimeContext, context, activeBatchSize, logprobsWidth);
     }
-
-    emitTokenCallbacks(context);
     return true;
 }
 
@@ -5330,10 +5328,64 @@ bool LLMRankRuntime::captureDecodingCUDAGraph(cudaStream_t stream)
         return false;
     }
     selectProfilingTimer();
+    KVPageTable* captureTable = nullptr;
+    auto clearCaptureMappings = [&]() noexcept {
+        if (captureTable == nullptr)
+        {
+            return true;
+        }
+        try
+        {
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            for (int32_t row = 0; row < mMaxRuntimeBatchSize; ++row)
+            {
+                captureTable->setRow(row, nullptr, 0);
+            }
+            captureTable->uploadDirty(stream);
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            captureTable = nullptr;
+            return true;
+        }
+        catch (std::exception const& error)
+        {
+            LOG_ERROR("Failed to clear bounded SWA graph-capture mappings: %s", error.what());
+            return false;
+        }
+    };
     try
     {
         TIME_STAGE("graph_capture", stream);
-        if (!mDecoderRegistry || mDecoderRegistry->captureCudaGraphs(stream))
+        if (mDeployment.base.usesBoundedSwaKVCache())
+        {
+            ELLM_CHECK(mContextCache == nullptr || mContextCache->metrics().admittedSequences == 0,
+                "Bounded SWA graph capture must precede request admission");
+            auto* const table = mSharedResources->getSwaKVPageTable(0);
+            ELLM_CHECK(table != nullptr, "Bounded SWA graph capture requires a target page table");
+            for (int32_t row = 0; row < mMaxRuntimeBatchSize; ++row)
+            {
+                ELLM_CHECK(std::all_of(table->hostRow(row), table->hostRow(row) + table->maxPagesPerSeq(),
+                               [](int32_t page) { return page < 0; }),
+                    "Bounded SWA graph capture requires unoccupied resident rows");
+            }
+            // Speculative warmups use H=128. Valid private mappings cover donor reads and H+Q writes.
+            int32_t const warmupEnd
+                = mDeployment.specConfig.has_value() ? kTOKENS_PER_PAGE + mDeployment.base.maxSpecVerifyTokens : 1;
+            int32_t const pages = divUp(warmupEnd, kTOKENS_PER_PAGE);
+            ELLM_CHECK(pages <= table->maxPagesPerSeq()
+                    && static_cast<int64_t>(pages) * mMaxRuntimeBatchSize <= table->numPages(),
+                "Bounded SWA pool cannot cover graph-capture warmup");
+            captureTable = table;
+            for (int32_t row = 0; row < mMaxRuntimeBatchSize; ++row)
+            {
+                for (int32_t logicalPage = 0; logicalPage < pages; ++logicalPage)
+                {
+                    table->setEntry(row, logicalPage, row * pages + logicalPage);
+                }
+            }
+            table->uploadDirty(stream);
+        }
+        bool const captured = mDecoderRegistry ? mDecoderRegistry->captureCudaGraphs(stream) : true;
+        if (clearCaptureMappings() && captured)
         {
             return true;
         }
@@ -5341,11 +5393,13 @@ bool LLMRankRuntime::captureDecodingCUDAGraph(cudaStream_t stream)
     catch (std::exception const& e)
     {
         LOG_WARNING("CUDA graph capture failed with exception: %s", e.what());
+        static_cast<void>(clearCaptureMappings());
         static_cast<void>(cudaGetLastError());
     }
     catch (...)
     {
         LOG_WARNING("CUDA graph capture failed with an unknown exception.");
+        static_cast<void>(clearCaptureMappings());
         static_cast<void>(cudaGetLastError());
     }
     mDeviceFailure.drainFailedRequest(stream);
@@ -5453,14 +5507,7 @@ bool LLMRankRuntime::setUpForPrefillExecution(DecodingInferenceContext& context,
             context.committedLengths[i] = 0;
             reuseKVCacheLengthsData[i] = 0;
 
-            if (mDeployment.base.numLinearAttnLayers > 0)
-            {
-                cacheMgrBase.getMambaCacheManager().clearSlot(residentSlot, context.stream);
-            }
-            if (cacheMgrBase.numAuxConvStates() > 0)
-            {
-                cacheMgrBase.clearAuxConvStates(residentSlot, context.stream);
-            }
+            cacheMgrBase.clearResidentSlot(residentSlot, context.stream);
             if (mQwen4ExpNgram)
             {
                 mQwen4ExpNgram->resetHistory(residentSlot);
@@ -5705,13 +5752,15 @@ bool LLMRankRuntime::performBatchEvict(
     rt::compactVector(batchMapping, context.requestIds);
     rt::compactVector(batchMapping, context.residentRefs);
     rt::compactVector(batchMapping, context.batchIndexMapping);
-    rt::compactVector(batchMapping, context.callbackEmittedTokenCounts);
     rt::compactVector(batchMapping, context.slotStreams);
     rt::compactVector(batchMapping, context.stopStringsPerSlot);
     rt::compactVector(batchMapping, context.logitBiasPerSlot);
     context.hasLogitBias = std::any_of(context.logitBiasPerSlot.begin(), context.logitBiasPerSlot.end(),
         [](auto const& slotLogitBias) { return !slotLogitBias.empty(); });
     context.logitBiasGpuDirty = context.hasLogitBias;
+    rt::compactVector(batchMapping, context.penaltyParams);
+    context.hasPenalty = std::any_of(context.penaltyParams.begin(), context.penaltyParams.end(),
+        [](PenaltyParams const& params) { return penaltyIsActive(params); });
     rt::compactVector(batchMapping, context.stepLogprobs);
 
     // Update active batch size

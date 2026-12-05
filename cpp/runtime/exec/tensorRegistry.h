@@ -20,7 +20,6 @@
 #include "common/tensor.h"
 #include "runtime/config/inferenceDims.h"
 #include "runtime/exec/tensorMap.h"
-#include <NvInferRuntime.h>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -57,11 +56,10 @@ struct TensorSpec
 /*!
  * @brief Central registry of all tensor specs needed by a TRT engine.
  *
- * TensorRegistry holds tensor specs with symbolic shape templates.
- * @c bindAll() resolves all shapes from InferenceDims and calls
- * @c setTensorAddress + @c setInputShape in a single pass, replacing many
- * manual binding calls.  Per-layer tensors (e.g. KV cache) are auto-expanded
- * from @c %d templates.
+ * TensorRegistry holds tensor specs with symbolic shape templates. A backend
+ * resolves each spec's shape from InferenceDims with @c resolveShape() and
+ * binds every spec in one pass.  Per-layer tensors (e.g. KV cache) are
+ * auto-expanded from @c %d templates.
  */
 class TensorRegistry
 {
@@ -71,20 +69,6 @@ public:
      * @param spec The tensor specification to add
      */
     void addTensor(TensorSpec spec);
-
-    /*!
-     * @brief Bind all registered tensors to a TRT execution context.
-     *
-     * Resolves symbolic shapes from @p inferenceDims, then calls
-     * @c setTensorAddress and (for inputs) @c setInputShape on each tensor.
-     *
-     * @param ctx TRT execution context
-     * @param tensorMap Name-to-tensor mapping
-     * @param inferenceDims Current symbolic dimension values
-     * @return True if all tensors were bound successfully
-     */
-    bool bindAll(
-        nvinfer1::IExecutionContext* ctx, TensorMap const& tensorMap, InferenceDims const& inferenceDims) const;
 
     /*!
      * @brief Return the set of `InferenceDims` members referenced by any symbolic
@@ -108,7 +92,7 @@ public:
      * @brief Test whether a tensor name is registered (post-expansion).
      *
      * Used by `EngineExecutor::prepare` to skip the registry-managed bindings in its
-     * fall-back loop: those are already covered by `bindAll`, so re-binding
+     * fall-back loop: those are already covered by the registry pass, so re-binding
      * them via the tensor map's actual TRTDims would override the
      * registry-computed shape.
      *
@@ -124,16 +108,16 @@ public:
     std::vector<TensorSpec> const& allExpandedSpecs() const;
 
     /*!
-     * @brief Resolve a shape template into concrete TRT Dims.
+     * @brief Resolve a shape template into a concrete shape.
      *
      * Fixed dimensions are used as-is. Symbolic dimensions are looked up
      * from @p inferenceDims.
      *
      * @param shape Shape template with fixed and/or symbolic dims
      * @param inferenceDims Current symbolic dimension values
-     * @return Resolved TRT Dims
+     * @return Resolved shape
      */
-    nvinfer1::Dims resolveShape(std::vector<ShapeDim> const& shape, InferenceDims const& inferenceDims) const;
+    Coords resolveShape(std::vector<ShapeDim> const& shape, InferenceDims const& inferenceDims) const;
 
 private:
     std::vector<TensorSpec> mSpecs; //!< Raw specs (may contain per-layer templates)

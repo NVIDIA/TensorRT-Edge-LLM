@@ -11,7 +11,7 @@ Adapted from:
 
 Local modifications:
 - **CuTe DSL port** — rewrote Triton kernels as CuTe DSL with SM80 warp MMA + cp.async, removing PyTorch/Triton dependency
-- **Multi-variant AOT compilation** -- 4 SM80 variants (D x N, each in {64, 128}) + 6 Blackwell variants ((D, N) in {(64, 64), (64, 128), (80, 128)}, has_init_states in {false, true}), each a compile-time specialization
+- **Multi-variant AOT compilation** — four generic padded variants, twelve generic packed variants, twelve SM120/121 packed variants, and six Blackwell persistent variants, each a compile-time specialization
 - **Runtime parameter flexibility** -- batch, nheads, ngroups, seq_len, `context_lengths` (per-batch) are runtime arguments
 - **End-to-end varlen support** -- kernel always-varlen at AOT (`has_varlen=True`); plugin plumbs `context_lengths` to runner; metadata (seq_idx / chunk_indices / chunk_offsets / seq_chunk_cumsum) built fully on-device (CUDA-graph friendly, no D2H sync)
 - **`has_init_states` Blackwell variants** -- accept caller-provided initial SSM state at chunk 0; powers chunked prefill / continuous batching unit tests; default zero-state variant is the production fast path
@@ -33,6 +33,47 @@ are **runtime** arguments.
 | `ssd_prefill_d64_n128` | 64 | 128 | Nemotron-3-Nano-30B-A3B |
 | `ssd_prefill_d128_n64` | 128 | 64 | — |
 | `ssd_prefill_d64_n64` | 64 | 64 | — |
+
+### Packed SM80/86/87/89/90
+
+These kernels are available through the standalone runner. Model and plugin
+compact execution is disabled on these SMs pending model-level validation;
+models continue to use padded prefill. SM120/121 retains its existing packed path.
+
+`ssd_prefill_packed_d{64,80,128}_n{64,128}` and their `_no_softplus` counterparts
+provide twelve FP16 variants, six per softplus mode, in the `ssd` build group.
+They use the same five compute kernels as the padded path, with a 128-token
+chunk size and warp MMA. `canImplementPackedStatePool()` requires a matching
+artifact SM and all six softplus-enabled D64/80/128 × N64/128 variants.
+Raw dt additionally requires all six `_no_softplus` variants.
+
+The `PackedSSDParams` ABI is shared with SM120/121: X/output are `[T,H,D]`,
+B/C are `[T,G,N]`, dt is `[T,H]`, and the FP16 state pool is `[slots,H,D,N]`.
+D and bias are required, and gating is not fused. `dtSoftplus` defaults to
+`true`; set it to `false` to use `dt + bias` directly, including negative
+values. Both modes preserve the same state-pool and workspace layout.
+Device `cuSeqlens[batch+1]` gives monotonic token offsets from zero to T;
+`stateIndices[batch]` gives unique state slots. Empty sequences and inactive
+slots remain unchanged. Retain each slot's final state for continuation;
+zero a slot before using it for a fresh sequence. Metadata validity and
+16-byte pointer alignment are caller responsibilities.
+
+Call `getPackedWorkspaceSize(batch, T, H, D, N, G, smVersion)` for this ABI.
+It selects token scratch on SM120/121 and five-kernel scratch on earlier SMs.
+The two-argument overload remains specific to SM120/121.
+
+Earlier SMs reserve `C = T / 128 + batch` logical chunks (integer division).
+Sequence `s` starts at logical chunk `cuSeqlens[s] / 128 + s` and owns
+`ceil(length[s] / 128)` chunks. These spans are disjoint; unused gaps do not
+produce output or modify state. Scratch contains two FP32 `[1,H,C,128]`
+arrays, two FP32 `[1,C,H,D,N]` arrays, and FP32 CB `[1,C,G,128,128]`, with
+each span rounded to 256 bytes. Batch, H, and C must each be at most 65535.
+Token access stays on the packed axis throughout all five stages; no padded
+input or output tensors are materialized. Warm up on an explicit stream
+before graph capture.
+
+SM120/121 packed variants also provide `_no_softplus` counterparts and use
+the same `dtSoftplus` runner parameter.
 
 ### Blackwell (SM100-110 — TMA + TMEM + WGMMA)
 
@@ -110,7 +151,7 @@ verification. Mixed batches use packed prefill for the prefix and the existing
 state-update kernel for the decode suffix. The model runtime's compact phase-8
 scheduler remains disabled; plugin support does not enable model-level execution.
 Runner correctness and graph replay are covered by
-`Sm12x/PackedSsdRunnerTest.RaggedStatePoolAndGraphReplay` in `unitTestKernelsMisc`.
+`Packed/PackedSsdRunnerTest.RaggedStatePoolAndGraphReplay` in `unitTestKernelsMisc`.
 `Sm12x/PackedSsdPluginTest.RaggedStatePoolAndGraphReplay` in `unitTestPlugins`
 covers the plugin path, including mixed prefill and decode.
 
@@ -122,7 +163,7 @@ covers the plugin path, including mixed prefill and decode.
 | `DSTATE` (state dim) | Compile-time | Yes |
 | `has_init_states` (Blackwell only) | Compile-time | Yes (x2 binaries per DxN) |
 | `has_varlen` (Blackwell only) | Compile-time (always `True`) | No (single binary handles uniform + varlen) |
-| `CHUNK_SIZE` | Compile-time (128 padded, 64 packed SM12x) | Fixed within each path |
+| `CHUNK_SIZE` | Compile-time (128 generic padded/packed, 64 packed SM12x) | Fixed within each path |
 | `batch` (n) | Runtime | No |
 | `nheads` | Runtime | No |
 | `ngroups` | Runtime | No |
@@ -216,5 +257,6 @@ Plugin (`cpp/plugins/mamba/mambaPlugin.cpp`): integrates via the SSD runner.
 
 | File | Description |
 |------|-------------|
-| `ssd_prefill.py` | Non-Blackwell 5-kernel chunk scan pipeline + AOT export |
+| `ssd_prefill.py` | Shared SM80+ padded/packed five-kernel chunk scan pipeline |
+| `ssd_prefill_packed.py` | Packed state-pool ABI and AOT export for the shared pipeline |
 | `ssd_prefill_blackwell.py` | Blackwell native kernel (TMA/TMEM/WGMMA) |

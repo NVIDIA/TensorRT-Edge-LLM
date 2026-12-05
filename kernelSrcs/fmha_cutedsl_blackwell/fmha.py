@@ -348,7 +348,7 @@ class BlackwellFusedMultiHeadAttentionForward:
             // num_warps_per_warpgroup
         )
 
-    def _setup_attributes(self):
+    def _setup_attributes(self, attention_sinks: Optional[cute.Tensor] = None):
         """Set up configurations and parameters for the FMHA kernel operation.
 
         This method initializes and configures various attributes required for the
@@ -356,6 +356,9 @@ class BlackwellFusedMultiHeadAttentionForward:
 
         - Sets up staging parameters for Q, K, V inputs and accumulator data
         - Configures pipeline stages for softmax, correction, and epilogue operations
+
+        :param attention_sinks: Per-head learned sink logits compiled into the kernel, if any
+        :type attention_sinks: cute.Tensor | None
         """
 
         self._use_tmem_stat = (
@@ -364,9 +367,14 @@ class BlackwellFusedMultiHeadAttentionForward:
             and self.q_dtype == cutlass.Float8E4M3FN
             and not self.use_sliding_window
         )
+        # MMA row sum: a P x ones MMA sums the rows of P instead of FADD reductions in the softmax
+        # warps. It sums P rounded to the PV input dtype, while learned sinks need the FADD row sum
+        # of the unrounded FP32 probabilities for their attention mass, so a kernel compiled with
+        # sinks keeps the FADD row sum.
         self._use_mma_rowsum = (
             self._use_tmem_stat
             and self.skip_softmax_threshold is None
+            and attention_sinks is None
             and self.pv_mma_tiler[1] + self.rowsum_mma_tiler[1] <= min(
                 self.tmem_o1_offset - self.tmem_o0_offset,
                 self.tmem_alloc_cols - self.tmem_o1_offset,
@@ -1237,7 +1245,7 @@ class BlackwellFusedMultiHeadAttentionForward:
             raise TypeError(f"Type mismatch: {self.q_dtype} != {self.k_dtype}")
         if cutlass.const_expr(self.q_dtype != self.v_dtype):
             raise TypeError(f"Type mismatch: {self.q_dtype} != {self.v_dtype}")
-        self._setup_attributes()
+        self._setup_attributes(attention_sinks)
 
         cta_group = tcgen05.CtaGroup.ONE
         p_source = tcgen05.OperandSource.TMEM
@@ -1335,7 +1343,7 @@ class BlackwellFusedMultiHeadAttentionForward:
         _wsl = window_size_left if cutlass.const_expr(self.use_sliding_window) else None
         _wsr = Int32(0) if cutlass.const_expr(self.is_causal) else None
 
-        kernel_args = (
+        self.kernel(
             qk_tiled_mma, pv_tiled_mma,
             tma_atom_q, tma_tensor_q,
             tma_atom_k, tma_tensor_k,
@@ -1349,33 +1357,7 @@ class BlackwellFusedMultiHeadAttentionForward:
             o_smem_layout_staged, self.tile_sched_params,
             skip_softmax_count, total_softmax_count, skip_softmax_scale_table,
             skip_softmax_cum_seqlen_k,
-        )
-        if cutlass.const_expr(self._use_mma_rowsum and attention_sinks is not None):
-            # Keep sink-only reductions out of the no-sink GPU specialization.
-            if has_attention_sinks != 0:
-                self._launch_paged_kernel(
-                    kernel_args, grid, stream, rowsum_tiled_mma,
-                    ones_smem_layout_staged, attention_sinks, has_attention_sinks,
-                )
-            else:
-                self._launch_paged_kernel(
-                    kernel_args, grid, stream, rowsum_tiled_mma,
-                    ones_smem_layout_staged,
-                )
-        else:
-            self._launch_paged_kernel(
-                kernel_args, grid, stream, rowsum_tiled_mma,
-                ones_smem_layout_staged, attention_sinks, has_attention_sinks,
-            )
-
-    def _launch_paged_kernel(
-        self, kernel_args, grid, stream, rowsum_tiled_mma,
-        ones_smem_layout_staged, attention_sinks=None, has_attention_sinks=None,
-    ):
-        self.kernel(
-            *kernel_args,
-            attention_sinks=attention_sinks,
-            has_attention_sinks=has_attention_sinks,
+            attention_sinks, has_attention_sinks,
             rowsum_tiled_mma=rowsum_tiled_mma,
             ones_smem_layout_staged=ones_smem_layout_staged,
         ).launch(
@@ -2477,7 +2459,6 @@ class BlackwellFusedMultiHeadAttentionForward:
                 warp_wants_skip_softmax_exchange=s0_warp_wants_skip_softmax_exchange,
                 skip_softmax_count=skip_softmax_count,
                 total_softmax_count=total_softmax_count,
-                has_attention_sinks=has_attention_sinks,
             )
             cute.arch.mbarrier_arrive(tmem_dealloc_mbar_ptr)
 
@@ -2513,7 +2494,6 @@ class BlackwellFusedMultiHeadAttentionForward:
                 warp_wants_skip_softmax_exchange=s1_warp_wants_skip_softmax_exchange,
                 skip_softmax_count=skip_softmax_count,
                 total_softmax_count=total_softmax_count,
-                has_attention_sinks=has_attention_sinks,
             )
             cute.arch.mbarrier_arrive(tmem_dealloc_mbar_ptr)
 
@@ -2687,17 +2667,10 @@ class BlackwellFusedMultiHeadAttentionForward:
                     vec0_handle.release()
                     # wait for o0
                     o0_handle = mma_corr_consumer.wait_and_advance()
-                    normalization_sum = tTMEM_LOAD_VECrS[0]
                     if cutlass.const_expr(self._use_mma_rowsum):
                         rRowSum = cute.make_rmem_tensor(tTMEM_LOAD_VECcS.shape, Float32)
                         cute.copy(tiled_tmem_load_vec, tTMEM_ROW_SUM0, rRowSum)
-                        normalization_sum = running_sum0 + rRowSum[0]
-                        # Sink mass needs the unrounded sum; PV normalization uses the MMA sum.
-                        if cutlass.const_expr(has_attention_sinks is None):
-                            tTMEM_LOAD_VECrS[0] = normalization_sum
-                        else:
-                            if has_attention_sinks == 0:
-                                tTMEM_LOAD_VECrS[0] = normalization_sum
+                        tTMEM_LOAD_VECrS[0] = running_sum0 + rRowSum[0]
                         cute.arch.fence_view_async_tmem_load()
                     o0_final_handle = corr_epi_producer.acquire_and_advance()
                     self.correction_epilog(
@@ -2710,7 +2683,7 @@ class BlackwellFusedMultiHeadAttentionForward:
                         seqlen_q,
                         curr_block_coord_lse,
                         scale_softmax,
-                        scale_output / normalization_sum,
+                        scale_output / tTMEM_LOAD_VECrS[0],
                         sO[None, None, 0],
                         attention_sinks=attention_sinks,
                         has_attention_sinks=has_attention_sinks,
@@ -2725,16 +2698,10 @@ class BlackwellFusedMultiHeadAttentionForward:
                     vec1_handle.release()
                     # wait for o1
                     o1_handle = mma_corr_consumer.wait_and_advance()
-                    normalization_sum = tTMEM_LOAD_VECrS[0]
                     if cutlass.const_expr(self._use_mma_rowsum):
                         rRowSum = cute.make_rmem_tensor(tTMEM_LOAD_VECcS.shape, Float32)
                         cute.copy(tiled_tmem_load_vec, tTMEM_ROW_SUM1, rRowSum)
-                        normalization_sum = running_sum1 + rRowSum[0]
-                        if cutlass.const_expr(has_attention_sinks is None):
-                            tTMEM_LOAD_VECrS[0] = normalization_sum
-                        else:
-                            if has_attention_sinks == 0:
-                                tTMEM_LOAD_VECrS[0] = normalization_sum
+                        tTMEM_LOAD_VECrS[0] = running_sum1 + rRowSum[0]
                         cute.arch.fence_view_async_tmem_load()
                     o1_final_handle = corr_epi_producer.acquire_and_advance()
                     row_idx += self.qk_mma_tiler[0]
@@ -2748,7 +2715,7 @@ class BlackwellFusedMultiHeadAttentionForward:
                         seqlen_q,
                         curr_block_coord_lse,
                         scale_softmax,
-                        scale_output / normalization_sum,
+                        scale_output / tTMEM_LOAD_VECrS[0],
                         sO[None, None, 1],
                         attention_sinks=attention_sinks,
                         has_attention_sinks=has_attention_sinks,
@@ -2889,7 +2856,6 @@ class BlackwellFusedMultiHeadAttentionForward:
             thread_idx,
             logical_offset,
             row_is_oob,
-            has_attention_sinks,
         ) = value_args
         (
             mma_si_consumer,
@@ -2916,9 +2882,6 @@ class BlackwellFusedMultiHeadAttentionForward:
             total_softmax_count,
         ) = tensor_args
         enable_skip_softmax = skip_softmax_threshold_log2 is not None
-        compute_row_sum = not self._use_mma_rowsum
-        if cutlass.const_expr(self._use_mma_rowsum and has_attention_sinks is not None):
-            compute_row_sum = has_attention_sinks != 0
 
         # P is stored to TMEM as q_dtype (the PV-MMA A operand), not o_dtype.
         # With FP8 in / FP16 out the o_dtype-sized view was 2x too wide, costing
@@ -3085,7 +3048,7 @@ class BlackwellFusedMultiHeadAttentionForward:
                 # elides a GEMM of exact zeros.
                 tTMEM_STORErS_x4.fill(0.0)
             else:
-                if compute_row_sum:
+                if cutlass.const_expr(not self._use_mma_rowsum):
                     row_sum *= acc_scale
                 for j in range(frg_cnt):
                     for k in cutlass.range(
@@ -3098,11 +3061,11 @@ class BlackwellFusedMultiHeadAttentionForward:
                             tTMEM_LOADrS_frg[k, j], fastmath=True
                         )
                     s_vec = tTMEM_LOADrS_frg[None, j].load()
-                    if compute_row_sum:
+                    if cutlass.const_expr(not self._use_mma_rowsum):
                         row_sum = s_vec.reduce(cute.ReductionOp.ADD, row_sum, 0)
                     tTMEM_STORErS_x4_e_frg[None, j].store(s_vec.to(self.q_dtype))
         else:
-            if compute_row_sum:
+            if cutlass.const_expr(not self._use_mma_rowsum):
                 row_sum *= acc_scale
             if cutlass.const_expr(EXP2_EMULATION_COUNT == 0):
                 for j in range(frg_cnt):
@@ -3117,7 +3080,7 @@ class BlackwellFusedMultiHeadAttentionForward:
                         )
 
                     s_vec = tTMEM_LOADrS_frg[None, j].load()
-                    if compute_row_sum:
+                    if cutlass.const_expr(not self._use_mma_rowsum):
                         row_sum = s_vec.reduce(cute.ReductionOp.ADD, row_sum, 0)
                     if cutlass.const_expr(self.q_dtype == cutlass.Float8E4M3FN):
                         # PRMT-free packed f32x4 -> e4m3x4 conversion
@@ -3179,7 +3142,7 @@ class BlackwellFusedMultiHeadAttentionForward:
                                 )
 
                     s_vec = tTMEM_LOADrS_frg[None, j].load()
-                    if compute_row_sum:
+                    if cutlass.const_expr(not self._use_mma_rowsum):
                         row_sum = s_vec.reduce(cute.ReductionOp.ADD, row_sum, 0)
                     tTMEM_STORErS_x4_e_frg[None, j].store(s_vec.to(self.q_dtype))
         # Sequence barrier arrive
@@ -3237,7 +3200,6 @@ class BlackwellFusedMultiHeadAttentionForward:
         warp_wants_skip_softmax_exchange: Optional[cute.Tensor] = None,
         skip_softmax_count: Optional[cute.Tensor] = None,
         total_softmax_count: Optional[cute.Tensor] = None,
-        has_attention_sinks: Optional[Int32] = None,
     ):
         """Compute softmax on attention scores from QK matrix multiplication.
 
@@ -3430,7 +3392,6 @@ class BlackwellFusedMultiHeadAttentionForward:
                     thread_idx,
                     logical_offset,
                     row_is_oob,
-                    has_attention_sinks,
                 )
                 atom_args = (
                     qk_thr_mma,
@@ -7648,6 +7609,106 @@ class BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256:
         )
 
 
+# Dense + skip-softmax share one exported module and one host entry: a scale
+# table with fewer than two entries (no (seqlen_bin, S) pair) launches the
+# kernel compiled without the skip path, anything else the skip kernel. The two
+# kernels are separate gpu.func's, so ptxas allocates their registers
+# independently -- an in-kernel switch would charge the dense path the union
+# (measured 2.3-2.7x on the ex2-emulation experiment).
+def make_dual_llm_entry(fmha_dense, fmha_skip):
+    @cute.jit
+    def entry(
+        q_tensor: cute.Tensor,
+        kv_cache: cute.Tensor,
+        o_tensor: cute.Tensor,
+        cum_seqlen_k: cute.Tensor,
+        window_size_left: Int32,
+        attention_scale: Float32,
+        scale_q: Float32,
+        scale_k: Float32,
+        scale_v: Float32,
+        inv_scale_o: Float32,
+        sm_count: Int32,
+        stream: cuda.CUstream,
+        skip_softmax_scale_table: cute.Tensor,
+        skip_softmax_cum_seqlen_k: cute.Tensor,
+    ):
+        if skip_softmax_scale_table.shape[0] < 2:
+            fmha_dense(
+                q_tensor, kv_cache, o_tensor, cum_seqlen_k, window_size_left,
+                attention_scale, scale_q, scale_k, scale_v, inv_scale_o,
+                sm_count, stream,
+            )
+        else:
+            fmha_skip(
+                q_tensor, kv_cache, o_tensor, cum_seqlen_k, window_size_left,
+                attention_scale, scale_q, scale_k, scale_v, inv_scale_o,
+                sm_count, stream, None, None,
+                skip_softmax_scale_table, skip_softmax_cum_seqlen_k,
+            )
+
+    return entry
+
+
+def make_dual_paged_entry(fmha_dense, fmha_skip):
+    per_cta_256 = isinstance(
+        fmha_dense, BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256)
+
+    @cute.jit
+    def entry(
+        q_tensor: cute.Tensor,
+        kv_cache_pool: cute.Tensor,
+        kv_cache_page_list: cute.Tensor,
+        o_tensor: cute.Tensor,
+        cum_seqlen_k: cute.Tensor,
+        window_size_left: Int32,
+        attention_scale: Float32,
+        scale_q: Float32,
+        scale_k: Float32,
+        scale_v: Float32,
+        inv_scale_o: Float32,
+        sm_count: Int32,
+        stream: cuda.CUstream,
+        skip_softmax_scale_table: cute.Tensor,
+        skip_softmax_cum_seqlen_k: cute.Tensor,
+    ):
+        # The D256-per-CTA class carries the D512 bidirectional block_begin/
+        # block_end slots after cum_seqlen_k; causal launches pass None.
+        if cutlass.const_expr(per_cta_256):
+            if skip_softmax_scale_table.shape[0] < 2:
+                fmha_dense.__call_paged__(
+                    q_tensor, kv_cache_pool, kv_cache_page_list, o_tensor,
+                    cum_seqlen_k, None, None, window_size_left,
+                    attention_scale, scale_q, scale_k, scale_v, inv_scale_o,
+                    sm_count, stream,
+                )
+            else:
+                fmha_skip.__call_paged__(
+                    q_tensor, kv_cache_pool, kv_cache_page_list, o_tensor,
+                    cum_seqlen_k, None, None, window_size_left,
+                    attention_scale, scale_q, scale_k, scale_v, inv_scale_o,
+                    sm_count, stream, None, None,
+                    skip_softmax_scale_table, skip_softmax_cum_seqlen_k,
+                )
+        else:
+            if skip_softmax_scale_table.shape[0] < 2:
+                fmha_dense.__call_paged__(
+                    q_tensor, kv_cache_pool, kv_cache_page_list, o_tensor,
+                    cum_seqlen_k, window_size_left,
+                    attention_scale, scale_q, scale_k, scale_v, inv_scale_o,
+                    sm_count, stream,
+                )
+            else:
+                fmha_skip.__call_paged__(
+                    q_tensor, kv_cache_pool, kv_cache_page_list, o_tensor,
+                    cum_seqlen_k, window_size_left,
+                    attention_scale, scale_q, scale_k, scale_v, inv_scale_o,
+                    sm_count, stream, None, None,
+                    skip_softmax_scale_table, skip_softmax_cum_seqlen_k,
+                )
+
+    return entry
+
 
 def run(
     q_shape: Union[Tuple[int, int, int, int], Tuple[int, Tuple[int, ...], int, int]],
@@ -7690,6 +7751,7 @@ def run(
     kv_stage: Optional[int] = None,
     q_stage: Optional[int] = None,
     report_skip_stats: bool = False,
+    skip_softmax_dense_dispatch: bool = False,
     vit_ramp_k: bool = False,
     **kwargs,
 ):
@@ -8113,12 +8175,45 @@ def run(
         raise ValueError(
             "skip-softmax and ex2-emulation are separate kernel variants; "
             "build one at a time")
+    if skip_softmax_threshold is not None and (
+            vit_mode or bidirectional or use_sliding_window or in_dtype.width <= 8):
+        raise ValueError(
+            "skip-softmax is FP16 causal non-sliding only (no ViT, bidirectional, "
+            "sliding-window or FP8 variants)")
     if enable_ex2_emulation and (d in (256, 512) or in_dtype.width <= 8):
         raise ValueError("ex2-emulation variants exist for FP16 d64/d128 only")
     # d64/d128 use the base class; d256/d512 route to the d256-per-CTA class,
     # which carries the same gated skip path.
-    if skip_softmax_threshold is not None and d not in (256, 512):
-        fmha = BlackwellFusedMultiHeadAttentionForward(
+    def build_fmha(threshold):
+        skip_correction = (
+            False if threshold is not None else enable_skip_correction)
+        if d == 512:
+            return BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256(
+                qk_acc_dtype,
+                pv_acc_dtype,
+                (128, 128, 256),
+                is_persistent,
+                mask_type,
+                is_causal=is_causal,
+                use_sliding_window=use_sliding_window,
+                actual_head_dim=512,
+                enable_skip_correction=skip_correction,
+                skip_softmax_threshold=threshold,
+            )
+        if d == 256:
+            return BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256(
+                qk_acc_dtype,
+                pv_acc_dtype,
+                mma_tiler,
+                is_persistent,
+                mask_type,
+                is_causal=(is_causal and not vit_mode),
+                use_sliding_window=(use_sliding_window and not vit_mode),
+                actual_head_dim=actual_head_dim,
+                enable_skip_correction=skip_correction,
+                skip_softmax_threshold=threshold,
+            )
+        return BlackwellFusedMultiHeadAttentionForward(
             qk_acc_dtype,
             pv_acc_dtype,
             mma_tiler,
@@ -8127,58 +8222,18 @@ def run(
             is_causal=(is_causal and not vit_mode),
             use_sliding_window=(use_sliding_window and not vit_mode),
             actual_head_dim=actual_head_dim,
-            enable_skip_correction=False,
-            skip_softmax_threshold=skip_softmax_threshold,
-            kv_stage=kv_stage,
-            q_stage=q_stage,
-        )
-    elif d == 512:
-        fmha = BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256(
-            qk_acc_dtype,
-            pv_acc_dtype,
-            (128, 128, 256),
-            is_persistent,
-            mask_type,
-            is_causal=is_causal,
-            use_sliding_window=use_sliding_window,
-            actual_head_dim=512,
-            enable_skip_correction=(
-                False if skip_softmax_threshold is not None
-                else enable_skip_correction
-            ),
-            skip_softmax_threshold=skip_softmax_threshold,
-        )
-    elif d == 256:
-        fmha = BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256(
-            qk_acc_dtype,
-            pv_acc_dtype,
-            mma_tiler,
-            is_persistent,
-            mask_type,
-            is_causal=(is_causal and not vit_mode),
-            use_sliding_window=(use_sliding_window and not vit_mode),
-            actual_head_dim=actual_head_dim,
-            enable_skip_correction=(
-                False if skip_softmax_threshold is not None
-                else enable_skip_correction
-            ),
-            skip_softmax_threshold=skip_softmax_threshold,
-        )
-    else:
-        fmha = BlackwellFusedMultiHeadAttentionForward(
-            qk_acc_dtype,
-            pv_acc_dtype,
-            mma_tiler,
-            is_persistent,
-            mask_type,
-            is_causal=(is_causal and not vit_mode),
-            use_sliding_window=(use_sliding_window and not vit_mode),
-            actual_head_dim=actual_head_dim,
-            enable_skip_correction=enable_skip_correction,
+            enable_skip_correction=skip_correction,
+            skip_softmax_threshold=threshold,
             kv_stage=kv_stage,
             q_stage=q_stage,
             enable_ex2_emulation=enable_ex2_emulation,
         )
+
+    fmha = build_fmha(skip_softmax_threshold)
+    # A skip build exports one module holding both kernels (see
+    # make_dual_llm_entry); the dense kernel is constructed exactly as the
+    # threshold-less build constructs it.
+    fmha_dense = build_fmha(None) if skip_softmax_threshold is not None else None
 
     # Initialize Stream
     current_stream = (
@@ -8361,10 +8416,21 @@ def run(
         # compile bit-identical.
         _skip_arg = None
         _skip_cu_arg = None
+        if skip_softmax_dense_dispatch and (skip_softmax_threshold is None or export_only):
+            raise ValueError(
+                "--skip_softmax_dense_dispatch needs --skip_softmax_threshold and a runtime run")
         if skip_softmax_threshold is not None:
             if export_only:
                 _skip_arg = aot_placeholders.make_compact_tensor(
                     cutlass.Int32, (2,), stride_order=(0,), assumed_align=16)
+            elif skip_softmax_dense_dispatch:
+                # Length-0 table: the dual entry launches the dense kernel. A
+                # strided view over a live buffer keeps the unit stride the
+                # compiled signature expects (an empty cupy array has stride 0).
+                _skip_buf = cp.zeros(2, dtype=cp.int32)
+                _skip_arg = from_dlpack(
+                    cp.ndarray((0,), dtype=cp.int32, memptr=_skip_buf.data, strides=(4,)),
+                    assumed_align=16)
             else:
                 _skip_arg = from_dlpack(
                     cp.asarray([0, int(skip_softmax_threshold * _s_k)], dtype=cp.int32),
@@ -8440,6 +8506,13 @@ def run(
                     _sm_count, current_stream, cu_q_seqlens, _max_seqlen_q,
                     sink_dyn, has_sinks, *ragged_block_args,
                 )
+            elif fmha_dense is not None:
+                compiled_fmha = cute.compile(
+                    make_dual_paged_entry(fmha_dense, fmha),
+                    q_dyn, kv_pool_dyn, page_list_tensor, o_dyn, cu_kv_seqlens,
+                    _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o,
+                    _sm_count, current_stream, _skip_arg, _skip_cu_arg,
+                )
             elif isinstance(
                 fmha, BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256
             ):
@@ -8457,15 +8530,22 @@ def run(
                     _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o,
                     _sm_count, current_stream, None, None, _skip_arg, _skip_cu_arg,
                 )
+        elif fmha_dense is not None:
+            kv_dyn = mark_kv_cache_dynamic(kvcache_tensor)
+            _trailing = (_skip_arg, _skip_cu_arg)
+            compiled_fmha = cute.compile(
+                make_dual_llm_entry(fmha_dense, fmha),
+                q_dyn, kv_dyn, o_dyn, cu_kv_seqlens, _wsl,
+                scale_softmax, scale_q, scale_k, scale_v, inv_scale_o,
+                _sm_count, current_stream, *_trailing,
+            )
         else:
             kv_dyn = mark_kv_cache_dynamic(kvcache_tensor)
-            _trailing = (None, None, _skip_arg, _skip_cu_arg)
             compiled_fmha = cute.compile(
                 fmha,
                 q_dyn, kv_dyn, o_dyn, cu_kv_seqlens, _wsl,
                 scale_softmax, scale_q, scale_k, scale_v, inv_scale_o,
                 _sm_count, current_stream,
-                *_trailing,
             )
 
     compilation_time = time.time() - start_time
@@ -8703,16 +8783,21 @@ def run(
                     _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count, current_stream,
                     cu_q_seqlens, _max_seqlen_q, sink_dyn, has_sinks, *ragged_block_args,
                 )
+            if fmha_dense is not None:
+                return compiled_fmha(
+                    q_tensor_arg, kv_pool_tensor_arg, page_list_tensor, o_tensor_arg, cu_kv_seqlens,
+                    _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count, current_stream,
+                    _skip_arg, _skip_cu_arg,
+                )
             if isinstance(fmha, BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256):
                 return compiled_fmha(
                     q_tensor_arg, kv_pool_tensor_arg, page_list_tensor, o_tensor_arg, cu_kv_seqlens,
                     None, None, _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o,
-                    _sm_count, current_stream, None, None, _skip_arg,
+                    _sm_count, current_stream,
                 )
             return compiled_fmha(
                 q_tensor_arg, kv_pool_tensor_arg, page_list_tensor, o_tensor_arg, cu_kv_seqlens,
                 _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count, current_stream,
-                None, None, _skip_arg,
             )
 
         if not skip_ref_check:
@@ -8770,16 +8855,21 @@ def run(
                     _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count, current_stream,
                     cu_q_seqlens, _max_seqlen_q, sink_dyn, has_sinks, *ragged_block_args,
                 )
+            if fmha_dense is not None:
+                return testing.JitArguments(
+                    q_workspace_dyn, kv_pool_workspace_dyn, page_list_tensor, o_workspace_dyn, cu_kv_seqlens,
+                    _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count, current_stream,
+                    _skip_arg, _skip_cu_arg,
+                )
             if isinstance(fmha, BlackwellFusedMultiHeadAttentionForwardHeadDimPerCta256):
                 return testing.JitArguments(
                     q_workspace_dyn, kv_pool_workspace_dyn, page_list_tensor, o_workspace_dyn, cu_kv_seqlens,
                     None, None, _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count,
-                    current_stream, None, None, _skip_arg,
+                    current_stream,
                 )
             return testing.JitArguments(
                 q_workspace_dyn, kv_pool_workspace_dyn, page_list_tensor, o_workspace_dyn, cu_kv_seqlens,
                 _wsl, scale_softmax, scale_q, scale_k, scale_v, inv_scale_o, _sm_count, current_stream,
-                None, None, _skip_arg,
             )
 
         workspace_count = 1
@@ -9687,10 +9777,19 @@ if __name__ == "__main__":
         help="Enable skip-softmax (BLASST). lambda in (0,1); the kernel skips "
         "a KV block when exp(scale*(block_max - running_max)) < lambda, and "
         "the gated feature package (per-warp vote, P*V skip) activates "
-        "with it. None/unset = dense, bit-identical. "
+        "with it. None/unset = dense only, bit-identical. Set, the LLM "
+        "export holds BOTH the dense and the skip kernel behind one host "
+        "entry that dispatches on the runtime scale table's length. "
         "The VALUE only drives the local self-test: the compiled/exported "
         "kernel takes log2(lambda) as a runtime argument, so deployment sets "
         "lambda per request (scale_factor / context_length).",
+    )
+    parser.add_argument(
+        "--skip_softmax_dense_dispatch",
+        action="store_true",
+        help="With --skip_softmax_threshold: bind a length-0 scale table so the "
+        "self-test / benchmark exercises the dual module's DENSE kernel "
+        "(the runtime's guard-bin dispatch path).",
     )
 
     parser.add_argument(
@@ -9779,6 +9878,7 @@ if __name__ == "__main__":
         packed_kv_seqlens=args.packed_kv_seqlens,
         bidirectional=args.bidirectional,
         skip_softmax_threshold=args.skip_softmax_threshold,
+        skip_softmax_dense_dispatch=args.skip_softmax_dense_dispatch,
         load_qkv=args.load_qkv,
         prefill_test_rounds=args.prefill_test_rounds,
         kv_stage=args.kv_stage,

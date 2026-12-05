@@ -35,6 +35,7 @@
 #include "runtime/decoding/decoderUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/decoding/specDecodeUtils.h"
 #include "runtime/preprocess/embeddingPreprocessor.h"
 #include "sampler/sampling.h"
@@ -152,6 +153,8 @@ MTPDecoder::MTPDecoder(DecodingRuntimeContext& runtime, std::filesystem::path co
             trt_edgellm::DataType::kFLOAT, "SpecDecode::treeNodeScores");
         mValidCounts
             = Tensor({maxRuntimeBatchSize}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "SpecDecode::validCounts");
+        mHostValidCounts = Tensor(
+            {maxRuntimeBatchSize}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "SpecDecode::hostValidCounts");
         size_t const buildWorkspaceSize = kernel::getDDTreeBuildWorkspaceSize(maxRuntimeBatchSize, proposalDepthSize,
             verifyTokenCount, draftVocabSize, mRuntime.deployment.specConfig->draftTopK);
         ELLM_CHECK(buildWorkspaceSize > 0, "MTPDecoder: invalid tree-build workspace size.");
@@ -866,6 +869,11 @@ bool MTPDecoder::runBaseModelVerification(DecodingInferenceContext& context)
             mRuntime.logitBias, mRuntime.base.pipelineIO.outputLogits, context, verifyTokenCount, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        applyPenaltiesVerify(
+            mRuntime.penalty, mRuntime.base.pipelineIO.outputLogits, context, verifyInputs, context.stream);
+    }
 
     if (context.hasGuidedDecoding)
     {
@@ -929,10 +937,12 @@ bool MTPDecoder::runBaseModelVerification(DecodingInferenceContext& context)
     }
 
     std::optional<decoder_utils::ForcedPathInfo> forcedPath = mJump.forcedPath(mAcceptedTokenIndices);
+    decoder_utils::ValidTreeCounts const treeCounts{&mValidCounts, &mHostValidCounts};
     // A grafting round proposes the plain round's drafts; its forced tokens are neither drafts nor bonus.
     decoder_utils::appendAcceptedTokens(context, mHostAcceptLengths, mHostAcceptedTokenIds, mAcceptLength,
         mAcceptedTokenIds, maxAcceptDepth, mRuntime.tokenizer, context.stream, specConfig.verifyTokenCount - 1, nullptr,
-        decoder_utils::forcedAcceptanceLength(mRuntime, context), !mUseTree, forcedPath ? &*forcedPath : nullptr);
+        decoder_utils::forcedAcceptanceLength(mRuntime, context), mUseTree ? &treeCounts : nullptr,
+        forcedPath ? &*forcedPath : nullptr);
 
     if (context.hasGuidedDecoding)
     {

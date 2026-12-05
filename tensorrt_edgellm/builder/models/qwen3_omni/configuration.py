@@ -98,6 +98,21 @@ def prepare_text_config(config: dict, root: dict,
     return config
 
 
+#: No qwen3_omni or qwen3_omni_moe thinker base writes ``accept_hidden_states``
+#: for the talker, so these families draft with no ``--spec-type``.
+SPECULATIVE_BASE_FEEDS_TALKER = ()
+
+
+def validate_build(args, components) -> None:
+    """Refuse --spec-type: speculative decoding of an Omni model is supported only for qwen3_omni_next with mtp."""
+    spec_type = getattr(args, "spec_type", "none")
+    if spec_type != "none":
+        raise ValueError(
+            f"--spec-type {spec_type} is not supported for qwen3_omni or "
+            "qwen3_omni_moe; speculative decoding of an Omni model is "
+            "supported only for qwen3_omni_next with --spec-type mtp")
+
+
 def configure_base(config, **kwargs) -> None:
     """Enable the native MTP feedback contract on the thinker."""
     config.mtp_base = True
@@ -246,23 +261,29 @@ def omni_topology(bundle, components, prefill_builder: str,
         "qwen3_omni.talker",
         "artifact":
         artifact_of(contracts.Component.TALKER),
+        # The talker speaks the thinker's reply, reading the tokens and the
+        # hidden states behind them, or the text a request binds on speech; a
+        # request without messages leaves the thinker off its route.
         "inputs": [
             {
                 "name": "hidden",
                 "from": "thinker:accept_hidden",
-                "on_missing": "fail"
+                "on_missing": "skip"
             },
-            # The talker speaks what the thinker wrote, so it needs the tokens
-            # as well as the hidden states behind them.
             {
                 "name": "prompt_ids",
                 "from": "thinker:prompt_ids",
-                "on_missing": "fail"
+                "on_missing": "skip"
             },
             {
                 "name": "text_ids",
                 "from": "thinker:text",
-                "on_missing": "fail"
+                "on_missing": "skip"
+            },
+            {
+                "name": "speech",
+                "from": "request:speech",
+                "on_missing": "skip"
             },
             {
                 "name": "voice",

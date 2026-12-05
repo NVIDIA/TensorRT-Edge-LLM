@@ -21,9 +21,9 @@ from typing import Any, Final
 
 from ...transforms import MappingRule
 from ...writer import CheckpointWritePolicy, ConversionMetadata
+from . import tokenizer as tokenizer_module
 from .schema import (GEMMA_REVISION, HF_REVISIONS, ROUNDING_POLICY,
-                     SOURCE_DTYPE, SUPPORTED_VARIANT, TARGET_DTYPE,
-                     TOKENIZER_FILES, validate_tokenizer_asset)
+                     SOURCE_DTYPE, SUPPORTED_VARIANT, TARGET_DTYPE)
 from .variant import A4B_26B_IT_VARIANT, E2B_IT_VARIANT
 
 _LARGE_PLE_TARGET: Final = (
@@ -39,10 +39,11 @@ class Gemma4CheckpointWritePolicy(CheckpointWritePolicy):
     """Provide Gemma4 tokenizer, provenance, and indivisible PLE policy."""
 
     variant_name: str = SUPPORTED_VARIANT
+    tokenizer: tokenizer_module.ModelTokenizer | None = None
 
     @property
     def required_tokenizer_files(self) -> tuple[str, ...]:
-        return TOKENIZER_FILES
+        return tokenizer_module.TOKENIZER_FILES
 
     @property
     def generated_checkpoint_files(self) -> dict[str, bytes]:
@@ -50,7 +51,10 @@ class Gemma4CheckpointWritePolicy(CheckpointWritePolicy):
 
     def validate_tokenizer_asset(self, name: str, value: dict[str,
                                                               Any]) -> None:
-        validate_tokenizer_asset(name, value)
+        if self.tokenizer is not None:
+            self.tokenizer.validate_asset(name, value)
+        else:
+            tokenizer_module.validate_tokenizer_asset(name, value)
 
     def requires_dedicated_file(self, rule: MappingRule) -> bool:
         return rule.target_names == _LARGE_PLE_TARGET

@@ -38,8 +38,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -147,12 +149,31 @@ public:
         }
     }
 
+    //! Expose the accept-layer hidden-state output a talker-feeding backbone has, under @p name, and write each
+    //! physical token row's hidden value into it on every forward. A non-speculative thinker names it either way.
+    //! Opt-in: every forward that writes it costs a host round trip.
+    void exposeAcceptHiddenStates(std::string const& name = binding_names::kAcceptHiddenStates)
+    {
+        mAcceptHiddenName = name;
+        if (mBindingSet.insert(name).second)
+        {
+            mBindingNames.push_back(name);
+        }
+    }
+
     //! Override what gets stored in each cache entry, keyed by which entry it is rather than by the sequence's
     //! content. For a test whose subject is *where* entries land; it gives entries the test can name without
     //! running the engine's arithmetic. Leaves the computed tokens alone.
     void forceStateValues(FakeStateGenerator generator)
     {
         mForcedStateValues = std::move(generator);
+    }
+
+    //! Run @p hook before every forward, on the thread that calls execute(). A test can hold the engine there until
+    //! another thread reaches the point it asserts on, so the outcome does not depend on thread scheduling.
+    void beforeForward(std::function<void()> hook)
+    {
+        mBeforeForward = std::move(hook);
     }
 
     //! Snapshot `name`'s contents on every subsequent prepare(), for tests asserting on what the runtime decided
@@ -282,6 +303,10 @@ public:
         {
             throw std::runtime_error("FakeEngineExecutor::execute called before prepare");
         }
+        if (mBeforeForward)
+        {
+            mBeforeForward();
+        }
         runForward(stream);
         ++mExecuteCount;
         ++mForwardsRun;
@@ -329,50 +354,24 @@ public:
         {
             return trt_edgellm::DataType::kFLOAT;
         }
+        if (!mAcceptHiddenName.empty() && binding == mAcceptHiddenName)
+        {
+            return trt_edgellm::DataType::kHALF;
+        }
         return trt_edgellm::DataType::kINT32;
     }
 
-    //! Unreachable from the core decode path: every caller (llmEngineConfig.cpp's startup validation,
-    //! LoRAManager weight loading) runs before or outside the prepare()/execute() cycle a substitute-engine test
-    //! drives. Throwing keeps a deployment that does reach it from silently proceeding on an invented shape.
-    nvinfer1::Dims getProfileShape(
-        char const* name, int32_t profileIndex, nvinfer1::OptProfileSelector selector) const override
+    //! The runtime runs compact steps only after declareCompactSteps() with no blocker.
+    std::string compactStepBlocker(rt::LLMEngineConfig const& config) const override
     {
-        if (mAdvertisePhase8 && std::string(name) == binding_names::kExecutionPhaseMarker
-            && (profileIndex == 0 || profileIndex == 1) && selector == nvinfer1::OptProfileSelector::kMAX)
-        {
-            nvinfer1::Dims dims{};
-            dims.nbDims = 1;
-            dims.d[0] = profileIndex == 0 ? static_cast<int64_t>(rt::ExecutionPhase::kMixedPrefillDecode)
-                                          : mDecodeProfileMaxPhase;
-            return dims;
-        }
-        throw std::runtime_error("FakeEngineExecutor::getProfileShape is not implemented");
+        return mCompactBlocker.has_value() ? *mCompactBlocker : rt::EngineExecutor::compactStepBlocker(config);
     }
 
-    //! Only startup validation of engine outputs asks for this, and no decoder this fake stands in for has an output
-    //! shape that validation checks. Throwing keeps one that does from proceeding on an invented shape.
-    nvinfer1::Dims getTensorShape(char const* /*name*/) const override
+    //! Answer compactStepBlocker() with @p blocker: empty declares compact steps, anything else is the reason the
+    //! backend gives for not running them.
+    void declareCompactSteps(std::string blocker = {})
     {
-        throw std::runtime_error("FakeEngineExecutor::getTensorShape is not implemented");
-    }
-
-    //! Report prefill and decode profiles that admit execution phase 8, as engines built with compact support do,
-    //! or a decode profile that admits phases up to @p decodeProfileMaxPhase only. Opt-in: the runtime runs compact
-    //! steps only on such an engine.
-    void advertisePhase8Profile(
-        int64_t decodeProfileMaxPhase = static_cast<int64_t>(rt::ExecutionPhase::kMixedPrefillDecode))
-    {
-        mAdvertisePhase8 = true;
-        mDecodeProfileMaxPhase = decodeProfileMaxPhase;
-    }
-
-    //! No real TRT engine backs this substitute; nothing exercised through substituteEngine.h's assembly path should
-    //! reach past the EngineExecutor interface for it (matches MockEngineExecutor::getEngine, which is intentionally
-    //! left without a default action).
-    nvinfer1::ICudaEngine const& getEngine() const noexcept override
-    {
-        std::terminate();
+        mCompactBlocker = std::move(blocker);
     }
 
 private:
@@ -404,7 +403,38 @@ private:
         auto hidden = seedHiddenFromEmbeddings(layout.physicalRows, stream);
         advanceAttentionLayers(hidden, layout, stream);
         advanceRecurrentLayers(hidden, layout, stream);
+        writeAcceptHiddenStates(hidden, stream);
         writeOutputLogits(hidden, stream);
+    }
+
+    //! Row r holds hidden[r] channel by channel, repeated across the row. The values stay under kFakeModulus, which
+    //! fp16 holds exactly.
+    void writeAcceptHiddenStates(std::vector<FakeHidden> const& hidden, cudaStream_t stream)
+    {
+        if (mAcceptHiddenName.empty() || hidden.empty())
+        {
+            return;
+        }
+        rt::Tensor* const states = mMap->get(mAcceptHiddenName);
+        if (states == nullptr)
+        {
+            return;
+        }
+        auto const shape = states->getShape();
+        auto const rows = std::min(static_cast<size_t>(shape[0]), hidden.size());
+        auto const width = static_cast<size_t>(shape.volume() / shape[0]);
+        std::vector<half> host(rows * width);
+        for (size_t row = 0; row < rows; ++row)
+        {
+            for (size_t column = 0; column < width; ++column)
+            {
+                host[row * width + column]
+                    = __float2half(static_cast<float>(hidden[row][column % kFakeHiddenChannels]));
+            }
+        }
+        CUDA_CHECK(cudaMemcpyAsync(
+            states->rawPointer(), host.data(), host.size() * sizeof(half), cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(cudaStreamSynchronize(stream));
     }
 
     //! One hidden value per physical token row, from the embedding the runtime looked up for it.
@@ -750,6 +780,7 @@ private:
 
     FakeLayerComposition mComposition;
     FakeStateGenerator mForcedStateValues;
+    std::function<void()> mBeforeForward;
     FakeOutputScale mOutputScale{FakeOutputScale::kLogits};
     std::vector<std::string> mBindingNames;
     std::vector<std::string> mPastKvNames;
@@ -757,6 +788,8 @@ private:
     std::vector<std::string> mPresentRecurrentNames;
     std::vector<std::string> mPresentConvNames;
     std::unordered_set<std::string> mBindingSet;
+    //! The binding exposeAcceptHiddenStates() named; empty when the engine has none.
+    std::string mAcceptHiddenName;
     rt::TensorMap const* mMap{nullptr};
     std::vector<std::vector<int32_t>> mForcedOutputTokens;
     size_t mExecuteCount{0};
@@ -765,8 +798,7 @@ private:
     std::map<std::string, BindingRecord> mRecordedBindings;
     std::map<std::string, std::vector<std::vector<double>>> mRecordedStatePools;
     std::map<std::string, std::vector<std::vector<double>>> mRecordedFloatBindings;
-    bool mAdvertisePhase8{false};
-    int64_t mDecodeProfileMaxPhase{static_cast<int64_t>(rt::ExecutionPhase::kMixedPrefillDecode)};
+    std::optional<std::string> mCompactBlocker;
 };
 
 //! A fake engine for the deployment `config` describes, ready to hand to makeVanillaArtifacts(). Defaulted to the

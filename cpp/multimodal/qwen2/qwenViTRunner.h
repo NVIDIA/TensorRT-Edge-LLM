@@ -204,6 +204,9 @@ protected:
     //!        validates the loaded engine's inputs agree with this.
     virtual bool usesRotaryPosEmb() const;
 
+    //! Whether language positions require an externally generated multidimensional RoPE table.
+    virtual bool usesMropePositions() const;
+
     //! \brief Allocate model-specific I/O buffers beyond the shared ones.
     //! \return false on failure.
     virtual bool allocateExtraBuffers(int64_t maxImageTokens);

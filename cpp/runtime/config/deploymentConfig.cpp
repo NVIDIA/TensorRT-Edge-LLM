@@ -25,7 +25,6 @@
 #include "kernels/speculative/speculativeKernels.h"
 
 #include "common/logger.h"
-#include "common/trtUtils.h"
 
 #include <algorithm>
 #include <limits>
@@ -38,44 +37,81 @@ namespace rt
 {
 namespace
 {
-bool isAttentionLayer(LLMEngineConfig const& cfg, int32_t absLayerIdx)
+//! A stateful decoder layer reserves a slot in the compact attention/recurrent stack the hybrid
+//! cache manager indexes; a layer that attends to nothing and carries no recurrent mixer state
+//! (a standalone MLP/MoE layer, or one carrying only an n-gram conv) does not, and is skipped so
+//! the compact index space stays contiguous over cache-bearing layers.
+bool occupiesCacheSlot(LayerSpec const& spec)
 {
-    return absLayerIdx >= 0 && absLayerIdx < static_cast<int32_t>(cfg.layerTypes.size())
-        && cfg.layerTypes[absLayerIdx] == HybridCacheManager::LayerType::kAttention;
+    return spec.isAttention() || spec.isRecurrent();
 }
 
-int32_t attentionLocalToAbsolute(LLMEngineConfig const& cfg, int32_t localLayerIdx)
+//! Whether the compact-stack layer at `compactLayerIdx` is an attention layer.
+bool isAttentionLayer(LLMEngineConfig const& cfg, int32_t compactLayerIdx)
 {
-    int32_t localIdx = 0;
-    for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(cfg.layerTypes.size()); ++absIdx)
+    int32_t compactIdx = 0;
+    for (LayerSpec const& spec : cfg.layers)
     {
-        if (cfg.layerTypes[absIdx] != HybridCacheManager::LayerType::kAttention)
+        if (!occupiesCacheSlot(spec))
         {
             continue;
         }
-        if (localIdx == localLayerIdx)
+        if (compactIdx == compactLayerIdx)
         {
-            return absIdx;
+            return spec.isAttention();
         }
-        ++localIdx;
+        ++compactIdx;
+    }
+    return false;
+}
+
+//! Map a local attention-layer index to its compact-stack index, or -1 if out of range.
+int32_t attentionLocalToAbsolute(LLMEngineConfig const& cfg, int32_t localLayerIdx)
+{
+    int32_t compactIdx = 0;
+    int32_t localIdx = 0;
+    for (LayerSpec const& spec : cfg.layers)
+    {
+        if (!occupiesCacheSlot(spec))
+        {
+            continue;
+        }
+        if (spec.isAttention())
+        {
+            if (localIdx == localLayerIdx)
+            {
+                return compactIdx;
+            }
+            ++localIdx;
+        }
+        ++compactIdx;
     }
     return -1;
 }
 
+//! Map a compact-stack attention-layer index to its local attention index, or -1 if the layer is
+//! not an attention layer.
 int32_t attentionAbsoluteToLocal(LLMEngineConfig const& cfg, int32_t absLayerIdx)
 {
+    int32_t compactIdx = 0;
     int32_t localIdx = 0;
-    for (int32_t i = 0; i < static_cast<int32_t>(cfg.layerTypes.size()); ++i)
+    for (LayerSpec const& spec : cfg.layers)
     {
-        if (cfg.layerTypes[i] != HybridCacheManager::LayerType::kAttention)
+        if (!occupiesCacheSlot(spec))
         {
             continue;
         }
-        if (i == absLayerIdx)
+        if (!spec.isAttention())
+        {
+            ++compactIdx;
+            continue;
+        }
+        if (compactIdx == absLayerIdx)
         {
             return localIdx;
         }
         ++localIdx;
+        ++compactIdx;
     }
     return -1;
 }
@@ -397,11 +433,7 @@ void validateGemma4MTPConfig(LLMEngineConfig const& base, LLMEngineConfig& draft
         std::string("Gemma4 MTP base/draft KV dtype mismatch: base=") + getDataTypeString(base.kvCacheDtype)
             + ", draft=" + getDataTypeString(draft.kvCacheDtype) + ".");
 
-    // Paged shared-KV geometry must be IDENTICAL: the assistant's engine profiles fix the pool page
-    // count (min=opt=max) and the kv_page_table width from ITS OWN build limits, while the runtime
-    // binds the TARGET's pool and page table to those bindings. Unequal build limits therefore
-    // cannot be reconciled at runtime (there is no min() escape hatch as there is for batch size),
-    // so reject them here with the numbers instead of failing deep inside TensorRT shape checks.
+    // Shared assistants bind the target's physical pools and logical page tables directly.
     int32_t const basePagesPerSeq = rt::computeMaxPagesPerSeq(base.maxKVCacheCapacity);
     int32_t const draftPagesPerSeq = rt::computeMaxPagesPerSeq(draft.maxKVCacheCapacity);
     ELLM_CHECK(base.kvPoolPages == draft.kvPoolPages && basePagesPerSeq == draftPagesPerSeq,
@@ -413,6 +445,10 @@ void validateGemma4MTPConfig(LLMEngineConfig const& base, LLMEngineConfig& draft
             + ", maxKVCacheCapacity=" + std::to_string(draft.maxKVCacheCapacity) + ") has numPages="
             + std::to_string(draft.kvPoolPages) + "/maxPagesPerSeq=" + std::to_string(draftPagesPerSeq)
             + ". Rebuild the assistant engine with matching pool pages and page-table width.");
+    ELLM_CHECK(base.supportsBoundedSwaKVCache() == draft.supportsBoundedSwaKVCache()
+            && (!base.supportsBoundedSwaKVCache()
+                || (base.numSwaPages == draft.numSwaPages && base.maxSpecVerifyTokens == draft.maxSpecVerifyTokens)),
+        "Gemma4 MTP shared SWA pool reservation differs from the target; rebuild both engines with matching limits.");
     ELLM_CHECK(static_cast<int32_t>(draft.gemma4MTPKVSharingMap.size()) == draft.numAttentionLayers,
         "Gemma4 MTP kv_sharing_map size (" + std::to_string(draft.gemma4MTPKVSharingMap.size())
             + ") must equal draft attention layer count (" + std::to_string(draft.numAttentionLayers) + ").");
@@ -448,6 +484,9 @@ void validateGemma4MTPConfig(LLMEngineConfig const& base, LLMEngineConfig& draft
 
         auto const& assistantKV = draft.kvLayerConfigs[entry.assistantLayerIdx];
         auto const& targetKV = base.kvLayerConfigs[entry.targetAttentionLayerIdx];
+        ELLM_CHECK(resolveKvCacheCapacity(assistantKV.kvCacheCapacity, draft.maxKVCacheCapacity)
+                == resolveKvCacheCapacity(targetKV.kvCacheCapacity, base.maxKVCacheCapacity),
+            "Gemma4 MTP shared KV capacity marker differs from its target donor.");
         ELLM_CHECK(assistantKV.numKVHeads == targetKV.numKVHeads,
             "Gemma4 MTP shared KV num heads mismatch for assistant layer " + std::to_string(entry.assistantLayerIdx)
                 + " -> target layer " + std::to_string(entry.targetAttentionLayerIdx) + ": assistant="
@@ -632,19 +671,19 @@ std::optional<SpecDecodeDraftingConfig> DeploymentConfig::draftingConfig() const
     return result;
 }
 
-void DeploymentConfig::selectSwaKVCacheMode(bool contextReuseEnabled) noexcept
+void DeploymentConfig::selectSwaKVCacheMode(bool contextReuseEnabled, bool requiresSeatedAdmission) noexcept
 {
-    auto selectMode = [contextReuseEnabled](LLMEngineConfig& config) {
-        bool const boundedRuntimeSupported = config.specDecodeType == SpecDecodeMode::kNONE && !contextReuseEnabled;
-        bool const boundedSavesMemory
-            = boundedRuntimeSupported && config.supportsBoundedSwaKVCache() && config.numSwaPages < config.kvPoolPages;
-        config.setSwaKVCacheMode(boundedSavesMemory ? SwaKVCacheMode::kBounded : SwaKVCacheMode::kFull);
-    };
-
-    selectMode(base);
+    bool const supportedType
+        = base.kvCacheDtype == trt_edgellm::DataType::kHALF || base.kvCacheDtype == trt_edgellm::DataType::kFP8;
+    // Bounded storage can resume only from exact cached endpoints, so context reuse selects full storage.
+    bool const singleKVCache = !draft.has_value() || draft->sharesTargetKV;
+    bool const bounded = !contextReuseEnabled && !requiresSeatedAdmission && supportedType
+        && base.numLinearAttnLayers == 0 && singleKVCache && base.supportsBoundedSwaKVCache()
+        && base.numSwaPages < base.kvPoolPages;
+    base.setSwaKVCacheMode(bounded ? SwaKVCacheMode::kBounded : SwaKVCacheMode::kFull);
     if (draft.has_value())
     {
-        selectMode(*draft);
+        draft->setSwaKVCacheMode(draft->sharesTargetKV ? base.swaKVCacheMode : SwaKVCacheMode::kFull);
     }
 }
 
@@ -839,6 +878,21 @@ DeploymentConfig createDeploymentConfig(std::filesystem::path const& baseConfigP
                     "Domino base and draft must declare the same checkpoint block_size.");
             }
 
+            if (cfg.base.specDecodeType == SpecDecodeMode::kDFlash)
+            {
+                // The base writes target hidden rows of hidden_size * |target_layer_ids|; the draft engine reads
+                // rows of its base_model_hidden_size. A pair exported from different drafts mismatches silently.
+                ELLM_CHECK(cfg.base.specTargetLayerIds == cfg.draft->specTargetLayerIds,
+                    std::string(modeName) + " base and draft target layer IDs must match exactly.");
+                int64_t const expectedConditioningSize = static_cast<int64_t>(cfg.base.hiddenSize)
+                    * static_cast<int64_t>(cfg.base.specTargetLayerIds.size());
+                ELLM_CHECK(static_cast<int64_t>(cfg.draft->baseModelHiddenSize) == expectedConditioningSize,
+                    std::string(modeName) + " draft base_model_hidden_size ("
+                        + std::to_string(cfg.draft->baseModelHiddenSize)
+                        + ") must equal base hidden_size times the target layer count ("
+                        + std::to_string(expectedConditioningSize) + ").");
+            }
+
             if (isDFlash2)
             {
                 ELLM_CHECK(
@@ -860,22 +914,15 @@ DeploymentConfig createDeploymentConfig(std::filesystem::path const& baseConfigP
                 ELLM_CHECK(
                     cfg.base.dflashVersion == DFlashVersion::kV2 && cfg.draft->dflashVersion == DFlashVersion::kV2,
                     "DFlash V2 base and draft must both use dflash_config.version=2.");
-                constexpr int32_t kDFlash2ProductionLayers{5};
-                ELLM_CHECK(cfg.base.specTargetLayerIds == cfg.draft->specTargetLayerIds,
-                    "DFlash2 base and draft target layer IDs must match exactly.");
-                ELLM_CHECK(cfg.draft->numDecoderLayers == kDFlash2ProductionLayers,
-                    "DFlash2 production draft must contain exactly five decoder layers.");
+                ELLM_CHECK(cfg.draft->numDecoderLayers >= 1, "DFlash2 draft must contain at least one decoder layer.");
                 ELLM_CHECK(
                     cfg.base.hiddenSize == cfg.draft->hiddenSize, "DFlash2 base and draft hidden sizes must match.");
-                int64_t const expectedConditioningSize = static_cast<int64_t>(cfg.base.hiddenSize)
-                    * static_cast<int64_t>(cfg.base.specTargetLayerIds.size());
-                ELLM_CHECK(static_cast<int64_t>(cfg.draft->baseModelHiddenSize) == expectedConditioningSize,
-                    std::string("DFlash2 draft base_model_hidden_size must equal base hidden_size times ")
-                        + (isLiLiCorr ? "the target layer count." : "five target layers."));
                 ELLM_CHECK(
                     cfg.base.vocabSize == cfg.draft->vocabSize, "DFlash2 base and draft vocabulary sizes must match.");
                 ELLM_CHECK(cfg.base.specDraftBlockSize == cfg.draft->specDraftBlockSize,
                     "DFlash2 base and draft must declare the same checkpoint block_size.");
+                ELLM_CHECK(cfg.base.specDraftCausalHead == cfg.draft->specDraftCausalHead,
+                    "DFlash2 base and draft must declare the same dflash_config.is_causal.");
                 if (isLiLiCorr)
                 {
                     ELLM_CHECK(cfg.base.specLiLiCorrTopK == cfg.draft->specLiLiCorrTopK,
@@ -1108,7 +1155,10 @@ DeploymentConfig createDeploymentConfig(std::filesystem::path const& baseConfigP
             ELLM_CHECK(cfg.draft.has_value(), "DSpark requires a draft engine.");
 
             bool const useTree = specConfig.draftTopK > 1;
-            if (useTree && cfg.base.numLinearAttnLayers > 0 && cfg.base.recurrentSpecVerifyUsesReplay)
+            // Mamba2 (B/C groups present) always commits its tree accept by replay, which the kernel
+            // supports only at the full verify size; GDN snapshots and has no such constraint.
+            bool const recurrentUsesReplay = cfg.base.recurrentStateNumGroups > 0;
+            if (useTree && cfg.base.numLinearAttnLayers > 0 && recurrentUsesReplay)
             {
                 ELLM_CHECK(specConfig.verifyTokenCount == specConfig.maxVerifyTokens,
                     "DSpark tree recurrent-state replay requires verifyTokenCount to match base.maxSpecVerifyTokens "

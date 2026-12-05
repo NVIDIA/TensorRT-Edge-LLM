@@ -1,0 +1,28 @@
+{
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": 1,
+    "max_generate_length": 128,
+    "requests": [
+        {
+            "modalities": ["text", "audio"],
+            "audio": {"format": "pcm16"},
+            "messages": [
+                {"role": "user", "content": "Describe a sunny day at the beach in three sentences."}
+            ]
+        },
+        {
+            "stream": true,
+            "modalities": ["text", "audio"],
+            "audio": {"format": "pcm16"},
+            "messages": [
+                {"role": "user", "content": "Tell me about the history of the bicycle in three sentences."}
+            ]
+        },
+        {
+            "messages": [
+                {"role": "user", "content": "What is the capital of France? Answer in one sentence."}
+            ]
+        }
+    ]
+}

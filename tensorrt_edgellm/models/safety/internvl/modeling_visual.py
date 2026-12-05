@@ -40,6 +40,7 @@ import torch.nn.functional as F
 
 from .... import config as config_module
 from ... import linear
+from . import precision
 
 if TYPE_CHECKING:
     from ....config import ModelConfig
@@ -538,6 +539,7 @@ def build_internvl_visual(
     model = SafetyInternVLVisualModel(config, model_config=model_config)
     model.to(dtype)
     _load_internvl3_weights(model, weights)
+    precision.validate_linears(model, weights)
     model.eval()
     return model
 

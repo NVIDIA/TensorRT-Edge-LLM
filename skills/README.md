@@ -17,6 +17,7 @@ This directory contains the public agent skills. `.agents/skills` and
 | [`edge-llm-benchmark-performance`](edge-llm-benchmark-performance/SKILL.md) | Measure TTFT, ITL, and throughput through the server with AIPerf. |
 | [`edge-llm-cutedsl-kernel`](edge-llm-cutedsl-kernel/SKILL.md) | Add or change a CuTe DSL kernel and its artifacts. |
 | [`edge-llm-plugin-extension`](edge-llm-plugin-extension/SKILL.md) | Add or change a TensorRT plugin across both frontends. |
+| [`edge-llm-new-backend`](edge-llm-new-backend/SKILL.md) | Bridge an inference platform other than TensorRT in as a backend. |
 | [`edge-llm-version-migration`](edge-llm-version-migration/SKILL.md) | Upgrade across releases or TensorRT versions, or backport a fix. |
 | [`edge-llm-cpp-test`](edge-llm-cpp-test/SKILL.md) | C++ and CUDA contract tests. |
 | [`edge-llm-e2e-test`](edge-llm-e2e-test/SKILL.md) | Complete model deployment tests. |

@@ -37,26 +37,39 @@ bool hasName(std::vector<std::string> const& names, std::string const& name)
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
-//! Populate `layerTypes` + `kvLayerConfigs` from the scalar fields.
-//! Mirrors the fallback path in `parseEngineConfig` (Task B): attention layers
-//! come first, then Mamba layers. Per-layer KV config is uniform at
-//! `(numKVHeads, headDim)`. Tests that update the scalars must call this after
-//! the change so the per-layer registry emission reflects the new counts.
+//! Populate `kvLayerConfigs` + the dense `layers` table from the scalar fields. Mirrors the fallback
+//! path in `parseEngineConfig` (Task B): attention layers come first, then Mamba layers. Per-layer KV
+//! config is uniform at `(numKVHeads, headDim)`; each Mamba layer carries a mixer state (gdn, or
+//! mamba2 when `recurrentStateNumGroups > 0`) followed by its conv state, named by absolute index.
+//! Tests that update the scalars must call this after the change so the per-layer registry emission
+//! reflects the new counts.
 void populateHybridFieldsFromScalars(LLMEngineConfig& cfg)
 {
     int32_t const attn = cfg.numAttentionLayers;
     int32_t const mamba = cfg.numLinearAttnLayers;
-    cfg.layerTypes.clear();
-    cfg.layerTypes.reserve(static_cast<size_t>(attn + mamba));
+    cfg.kvLayerConfigs.assign(static_cast<size_t>(attn), KVLayerConfig{cfg.numKVHeads, cfg.headDim});
+
+    StateKind const mixerKind = cfg.recurrentStateNumGroups > 0 ? StateKind::kMamba2 : StateKind::kGdn;
+    cfg.layers.clear();
+    cfg.layers.reserve(static_cast<size_t>(attn + mamba));
     for (int32_t i = 0; i < attn; ++i)
     {
-        cfg.layerTypes.push_back(HybridCacheManager::LayerType::kAttention);
+        LayerSpec spec;
+        spec.absLayerIdx = i;
+        spec.kv = KVLayerConfig{cfg.numKVHeads, cfg.headDim};
+        cfg.layers.push_back(std::move(spec));
     }
     for (int32_t i = 0; i < mamba; ++i)
     {
-        cfg.layerTypes.push_back(HybridCacheManager::LayerType::kMamba);
+        int32_t const absIdx = attn + i;
+        LayerSpec spec;
+        spec.absLayerIdx = absIdx;
+        spec.states.push_back(
+            {mixerKind, absIdx, Coords{cfg.recurrentStateNumHeads, cfg.recurrentStateHeadDim, cfg.recurrentStateSize},
+                cfg.recurrentStateDtype});
+        spec.states.push_back({StateKind::kConv, absIdx, Coords{cfg.convDim, cfg.convKernel}, cfg.convStateDtype});
+        cfg.layers.push_back(std::move(spec));
     }
-    cfg.kvLayerConfigs.assign(static_cast<size_t>(attn), KVLayerConfig{cfg.numKVHeads, cfg.headDim});
 }
 
 //! Helper: create a minimal LLM config for testing.
@@ -774,11 +787,11 @@ TEST(RegistryBuilderTest, SpecDraftRegistriesKVPageTableRowsTrackActiveBatch)
         {
             InferenceDims const dims = draft.proposalDims(activeBatch, /*proposalSize=*/6, /*draftTopK=*/12);
             auto const resolved = reg.resolveShape(pageTableIt->shape, dims);
-            ASSERT_EQ(resolved.nbDims, 3);
-            EXPECT_EQ(resolved.d[0], activeBatch);
-            EXPECT_NE(resolved.d[0], draft.maxSupportedBatchSize);
-            EXPECT_EQ(resolved.d[1], 2);
-            EXPECT_EQ(resolved.d[2], computeMaxPagesPerSeq(draft.maxKVCacheCapacity));
+            ASSERT_EQ(resolved.getNumDims(), 3);
+            EXPECT_EQ(resolved[0], activeBatch);
+            EXPECT_NE(resolved[0], draft.maxSupportedBatchSize);
+            EXPECT_EQ(resolved[1], 2);
+            EXPECT_EQ(resolved[2], computeMaxPagesPerSeq(draft.maxKVCacheCapacity));
         }
     };
 
@@ -931,12 +944,19 @@ TEST(RegistryBuilderTest, HeterogeneousKVLayerEmitsPerLayerSpecs)
     cfg.numDecoderLayers = 2;
     cfg.numLinearAttnLayers = 0;
 
-    // Set layerTypes and kvLayerConfigs explicitly — do NOT call
+    // Set the layer table and kvLayerConfigs explicitly — do NOT call
     // populateHybridFieldsFromScalars: that would broadcast uniform KV config
     // from the scalar fields and defeat the point of this test.
-    cfg.layerTypes = {HybridCacheManager::LayerType::kAttention, HybridCacheManager::LayerType::kAttention};
     cfg.kvLayerConfigs
         = {KVLayerConfig{/*numKVHeads=*/8, /*headDim=*/64}, KVLayerConfig{/*numKVHeads=*/4, /*headDim=*/128}};
+    cfg.layers.clear();
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = i;
+        spec.kv = cfg.kvLayerConfigs[i];
+        cfg.layers.push_back(std::move(spec));
+    }
 
     auto reg = buildRegistryForLLM(cfg);
     auto specs = reg.allExpandedSpecs();
@@ -968,11 +988,18 @@ TEST(RegistryBuilderTest, SwaCapableRegistryUsesActivePageCountAndAlwaysCarriesM
     cfg.numAttentionLayers = 2;
     cfg.numDecoderLayers = 2;
     cfg.numSwaPages = 64;
-    cfg.layerTypes = {HybridCacheManager::LayerType::kAttention, HybridCacheManager::LayerType::kAttention};
     cfg.kvLayerConfigs = {
         KVLayerConfig{/*numKVHeads=*/8, /*headDim=*/128},
         KVLayerConfig{/*numKVHeads=*/8, /*headDim=*/128, /*kvCacheCapacity=*/129},
     };
+    cfg.layers.clear();
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        LayerSpec spec;
+        spec.absLayerIdx = i;
+        spec.kv = cfg.kvLayerConfigs[i];
+        cfg.layers.push_back(std::move(spec));
+    }
 
     auto const boundedSpecs = buildRegistryForLLM(cfg).allExpandedSpecs();
     auto const full = std::find_if(boundedSpecs.begin(), boundedSpecs.end(),
@@ -1028,9 +1055,9 @@ TEST(RegistryBuilderTest, SymbolicDimsCanBeResolved)
     // would need re-labelling every time InferenceDims grows a new member.
     InferenceDims const dims = cfg.prefillDims(/*batch=*/4, /*seqLen=*/128, ExecutionPhase::kContextPrefill);
     auto resolved = reg.resolveShape(it->shape, dims);
-    EXPECT_EQ(resolved.nbDims, 2);
-    EXPECT_EQ(resolved.d[0], 512);
-    EXPECT_EQ(resolved.d[1], 4096);
+    EXPECT_EQ(resolved.getNumDims(), 2);
+    EXPECT_EQ(resolved[0], 512);
+    EXPECT_EQ(resolved[1], 4096);
 }
 
 class RegistryBuilderKVDtypeTest : public ::testing::TestWithParam<trt_edgellm::DataType>

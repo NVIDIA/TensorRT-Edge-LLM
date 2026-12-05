@@ -19,9 +19,24 @@ find_path(
   SAFETY_BASE_HEADERS NvInferRuntimeBase.h
   HINTS "${TRT_SAFE_BASE_INCLUDE_DIR}" "${SAFETY_HEADERS}"
   NO_DEFAULT_PATH REQUIRED)
-find_package(CUDAToolkit REQUIRED)
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  set(CUDAToolkit_INCLUDE_DIRS "${CUDA_DIR}/include"
+                               "${CUDA_PLATFORM_INCLUDE_DIR}")
+  find_library(
+    _runtime_test_cudart cudart
+    PATHS "${CUDA_DIR}/lib" "${CUDA_TARGET_DIR}/lib"
+    NO_DEFAULT_PATH REQUIRED)
+  add_library(CUDA::cudart SHARED IMPORTED)
+  set_target_properties(CUDA::cudart PROPERTIES IMPORTED_LOCATION
+                                                "${_runtime_test_cudart}")
+else()
+  find_package(CUDAToolkit REQUIRED)
+endif()
 add_subdirectory("${EDGELLM_ROOT}/3rdParty/googletest" googletest
                  EXCLUDE_FROM_ALL)
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  target_link_libraries(gtest PUBLIC regex)
+endif()
 add_executable(
   safetyRuntimeHostTests
   safetyRuntimeHostTests.cpp

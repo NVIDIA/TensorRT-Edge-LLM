@@ -19,6 +19,7 @@
 #include "action/actionUtils.h"
 #include "common/bindingNames.h"
 #include "common/checkMacros.h"
+#include "common/cudaUtils.h"
 #include "common/executionPhase.h"
 #include "common/logger.h"
 #include "common/pagedKvTypes.h"
@@ -29,6 +30,7 @@
 #include "profiling/metrics.h"
 #include "profiling/nvtx_wrapper.h"
 #include "profiling/timer.h"
+#include "runtime/exec/trtEngineExecutor.h"
 #include "runtime/weight/refitWeights.h"
 #include <algorithm>
 #include <cmath>
@@ -147,7 +149,7 @@ bool Alpamayo1ActionRunner::preprocess(LLMGenerationRequest const& request,
 
 Alpamayo1ActionRunner::Alpamayo1ActionRunner(std::string const& engineDir, std::string const& checkpointDir,
     cudaStream_t stream, KVCacheManager::Config const& kvCacheConfig, int32_t tensorParallelSize,
-    int32_t tensorParallelRank, std::vector<std::array<float, 2>> kvCacheScales)
+    int32_t tensorParallelRank, std::vector<std::array<float, 2>> kvCacheScales, bool enableActionCudaGraph)
     : mStream(stream)
     , mTensorParallelSize(tensorParallelSize)
     , mTensorParallelRank(tensorParallelRank)
@@ -185,6 +187,13 @@ Alpamayo1ActionRunner::Alpamayo1ActionRunner(std::string const& engineDir, std::
                 "Action FP8 KV scales do not match the LLM cache. Export both engines from the same checkpoint.");
         }
     }
+
+    mActionGraphEnabled = enableActionCudaGraph && mTensorParallelSize == 1;
+    if (enableActionCudaGraph && mTensorParallelSize != 1)
+    {
+        LOG_WARNING("Action CUDA Graph supports TP=1; using ordinary action execution for TP=%d", mTensorParallelSize);
+    }
+    LOG_INFO("Action CUDA Graph %s", mActionGraphEnabled ? "enabled; capture runs during initialization" : "disabled");
 
     if (isRoot())
     {
@@ -250,7 +259,7 @@ Alpamayo1ActionRunner::Alpamayo1ActionRunner(std::string const& engineDir, std::
 
         if (mExternalWeights->size() > 0)
         {
-            mExternalWeights->bindToContext(*mEngine, *mContext, "action");
+            bindExternalWeights(*mExternalWeights, *mEngine, *mContext, "action");
         }
     }
 
@@ -272,6 +281,211 @@ int64_t Alpamayo1ActionRunner::getRequiredContextMemorySize() const
     return mEngine ? mEngine->getDeviceMemorySizeV2() : 0;
 }
 
+Alpamayo1ActionRunner::~Alpamayo1ActionRunner() noexcept
+{
+    cudaError_t const status = releaseDenoiseGraphs();
+    if (status != cudaSuccess)
+    {
+        LOG_ERROR("Action CUDA Graph cleanup failed: %s", cudaGetErrorString(status));
+    }
+}
+
+cudaError_t Alpamayo1ActionRunner::releaseDenoiseGraphs() noexcept
+{
+    cudaError_t firstError{cudaSuccess};
+    for (auto& entry : mDenoiseGraphs)
+    {
+        if (entry.exec != nullptr)
+        {
+            cudaError_t const status = cudaGraphExecDestroy(entry.exec);
+            if (status != cudaSuccess)
+            {
+                LOG_ERROR("cudaGraphExecDestroy failed: %s", cudaGetErrorString(status));
+                if (firstError == cudaSuccess)
+                {
+                    firstError = status;
+                }
+            }
+            entry.exec = nullptr;
+        }
+        if (entry.graph != nullptr)
+        {
+            cudaError_t const status = cudaGraphDestroy(entry.graph);
+            if (status != cudaSuccess)
+            {
+                LOG_ERROR("cudaGraphDestroy failed: %s", cudaGetErrorString(status));
+                if (firstError == cudaSuccess)
+                {
+                    firstError = status;
+                }
+            }
+            entry.graph = nullptr;
+        }
+        entry.context.reset();
+        entry.auxStreams = AuxStreamSet{};
+    }
+    mActionGraphStream = nullptr;
+    return firstError;
+}
+
+void Alpamayo1ActionRunner::initializeCudaGraphs(cudaStream_t stream, HybridCacheManager const& kvcache)
+{
+    CUDA_CHECK(releaseDenoiseGraphs());
+    if (!mActionGraphEnabled)
+    {
+        return;
+    }
+    ELLM_CHECK(mContextMemory != nullptr && mContextMemoryBytes >= getRequiredContextMemorySize(),
+        "Action context memory must be assigned before CUDA Graph initialization");
+    LOG_INFO("Initializing Action CUDA Graphs for batches 1..%d", mMaxActionBatchSize);
+    CUDA_CHECK(
+        cudaMemsetAsync(mActionGraphKVLengths.rawPointer(), 0, mActionGraphKVLengths.getMemoryCapacity(), stream));
+    CUDA_CHECK(
+        cudaMemsetAsync(mActionGraphPageTable.rawPointer(), 0xff, mActionGraphPageTable.getMemoryCapacity(), stream));
+    CUDA_CHECK(
+        cudaMemsetAsync(mRopePositionIdsDevice.rawPointer(), 0, mRopePositionIdsDevice.getMemoryCapacity(), stream));
+    std::vector<int32_t> const emptyLengths(static_cast<size_t>(mMaxActionBatchSize), 0);
+    int32_t captured{0};
+    for (int32_t batchSize = 1; batchSize <= mMaxActionBatchSize; ++batchSize)
+    {
+        auto& entry = mDenoiseGraphs[static_cast<size_t>(batchSize)];
+        entry.context.reset(mEngine->createExecutionContext(ExecutionContextAllocationStrategy::kUSER_MANAGED));
+        if (!entry.context || !entry.context->setOptimizationProfileAsync(0, stream))
+        {
+            cudaError_t const status = cudaGetLastError();
+            if (status != cudaErrorMemoryAllocation)
+            {
+                CUDA_CHECK(status);
+            }
+            LOG_WARNING("Action CUDA Graph context unavailable for batch=%d; using eager execution", batchSize);
+            entry.context.reset();
+            continue;
+        }
+        entry.context->setDeviceMemoryV2(mContextMemory, mContextMemoryBytes);
+        setNonBlockingAuxStreams(entry.context.get(), mEngine.get(), entry.auxStreams);
+        if (mExternalWeights->size() > 0)
+        {
+            bindExternalWeights(*mExternalWeights, *mEngine, *entry.context, "action");
+        }
+        bindDenoiseInputs(*entry.context, kvcache, batchSize, mActionGraphKVLengths, mActionGraphPageTable);
+        updatePagedMetadata(stream, batchSize, emptyLengths.data());
+        kernel::initializeMRopeCosSin(mRopeCosSinDevice.dataPointer<float>(),
+            mRopePositionIdsDevice.dataPointer<int64_t>(), mConfig.ropeTheta, mRopeHeadDim, mNumWaypoints, batchSize,
+            true, mConfig.mropeSectionH, mConfig.mropeSectionW, stream);
+        // Synthetic initialization must not consume the request noise generator or modify LLM prefix pages.
+        CUDA_CHECK(cudaMemsetAsync(
+            mNoiseTrajectoryDevice.rawPointer(), 0, mNoiseTrajectoryDevice.getMemoryCapacity(), stream));
+        CUDA_CHECK(cudaMemcpyAsync(mTimeStepsT0Device.rawPointer(), mTimeStepsT0Host.rawPointer(), sizeof(float),
+            cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(mTimeStepsT1Device.rawPointer(), mTimeStepsT1Host.rawPointer(), sizeof(float),
+            cudaMemcpyHostToDevice, stream));
+        bool const ready = entry.context->enqueueV3(stream);
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        if (!ready)
+        {
+            LOG_WARNING("Action CUDA Graph initialization rejected batch=%d; using eager execution", batchSize);
+            entry.context.reset();
+            entry.auxStreams = AuxStreamSet{};
+            continue;
+        }
+        captureDenoiseGraph(stream, batchSize);
+        if (entry.exec != nullptr)
+        {
+            ++captured;
+        }
+        else
+        {
+            entry.context.reset();
+            entry.auxStreams = AuxStreamSet{};
+        }
+    }
+    for (int32_t layer = 0; layer < mConfig.numDecoderLayers; ++layer)
+    {
+        mActionGraphKVAddresses[static_cast<size_t>(layer)] = kvcache.getCombinedKVCache(layer).rawPointer();
+    }
+    mActionGraphStream = stream;
+    LOG_INFO("Action CUDA Graph initialization complete: %d/%d batches", captured, mMaxActionBatchSize);
+}
+
+bool Alpamayo1ActionRunner::enqueueDenoiseLoop(
+    nvinfer1::IExecutionContext& context, cudaStream_t stream, int32_t activeBatchSize)
+{
+    for (int32_t i = 0; i < kNumDenoiseSteps; ++i)
+    {
+        float const* const t0 = mTimeStepsT0Host.dataPointer<float>() + i;
+        float const* const t1 = mTimeStepsT1Host.dataPointer<float>() + i;
+        CUDA_CHECK(cudaMemcpyAsync(mTimeStepsT0Device.rawPointer(), t0, sizeof(float), cudaMemcpyHostToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(mTimeStepsT1Device.rawPointer(), t1, sizeof(float), cudaMemcpyHostToDevice, stream));
+        if (!context.enqueueV3(stream))
+        {
+            LOG_ERROR("enqueueV3 failed at denoise step %d", i);
+            return false;
+        }
+        CUDA_CHECK(cudaMemcpyAsync(mNoiseTrajectoryDevice.rawPointer(), mDenoisedTrajectoryDevice.rawPointer(),
+            static_cast<size_t>(activeBatchSize) * static_cast<size_t>(mNumWaypoints) * 2ULL * sizeof(float),
+            cudaMemcpyDeviceToDevice, stream));
+    }
+    return true;
+}
+
+void Alpamayo1ActionRunner::captureDenoiseGraph(cudaStream_t stream, int32_t activeBatchSize)
+{
+    auto& entry = mDenoiseGraphs[static_cast<size_t>(activeBatchSize)];
+    cudaError_t captureStatus{cudaSuccess};
+    bool engineRejected{false};
+    try
+    {
+        captureStatus = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
+        CUDA_CHECK(captureStatus);
+        engineRejected = !enqueueDenoiseLoop(*entry.context, stream, activeBatchSize);
+        captureStatus = cudaStreamEndCapture(stream, &entry.graph);
+        CUDA_CHECK(captureStatus);
+        if (engineRejected)
+        {
+            throw std::runtime_error("Action engine rejected CUDA Graph capture");
+        }
+        captureStatus = instantiateCudaGraph(&entry.exec, entry.graph);
+        CUDA_CHECK(captureStatus);
+        LOG_INFO("Captured action CUDA Graph for batch=%d", activeBatchSize);
+    }
+    catch (std::exception const& error)
+    {
+        cudaError_t const pendingError = cudaGetLastError();
+        cudaStreamCaptureStatus status{};
+        CUDA_CHECK(cudaStreamIsCapturing(stream, &status));
+        if (status != cudaStreamCaptureStatusNone)
+        {
+            cudaError_t const cleanupStatus = cudaStreamEndCapture(stream, &entry.graph);
+            if (cleanupStatus != cudaSuccess && cleanupStatus != cudaErrorStreamCaptureInvalidated)
+            {
+                CUDA_CHECK(cleanupStatus);
+            }
+        }
+        if (entry.exec != nullptr)
+        {
+            CUDA_CHECK(cudaGraphExecDestroy(entry.exec));
+            entry.exec = nullptr;
+        }
+        if (entry.graph != nullptr)
+        {
+            CUDA_CHECK(cudaGraphDestroy(entry.graph));
+            entry.graph = nullptr;
+        }
+        cudaError_t const cleanupError = cudaGetLastError();
+        auto const recoverable = [](cudaError_t value) {
+            return value == cudaSuccess || value == cudaErrorStreamCaptureUnsupported
+                || value == cudaErrorStreamCaptureInvalidated || value == cudaErrorMemoryAllocation;
+        };
+        if (!recoverable(captureStatus) || !recoverable(pendingError) || !recoverable(cleanupError)
+            || (!engineRejected && captureStatus == cudaSuccess && pendingError == cudaSuccess))
+        {
+            throw;
+        }
+        LOG_WARNING("Action CUDA Graph capture failed; keeping eager execution for batch=%d: %s", activeBatchSize,
+            error.what());
+    }
+}
+
 bool Alpamayo1ActionRunner::setContextMemory(rt::Tensor& sharedContextMemory)
 {
     if (!mContext)
@@ -285,11 +499,14 @@ bool Alpamayo1ActionRunner::setContextMemory(rt::Tensor& sharedContextMemory)
             static_cast<size_t>(sharedContextMemory.getMemoryCapacity()), static_cast<size_t>(requiredSize));
         return false;
     }
+    CUDA_CHECK(releaseDenoiseGraphs());
     mContext->setDeviceMemoryV2(sharedContextMemory.rawPointer(), sharedContextMemory.getMemoryCapacity());
+    mContextMemory = sharedContextMemory.rawPointer();
+    mContextMemoryBytes = static_cast<int64_t>(sharedContextMemory.getMemoryCapacity());
     return true;
 }
 
-void Alpamayo1ActionRunner::setDenseInputShapes(int32_t activeBatchSize)
+void Alpamayo1ActionRunner::setDenseInputShapes(nvinfer1::IExecutionContext& context, int32_t activeBatchSize)
 {
     Dims const kvCacheStartIndexShape = {1, {activeBatchSize}};
     Dims const noiseShape = {3, {activeBatchSize, mNumWaypoints, 2}};
@@ -300,14 +517,14 @@ void Alpamayo1ActionRunner::setDenseInputShapes(int32_t activeBatchSize)
             mConfig.headDim}};
 
     bool status = true;
-    status &= mContext->setInputShape(binding_names::kKVCacheStartIndex, kvCacheStartIndexShape);
-    status &= mContext->setInputShape(binding_names::kNoiseTrajectory, noiseShape);
-    status &= mContext->setInputShape(binding_names::kRopeCosSin, ropeCosShape);
-    status &= mContext->setInputShape(binding_names::kActionAttentionPosId, ropeIdxShape);
+    status &= context.setInputShape(binding_names::kKVCacheStartIndex, kvCacheStartIndexShape);
+    status &= context.setInputShape(binding_names::kNoiseTrajectory, noiseShape);
+    status &= context.setInputShape(binding_names::kRopeCosSin, ropeCosShape);
+    status &= context.setInputShape(binding_names::kActionAttentionPosId, ropeIdxShape);
     for (int32_t i = 0; i < mConfig.numDecoderLayers; ++i)
     {
-        status &= mContext->setInputShape(binding_names::formatKCacheName(i, true).c_str(), kvShape);
-        status &= mContext->setInputShape(binding_names::formatVCacheName(i, true).c_str(), kvShape);
+        status &= context.setInputShape(binding_names::formatKCacheName(i, true).c_str(), kvShape);
+        status &= context.setInputShape(binding_names::formatVCacheName(i, true).c_str(), kvShape);
     }
     if (!status)
     {
@@ -316,7 +533,8 @@ void Alpamayo1ActionRunner::setDenseInputShapes(int32_t activeBatchSize)
     }
 }
 
-void Alpamayo1ActionRunner::setPagedInputShapes(int32_t activeBatchSize, HybridCacheManager const& kvcache)
+void Alpamayo1ActionRunner::setPagedInputShapes(
+    nvinfer1::IExecutionContext& context, int32_t activeBatchSize, HybridCacheManager const& kvcache)
 {
     Dims const batchShape = {1, {activeBatchSize}};
     Dims const queryOffsetsShape = {1, {activeBatchSize + 1}};
@@ -329,33 +547,33 @@ void Alpamayo1ActionRunner::setPagedInputShapes(int32_t activeBatchSize, HybridC
     Dims const pageTableShape = {3, {activeBatchSize, 2, prefixMaxPagesPerSeq}};
 
     bool status = true;
-    status &= mContext->setInputShape(binding_names::kQueryLengths, batchShape);
-    status &= mContext->setInputShape(binding_names::kPastLengths, batchShape);
-    status &= mContext->setInputShape(binding_names::kAttentionSequenceLengths, batchShape);
-    status &= mContext->setInputShape(binding_names::kQueryStartOffsets, queryOffsetsShape);
-    status &= mContext->setInputShape(binding_names::kKVPageTable, pageTableShape);
-    status &= mContext->setInputShape(binding_names::kContextMaskSelector, contextMaskSelectorShape);
-    status &= mContext->setInputShape(binding_names::kExecutionPhaseMarker, executionPhaseShape);
-    status &= mContext->setInputShape(binding_names::kContextSequenceCountCarrier, contextSequenceCountShape);
-    status &= mContext->setInputShape(binding_names::kNoiseTrajectory, noiseShape);
-    status &= mContext->setInputShape(binding_names::kRopeCosSin, ropeCosShape);
+    status &= context.setInputShape(binding_names::kQueryLengths, batchShape);
+    status &= context.setInputShape(binding_names::kPastLengths, batchShape);
+    status &= context.setInputShape(binding_names::kAttentionSequenceLengths, batchShape);
+    status &= context.setInputShape(binding_names::kQueryStartOffsets, queryOffsetsShape);
+    status &= context.setInputShape(binding_names::kKVPageTable, pageTableShape);
+    status &= context.setInputShape(binding_names::kContextMaskSelector, contextMaskSelectorShape);
+    status &= context.setInputShape(binding_names::kExecutionPhaseMarker, executionPhaseShape);
+    status &= context.setInputShape(binding_names::kContextSequenceCountCarrier, contextSequenceCountShape);
+    status &= context.setInputShape(binding_names::kNoiseTrajectory, noiseShape);
+    status &= context.setInputShape(binding_names::kRopeCosSin, ropeCosShape);
     for (int32_t i = 0; i < mConfig.numDecoderLayers; ++i)
     {
         auto const& pool = kvcache.getCombinedKVCache(i);
-        status &= mContext->setInputShape(binding_names::formatKVCacheName(i, true).c_str(), rt::toTrtDims(pool));
+        status &= context.setInputShape(binding_names::formatKVCacheName(i, true).c_str(), rt::toTrtDims(pool));
     }
     if (!status)
     {
         LOG_ERROR("setPagedInputShapes failed for activeBatchSize=%d", activeBatchSize);
         throw std::runtime_error("setPagedInputShapes failed");
     }
-    ELLM_CHECK(mContext->setInputShape(
+    ELLM_CHECK(context.setInputShape(
                    binding_names::kActionPageTable, Dims{3, {activeBatchSize, 2, mActionPageTable->maxPagesPerSeq()}}),
         "Failed to set action page-table shape.");
     for (int32_t layer = 0; layer < mConfig.numDecoderLayers; ++layer)
     {
         auto const& shape = mActionKVPools[layer].getShape();
-        ELLM_CHECK(mContext->setInputShape(binding_names::formatActionKVCacheName(layer).c_str(),
+        ELLM_CHECK(context.setInputShape(binding_names::formatActionKVCacheName(layer).c_str(),
                        Dims{5, {shape[0], shape[1], shape[2], shape[3], shape[4]}}),
             "Failed to set FP16 action pool shape.");
     }
@@ -407,6 +625,111 @@ bool Alpamayo1ActionRunner::gatherDenseKV(
     return true;
 }
 
+void Alpamayo1ActionRunner::updatePagedMetadata(
+    cudaStream_t stream, int32_t activeBatchSize, int32_t const* lengthsHost)
+{
+    int32_t* const queryLengths = mQueryLengthsHost.dataPointer<int32_t>();
+    int32_t* const attentionLengths = mAttentionSequenceLengthsHost.dataPointer<int32_t>();
+    int32_t* const queryOffsets = mQueryStartOffsetsHost.dataPointer<int32_t>();
+    queryOffsets[0] = 0;
+    for (int32_t b = 0; b < activeBatchSize; ++b)
+    {
+        queryLengths[b] = mNumWaypoints;
+        attentionLengths[b] = lengthsHost[b] + mNumWaypoints;
+        queryOffsets[b + 1] = queryOffsets[b] + mNumWaypoints;
+    }
+
+    CUDA_CHECK(cudaMemcpyAsync(mQueryLengthsDevice.rawPointer(), mQueryLengthsHost.rawPointer(),
+        static_cast<size_t>(activeBatchSize) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+    CUDA_CHECK(cudaMemcpyAsync(mAttentionSequenceLengthsDevice.rawPointer(), mAttentionSequenceLengthsHost.rawPointer(),
+        static_cast<size_t>(activeBatchSize) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+    CUDA_CHECK(cudaMemcpyAsync(mQueryStartOffsetsDevice.rawPointer(), mQueryStartOffsetsHost.rawPointer(),
+        static_cast<size_t>(activeBatchSize + 1) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+}
+
+void Alpamayo1ActionRunner::bindDenoiseInputs(nvinfer1::IExecutionContext& context, HybridCacheManager const& kvcache,
+    int32_t activeBatchSize, rt::Tensor const& lengthsDevice, rt::Tensor const& pageTable)
+{
+    if (mTensorParallelSize == 1)
+    {
+        setPagedInputShapes(context, activeBatchSize, kvcache);
+    }
+    else
+    {
+        setDenseInputShapes(context, activeBatchSize);
+    }
+    bool setEngineIOStatus{true};
+    if (mTensorParallelSize == 1)
+    {
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kActionPageTable, mActionPageTable->kernelView().rawPointer());
+        setEngineIOStatus &= context.setTensorAddress(binding_names::kQueryLengths, mQueryLengthsDevice.rawPointer());
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kPastLengths, const_cast<void*>(lengthsDevice.rawPointer()));
+        setEngineIOStatus &= context.setTensorAddress(
+            binding_names::kAttentionSequenceLengths, mAttentionSequenceLengthsDevice.rawPointer());
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kQueryStartOffsets, mQueryStartOffsetsDevice.rawPointer());
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kKVPageTable, const_cast<void*>(pageTable.rawPointer()));
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kContextMaskSelector, mContextMaskSelectorDevice.rawPointer());
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kExecutionPhaseMarker, mExecutionPhaseMarkerDevice.rawPointer());
+        setEngineIOStatus &= context.setTensorAddress(
+            binding_names::kContextSequenceCountCarrier, mContextSequenceCountCarrierDevice.rawPointer());
+    }
+    else
+    {
+        setEngineIOStatus &= context.setTensorAddress(
+            binding_names::kKVCacheStartIndex, const_cast<void*>(lengthsDevice.rawPointer()));
+        setEngineIOStatus
+            &= context.setTensorAddress(binding_names::kActionAttentionPosId, mPositionIdsDevice.rawPointer());
+    }
+    setEngineIOStatus &= context.setTensorAddress(binding_names::kNoiseTrajectory, mNoiseTrajectoryDevice.rawPointer());
+    setEngineIOStatus &= context.setTensorAddress(binding_names::kTimeStepsT0, mTimeStepsT0Device.rawPointer());
+    setEngineIOStatus &= context.setTensorAddress(binding_names::kTimeStepsT1, mTimeStepsT1Device.rawPointer());
+    setEngineIOStatus
+        &= context.setTensorAddress(binding_names::kDenoisedTrajectory, mDenoisedTrajectoryDevice.rawPointer());
+    setEngineIOStatus &= context.setTensorAddress(binding_names::kRopeCosSin, mRopeCosSinDevice.rawPointer());
+
+    if (mTensorParallelSize == 1)
+    {
+        for (int32_t i = 0; i < mConfig.numDecoderLayers; ++i)
+        {
+            rt::Tensor const& kvPool = kvcache.getCombinedKVCache(i);
+            setEngineIOStatus &= context.setTensorAddress(
+                binding_names::formatKVCacheName(i, true).c_str(), const_cast<void*>(kvPool.rawPointer()));
+            setEngineIOStatus &= context.setTensorAddress(
+                binding_names::formatKVCacheName(i, false).c_str(), mActionKVPools[i].rawPointer());
+            setEngineIOStatus &= context.setTensorAddress(
+                binding_names::formatActionKVCacheName(i).c_str(), mActionKVPools[i].rawPointer());
+        }
+    }
+    else
+    {
+        for (int32_t i = 0; i < mConfig.numDecoderLayers; ++i)
+        {
+            rt::Tensor& kCacheBlock = mKCacheLayers[static_cast<size_t>(i)];
+            rt::Tensor& vCacheBlock = mVCacheLayers[static_cast<size_t>(i)];
+            setEngineIOStatus
+                &= context.setTensorAddress(binding_names::formatKCacheName(i, true).c_str(), kCacheBlock.rawPointer());
+            setEngineIOStatus
+                &= context.setTensorAddress(binding_names::formatVCacheName(i, true).c_str(), vCacheBlock.rawPointer());
+            setEngineIOStatus &= context.setTensorAddress(
+                binding_names::formatKCacheName(i, false).c_str(), kCacheBlock.rawPointer());
+            setEngineIOStatus &= context.setTensorAddress(
+                binding_names::formatVCacheName(i, false).c_str(), vCacheBlock.rawPointer());
+        }
+    }
+
+    if (!setEngineIOStatus)
+    {
+        LOG_ERROR("Failed to bind action engine input tensors.");
+        throw std::runtime_error("Failed to bind input tensors.");
+    }
+}
+
 std::vector<std::vector<FutureTrajectoryPoint>> Alpamayo1ActionRunner::sampleTrajectory(
     cudaStream_t stream, HybridCacheManager const& kvcache, ActionKvBatchView const& batch)
 {
@@ -443,6 +766,33 @@ std::vector<std::vector<FutureTrajectoryPoint>> Alpamayo1ActionRunner::sampleTra
         }
     }
 
+    cudaGraphExec_t graphExec{nullptr};
+    if (mActionGraphEnabled)
+    {
+        bool bindingsChanged = mActionGraphStream != stream;
+        for (int32_t layer = 0; layer < mConfig.numDecoderLayers; ++layer)
+        {
+            bindingsChanged |= mActionGraphKVAddresses[static_cast<size_t>(layer)]
+                != kvcache.getCombinedKVCache(layer).rawPointer();
+        }
+        if (mActionGraphStream != nullptr && bindingsChanged)
+        {
+            CUDA_CHECK(releaseDenoiseGraphs());
+            LOG_WARNING("Action CUDA Graph bindings changed; using eager execution until reinitialized");
+        }
+        if (mActionGraphStream == stream)
+        {
+            graphExec = mDenoiseGraphs[static_cast<size_t>(activeBatchSize)].exec;
+        }
+        ELLM_CHECK(batch.pageTable.maxPagesPerSeq() == computeMaxPagesPerSeq(mMaxSequenceLength),
+            "Action prefix page-table stride does not match the engine profile");
+        CUDA_CHECK(cudaMemcpyAsync(mActionGraphKVLengths.rawPointer(), batch.kvLengthsDevice.rawPointer(),
+            static_cast<size_t>(activeBatchSize) * sizeof(int32_t), cudaMemcpyDeviceToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(mActionGraphPageTable.rawPointer(), batch.pageTable.kernelView().rawPointer(),
+            static_cast<size_t>(activeBatchSize) * 2 * batch.pageTable.maxPagesPerSeq() * sizeof(int32_t),
+            cudaMemcpyDeviceToDevice, stream));
+    }
+
     if (mTensorParallelSize > 1)
     {
         if (!gatherDenseKV(stream, kvcache, batch) || !isRoot())
@@ -454,111 +804,16 @@ std::vector<std::vector<FutureTrajectoryPoint>> Alpamayo1ActionRunner::sampleTra
             LOG_ERROR("reshapeActionTensorsForActiveBatch failed for activeBatchSize=%d", activeBatchSize);
             return result;
         }
-        setDenseInputShapes(activeBatchSize);
     }
-    else
-    {
-        setPagedInputShapes(activeBatchSize, kvcache);
-    }
-
-    bool setEngineIOStatus{true};
     if (mTensorParallelSize == 1)
     {
-        int32_t* const queryLengths = mQueryLengthsHost.dataPointer<int32_t>();
-        int32_t* const attentionLengths = mAttentionSequenceLengthsHost.dataPointer<int32_t>();
-        int32_t* const queryOffsets = mQueryStartOffsetsHost.dataPointer<int32_t>();
-        queryOffsets[0] = 0;
-        for (int32_t b = 0; b < activeBatchSize; ++b)
-        {
-            queryLengths[b] = mNumWaypoints;
-            attentionLengths[b] = lengthsHost[b] + mNumWaypoints;
-            queryOffsets[b + 1] = queryOffsets[b] + mNumWaypoints;
-        }
-
-        CUDA_CHECK(cudaMemcpyAsync(mQueryLengthsDevice.rawPointer(), mQueryLengthsHost.rawPointer(),
-            static_cast<size_t>(activeBatchSize) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-        CUDA_CHECK(
-            cudaMemcpyAsync(mAttentionSequenceLengthsDevice.rawPointer(), mAttentionSequenceLengthsHost.rawPointer(),
-                static_cast<size_t>(activeBatchSize) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-        CUDA_CHECK(cudaMemcpyAsync(mQueryStartOffsetsDevice.rawPointer(), mQueryStartOffsetsHost.rawPointer(),
-            static_cast<size_t>(activeBatchSize + 1) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-
-        setEngineIOStatus
-            &= mContext->setTensorAddress(binding_names::kActionPageTable, mActionPageTable->kernelView().rawPointer());
-        setEngineIOStatus &= mContext->setTensorAddress(binding_names::kQueryLengths, mQueryLengthsDevice.rawPointer());
-        setEngineIOStatus &= mContext->setTensorAddress(
-            binding_names::kPastLengths, const_cast<void*>(batch.kvLengthsDevice.rawPointer()));
-        setEngineIOStatus &= mContext->setTensorAddress(
-            binding_names::kAttentionSequenceLengths, mAttentionSequenceLengthsDevice.rawPointer());
-        setEngineIOStatus
-            &= mContext->setTensorAddress(binding_names::kQueryStartOffsets, mQueryStartOffsetsDevice.rawPointer());
-        setEngineIOStatus &= mContext->setTensorAddress(
-            binding_names::kKVPageTable, const_cast<void*>(batch.pageTable.kernelView().rawPointer()));
-        setEngineIOStatus
-            &= mContext->setTensorAddress(binding_names::kContextMaskSelector, mContextMaskSelectorDevice.rawPointer());
-        setEngineIOStatus &= mContext->setTensorAddress(
-            binding_names::kExecutionPhaseMarker, mExecutionPhaseMarkerDevice.rawPointer());
-        setEngineIOStatus &= mContext->setTensorAddress(
-            binding_names::kContextSequenceCountCarrier, mContextSequenceCountCarrierDevice.rawPointer());
+        updatePagedMetadata(stream, activeBatchSize, lengthsHost);
     }
-    else
+    if (graphExec == nullptr)
     {
-        setEngineIOStatus &= mContext->setTensorAddress(
-            binding_names::kKVCacheStartIndex, const_cast<void*>(batch.kvLengthsDevice.rawPointer()));
-        setEngineIOStatus
-            &= mContext->setTensorAddress(binding_names::kActionAttentionPosId, mPositionIdsDevice.rawPointer());
-    }
-    setEngineIOStatus
-        &= mContext->setTensorAddress(binding_names::kNoiseTrajectory, mNoiseTrajectoryDevice.rawPointer());
-    setEngineIOStatus &= mContext->setTensorAddress(binding_names::kTimeStepsT0, mTimeStepsT0Device.rawPointer());
-    setEngineIOStatus &= mContext->setTensorAddress(binding_names::kTimeStepsT1, mTimeStepsT1Device.rawPointer());
-    setEngineIOStatus
-        &= mContext->setTensorAddress(binding_names::kDenoisedTrajectory, mDenoisedTrajectoryDevice.rawPointer());
-    setEngineIOStatus &= mContext->setTensorAddress(binding_names::kRopeCosSin, mRopeCosSinDevice.rawPointer());
-
-    if (mTensorParallelSize == 1)
-    {
-        for (int32_t i = 0; i < mConfig.numDecoderLayers; ++i)
-        {
-            rt::Tensor const& kvPool = kvcache.getCombinedKVCache(i);
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatKVCacheName(i, true).c_str(), const_cast<void*>(kvPool.rawPointer()));
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatKVCacheName(i, false).c_str(), mActionKVPools[i].rawPointer());
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatActionKVCacheName(i).c_str(), mActionKVPools[i].rawPointer());
-        }
-    }
-    else
-    {
-        for (int32_t i = 0; i < mConfig.numDecoderLayers; ++i)
-        {
-            rt::Tensor& kCacheBlock = mKCacheLayers[static_cast<size_t>(i)];
-            rt::Tensor& vCacheBlock = mVCacheLayers[static_cast<size_t>(i)];
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatKCacheName(i, true).c_str(), kCacheBlock.rawPointer());
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatVCacheName(i, true).c_str(), vCacheBlock.rawPointer());
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatKCacheName(i, false).c_str(), kCacheBlock.rawPointer());
-            setEngineIOStatus &= mContext->setTensorAddress(
-                binding_names::formatVCacheName(i, false).c_str(), vCacheBlock.rawPointer());
-        }
-    }
-
-    if (!setEngineIOStatus)
-    {
-        LOG_ERROR("Failed to bind action engine input tensors.");
-        throw std::runtime_error("Failed to bind input tensors.");
-    }
-
-    // Initialize time steps for denoising iterations
-    float* t0Host = static_cast<float*>(mTimeStepsT0Host.rawPointer());
-    float* t1Host = static_cast<float*>(mTimeStepsT1Host.rawPointer());
-    for (int32_t i = 0; i < kNumDenoiseSteps; ++i)
-    {
-        t0Host[i] = static_cast<float>(i) / kNumDenoiseSteps;
-        t1Host[i] = static_cast<float>(i + 1) / kNumDenoiseSteps;
+        bindDenoiseInputs(*mContext, kvcache, activeBatchSize,
+            mActionGraphEnabled ? mActionGraphKVLengths : batch.kvLengthsDevice,
+            mActionGraphEnabled ? mActionGraphPageTable : batch.pageTable.kernelView());
     }
 
     if (mTensorParallelSize > 1)
@@ -609,27 +864,16 @@ std::vector<std::vector<FutureTrajectoryPoint>> Alpamayo1ActionRunner::sampleTra
             cudaMemcpyHostToDevice, stream));
     }
 
-    // Run denoising iterations
-    for (int32_t i = 0; i < kNumDenoiseSteps; ++i)
     {
-        float* t0Ptr = static_cast<float*>(mTimeStepsT0Host.rawPointer()) + i;
-        float* t1Ptr = static_cast<float*>(mTimeStepsT1Host.rawPointer()) + i;
-
-        CUDA_CHECK(
-            cudaMemcpyAsync(mTimeStepsT0Device.rawPointer(), t0Ptr, sizeof(float), cudaMemcpyHostToDevice, stream));
-        CUDA_CHECK(
-            cudaMemcpyAsync(mTimeStepsT1Device.rawPointer(), t1Ptr, sizeof(float), cudaMemcpyHostToDevice, stream));
-
-        if (!mContext->enqueueV3(stream))
+        NVTX_SCOPED_RANGE(action_denoise, "ACTION_DENOISE", nvtx_colors::PURPLE);
+        if (graphExec != nullptr)
         {
-            LOG_ERROR("enqueueV3 failed at denoise step %d", i);
-            CUDA_CHECK(cudaStreamSynchronize(stream));
+            CUDA_CHECK(cudaGraphLaunch(graphExec, stream));
+        }
+        else if (!enqueueDenoiseLoop(*mContext, stream, activeBatchSize))
+        {
             return result;
         }
-
-        CUDA_CHECK(cudaMemcpyAsync(mNoiseTrajectoryDevice.rawPointer(), mDenoisedTrajectoryDevice.rawPointer(),
-            static_cast<size_t>(activeBatchSize) * static_cast<size_t>(mNumWaypoints) * 2ULL * sizeof(float),
-            cudaMemcpyDeviceToDevice, stream));
     }
 
     // Copy result back to host
@@ -804,6 +1048,16 @@ void Alpamayo1ActionRunner::allocateTensors(KVCacheManager::Config const& kvCach
     }
     rt::Coords noiseCoords({maxBatch, mNumWaypoints, 2});
 
+    if (mActionGraphEnabled)
+    {
+        mActionGraphKVLengths = rt::Tensor(
+            {maxBatch}, DeviceType::kGPU, DataType::kINT32, "Alpamayo1ActionRunner::mActionGraphKVLengths");
+        mActionGraphPageTable = rt::Tensor({maxBatch, 2, computeMaxPagesPerSeq(mMaxSequenceLength)}, DeviceType::kGPU,
+            DataType::kINT32, "Alpamayo1ActionRunner::mActionGraphPageTable");
+        mActionGraphKVAddresses.resize(static_cast<size_t>(mConfig.numDecoderLayers), nullptr);
+        mDenoiseGraphs.resize(static_cast<size_t>(maxBatch) + 1);
+    }
+
     mNoiseTrajectoryDevice = rt::Tensor(noiseCoords, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT,
         "Alpamayo1ActionRunner::mNoiseTrajectoryDevice");
     mNoiseTrajectoryHost = rt::Tensor(noiseCoords, rt::DeviceType::kCPU, trt_edgellm::DataType::kFLOAT,
@@ -822,6 +1076,12 @@ void Alpamayo1ActionRunner::allocateTensors(KVCacheManager::Config const& kvCach
         trt_edgellm::DataType::kFLOAT, "Alpamayo1ActionRunner::mTimeStepsT0Host");
     mTimeStepsT1Host = rt::Tensor(std::vector<int64_t>{kNumDenoiseSteps}, rt::DeviceType::kCPU,
         trt_edgellm::DataType::kFLOAT, "Alpamayo1ActionRunner::mTimeStepsT1Host");
+
+    for (int32_t step = 0; step < kNumDenoiseSteps; ++step)
+    {
+        mTimeStepsT0Host.dataPointer<float>()[step] = static_cast<float>(step) / kNumDenoiseSteps;
+        mTimeStepsT1Host.dataPointer<float>()[step] = static_cast<float>(step + 1) / kNumDenoiseSteps;
+    }
 
     if (mTensorParallelSize == 1)
     {

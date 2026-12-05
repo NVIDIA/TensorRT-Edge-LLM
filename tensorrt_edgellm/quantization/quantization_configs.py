@@ -234,6 +234,8 @@ def build_quant_config(
     fuse_gdn_qkvzba_scales: bool = False,
     exclude_action: bool = False,
     fp16_layer_index: Optional[int] = None,
+    *,
+    fp16_ple_projection: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a composite ModelOpt quantization config from method names.
 
@@ -265,6 +267,7 @@ def build_quant_config(
         exclude_action:        Keep VLA action-policy modules unquantized.
         fp16_layer_index:      Keep this decoder layer's ``o_proj`` and MLP
                                unquantized; ``None`` quantizes them.
+        fp16_ple_projection: Qualified name of the PLE projection to keep in FP16.
     """
     if quantization is None:
         disabled = ({
@@ -402,6 +405,10 @@ def build_quant_config(
             "enable": False,
         } for module in LAST_LAYER_PROJECTIONS
                     for quantizer in ("weight_quantizer", "input_quantizer")]
+
+    if quantization is not None and fp16_ple_projection is not None:
+        entries += _disable_entries(f"{fp16_ple_projection}.{kind}_quantizer"
+                                    for kind in ("weight", "input"))
 
     return cfg
 

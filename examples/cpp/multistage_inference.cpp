@@ -179,6 +179,8 @@ constexpr int32_t kAudioSampleRate = 16000;
 constexpr int32_t kRefAudioSampleRate = 24000;
 //! What the vocoder emits.
 constexpr double kAudioOutputSampleRate = 24000.0;
+//! Chunks an audio channel queues, and recycled PCM buffers it keeps, without allocating.
+constexpr size_t kAudioChannelDepth = 8;
 
 void usage(char const* program)
 {
@@ -194,7 +196,7 @@ void usage(char const* program)
               << "                      '{\"temperature\":0.7,\"talker_temperature\":0.9}'.\n"
               << "  --style <json>      Style this request supplies as 'request:style', e.g.\n"
               << "                      '{\"height\":768,\"width\":1344,\"num_frames\":124}'.\n"
-              << "  --input-file <json> Batch mode: an llm_inference / qwen3_tts_inference input file.\n"
+              << "  --input-file <json> Batch mode: a request file, in llm_inference's format or the TTS one.\n"
               << "  --output-file <json> Batch mode: predictions the accuracy harness reads.\n"
               << "  --output-audio-dir <d> Batch mode: writes audio_req<i>.wav and rvq_req<i>.safetensors into\n"
               << "                      this directory.\n"
@@ -390,7 +392,7 @@ bool parseArgs(Args& args, int argc, char* argv[])
             return false;
         case OptionId::kThinkerTalkerStreaming:
             std::cerr << "--" << options[static_cast<size_t>(index)].name
-                      << ": the talker starts once the backbone has finished its reply\n";
+                      << " does not apply; a graph built with --streaming streams speech\n";
             return false;
         case OptionId::kTensorParallel:
             std::cerr << "--" << options[static_cast<size_t>(index)].name
@@ -511,7 +513,7 @@ ms::MultiStageConfig loadGraph(Args const& args, bool reportCodes = false)
     for (auto& stage : config.stages)
     {
         auto& target = stage.config;
-        // llm_inference and qwen3_tts_inference hand one checkpoint to every engine they load.
+        // One checkpoint serves every engine the graph loads.
         auto const checkpoint = flags.checkpointDir.empty() ? std::string{} : absolute(flags.checkpointDir);
         if (stage.runner == kTalkerRunner)
         {
@@ -547,6 +549,11 @@ ms::MultiStageConfig loadGraph(Args const& args, bool reportCodes = false)
             if (args.wholeUtterance)
             {
                 target["whole_utterance"] = true;
+            }
+            // Either flag asks for the other binaries' windows, whose first is a whole chunk.
+            if (args.chunkFrames > 0 || args.wholeUtterance)
+            {
+                target.erase("first_chunk_frames");
             }
             continue;
         }
@@ -762,6 +769,28 @@ ms::PortBindings payloadFor(Args const& args, PayloadStorage& storage)
 }
 
 /*!
+ * @brief When a request's output reached its drains, in host ms from the start of its cohort's run.
+ *
+ * -1 where nothing arrived. The text drain writes only the token fields, the audio drain only the
+ * audio ones and the video drain only the video ones; all are read after the join.
+ */
+struct Arrivals
+{
+    double firstTokenMs{-1.0};
+    double lastTokenMs{-1.0};
+    double firstAudioMs{-1.0};
+    double lastAudioMs{-1.0};
+    //! Silence a player that starts on the first PCM chunk would have had to insert.
+    double stallMs{0.0};
+    double lastVideoMs{-1.0};
+};
+
+double msSince(std::chrono::steady_clock::time_point origin)
+{
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - origin).count();
+}
+
+/*!
  * @brief Drains one text terminal until its producer is done.
  *
  * The terminal condition is sampled BEFORE the pop: a producer that pushes its last chunk
@@ -769,7 +798,8 @@ ms::PortBindings payloadFor(Args const& args, PayloadStorage& storage)
  * observed as finished while its chunk is still queued, and that chunk would be lost.
  * `stopped` is set only after run() returned, so by then no producer can still push.
  */
-void drainText(StreamChannel& channel, std::atomic<bool> const& stopped, std::string& out, bool echo)
+void drainText(StreamChannel& channel, std::atomic<bool> const& stopped, std::string& out, bool echo,
+    std::chrono::steady_clock::time_point origin, Arrivals& arrivals)
 {
     while (true)
     {
@@ -777,6 +807,14 @@ void drainText(StreamChannel& channel, std::atomic<bool> const& stopped, std::st
         auto chunk = channel.waitPop(std::chrono::milliseconds{20});
         if (chunk.has_value())
         {
+            if (!chunk->tokenIds.empty())
+            {
+                arrivals.lastTokenMs = msSince(origin);
+                if (arrivals.firstTokenMs < 0.0)
+                {
+                    arrivals.firstTokenMs = arrivals.lastTokenMs;
+                }
+            }
             out += chunk->text;
             if (echo)
             {
@@ -792,24 +830,20 @@ void drainText(StreamChannel& channel, std::atomic<bool> const& stopped, std::st
 }
 
 //! Same sampling order as drainText, for the same reason. With no @p writer the samples are
-//! counted and dropped. A failed write sets @p writeFailed.
+//! counted and dropped. A failed write sets @p writeFailed. Each chunk's buffer goes back to the
+//! channel for the vocoder to fill again.
 void drainAudio(AudioStreamChannel& channel, std::atomic<bool> const& stopped, StreamingAudioWriter* writer,
     bool& writeFailed, int64_t& samples, int32_t& sampleRate, int32_t& numChannels,
-    std::chrono::steady_clock::time_point submitted, double& firstAudioMs)
+    std::chrono::steady_clock::time_point origin, Arrivals& arrivals)
 {
+    // When the audio received so far finishes playing.
+    double playedUntilMs = 0.0;
     while (true)
     {
         bool const terminal = channel.isFinished() || channel.isCancelled() || stopped.load(std::memory_order_acquire);
         auto chunk = channel.waitPop(std::chrono::milliseconds{20});
         if (chunk.has_value())
         {
-            // The first window with samples in it, not the first push: the terminal window
-            // is empty by construction and would report a latency that never happened.
-            if (firstAudioMs <= 0.0 && !chunk->pcm16.empty())
-            {
-                firstAudioMs
-                    = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - submitted).count();
-            }
             if (chunk->sampleRate > 0)
             {
                 sampleRate = chunk->sampleRate;
@@ -819,11 +853,33 @@ void drainAudio(AudioStreamChannel& channel, std::atomic<bool> const& stopped, S
                     writer->setFormat(sampleRate, numChannels);
                 }
             }
-            samples += static_cast<int64_t>(chunk->pcm16.size() / sizeof(int16_t) / std::max(numChannels, 1));
+            auto const chunkSamples
+                = static_cast<int64_t>(chunk->pcm16.size() / sizeof(int16_t) / std::max(numChannels, 1));
+            // Windows with samples in them only: the terminal window is empty by construction
+            // and would report a latency that never happened.
+            if (!chunk->pcm16.empty())
+            {
+                double const nowMs = msSince(origin);
+                if (arrivals.firstAudioMs < 0.0)
+                {
+                    arrivals.firstAudioMs = nowMs;
+                    playedUntilMs = nowMs;
+                }
+                else if (nowMs > playedUntilMs)
+                {
+                    arrivals.stallMs += nowMs - playedUntilMs;
+                    playedUntilMs = nowMs;
+                }
+                playedUntilMs += static_cast<double>(chunkSamples) * 1000.0
+                    / (sampleRate > 0 ? static_cast<double>(sampleRate) : kAudioOutputSampleRate);
+                arrivals.lastAudioMs = nowMs;
+            }
+            samples += chunkSamples;
             if (writer != nullptr && !writer->appendPcm16(chunk->pcm16))
             {
                 writeFailed = true;
             }
+            channel.recycle(std::move(chunk->pcm16));
             continue;
         }
         if (terminal)
@@ -854,7 +910,7 @@ struct VideoResult
  * Samples the terminal condition before the pop, as drainText() does.
  */
 void drainVideo(VideoStreamChannel& channel, std::atomic<bool> const& stopped, std::ofstream* file, bool& writeFailed,
-    VideoResult& video)
+    VideoResult& video, std::chrono::steady_clock::time_point origin, Arrivals& arrivals)
 {
     while (true)
     {
@@ -862,6 +918,11 @@ void drainVideo(VideoStreamChannel& channel, std::atomic<bool> const& stopped, s
         auto chunk = channel.waitPop(std::chrono::milliseconds{20});
         if (chunk.has_value())
         {
+            // Chunks with frames in them only, for the reason drainAudio() skips empty windows.
+            if (!chunk->rgb8.empty())
+            {
+                arrivals.lastVideoMs = msSince(origin);
+            }
             video.frames += chunk->numFrames;
             video.height = chunk->height;
             video.width = chunk->width;
@@ -941,7 +1002,7 @@ struct RequestResult
     int64_t samples{0}; //!< Per channel.
     int32_t sampleRate{0};
     int32_t numChannels{1};
-    double firstAudioMs{0.0};
+    Arrivals arrivals;
     VideoResult video;
     bool ok{false};
     //! Refused at admission while another member already held a seat: the request may simply
@@ -954,20 +1015,28 @@ struct RequestResult
     std::vector<std::string> finishReasons;
 };
 
+//! One audio channel per cohort position, kept from cohort to cohort with the PCM buffers its consumer recycled.
+using AudioChannels = std::vector<std::unique_ptr<AudioStreamChannel>>;
+
 /*!
  * @brief Drive one cohort to completion on an already-loaded runtime.
  *
  * A member that cannot be seated, or whose media does not decode, is left out and the rest run.
- * Channels and WAV writers are per member: a StreamChannel serves one live request at a time.
- * A request that did not succeed leaves no WAV behind.
+ * Text and video channels, WAV writers and video files are per member: a StreamChannel serves one live
+ * request at a time. A member's audio channel is the one at its position in @p audioChannels, rearmed
+ * for the request. A request that did not succeed leaves no WAV or video file behind.
  */
-std::vector<RequestResult> runCohort(ms::MultiStageRuntime& runtime, std::vector<CohortMember> const& members)
+std::vector<RequestResult> runCohort(
+    ms::MultiStageRuntime& runtime, std::vector<CohortMember> const& members, AudioChannels& audioChannels)
 {
     auto const cohort = members.size();
     std::vector<RequestResult> results(cohort);
 
     std::vector<std::shared_ptr<StreamChannel>> textChannels(cohort);
-    std::vector<std::unique_ptr<AudioStreamChannel>> audioChannels(cohort);
+    if (audioChannels.size() < cohort)
+    {
+        audioChannels.resize(cohort);
+    }
     std::vector<StreamingAudioWriter> audioWriters(cohort);
     std::vector<char> audioWriteFailed(cohort, 0);
     std::vector<std::unique_ptr<VideoStreamChannel>> videoChannels(cohort);
@@ -1004,7 +1073,14 @@ std::vector<RequestResult> runCohort(ms::MultiStageRuntime& runtime, std::vector
                 result.error = "cannot open '" + entry.wavPath + "' for writing";
                 continue;
             }
-            audioChannels[member] = std::make_unique<AudioStreamChannel>();
+            if (audioChannels[member] == nullptr)
+            {
+                audioChannels[member] = std::make_unique<AudioStreamChannel>(kAudioChannelDepth);
+            }
+            else
+            {
+                audioChannels[member]->rearm();
+            }
         }
         if (entry.video)
         {
@@ -1023,7 +1099,7 @@ std::vector<RequestResult> runCohort(ms::MultiStageRuntime& runtime, std::vector
 
         ms::Sinks sinks;
         sinks.text = textChannels[member];
-        sinks.audio = audioChannels[member].get();
+        sinks.audio = entry.audio ? audioChannels[member].get() : nullptr;
         sinks.video = videoChannels[member].get();
 
         storage.emplace_back();
@@ -1062,15 +1138,17 @@ std::vector<RequestResult> runCohort(ms::MultiStageRuntime& runtime, std::vector
         auto const started = std::chrono::steady_clock::now();
         for (auto const member : seated)
         {
-            drains.add(std::thread(
-                [&, member] { drainText(*textChannels[member], drains.stopFlag(), results[member].text, echoText); }));
-            if (audioChannels[member] != nullptr)
+            drains.add(std::thread([&, member] {
+                drainText(*textChannels[member], drains.stopFlag(), results[member].text, echoText, started,
+                    results[member].arrivals);
+            }));
+            if (members[member].audio)
             {
                 auto* writer = members[member].wavPath.empty() ? nullptr : &audioWriters[member];
                 drains.add(std::thread([&, member, writer] {
                     bool failed = false;
                     drainAudio(*audioChannels[member], drains.stopFlag(), writer, failed, results[member].samples,
-                        results[member].sampleRate, results[member].numChannels, started, results[member].firstAudioMs);
+                        results[member].sampleRate, results[member].numChannels, started, results[member].arrivals);
                     audioWriteFailed[member] = failed ? 1 : 0;
                 }));
             }
@@ -1079,7 +1157,8 @@ std::vector<RequestResult> runCohort(ms::MultiStageRuntime& runtime, std::vector
                 auto* file = members[member].videoPath.empty() ? nullptr : &videoFiles[member];
                 drains.add(std::thread([&, member, file] {
                     bool failed = false;
-                    drainVideo(*videoChannels[member], drains.stopFlag(), file, failed, results[member].video);
+                    drainVideo(*videoChannels[member], drains.stopFlag(), file, failed, results[member].video, started,
+                        results[member].arrivals);
                     videoWriteFailed[member] = failed ? 1 : 0;
                 }));
             }
@@ -1124,9 +1203,9 @@ std::vector<RequestResult> runCohort(ms::MultiStageRuntime& runtime, std::vector
     return results;
 }
 
-RequestResult runRequest(ms::MultiStageRuntime& runtime, CohortMember const& member)
+RequestResult runRequest(ms::MultiStageRuntime& runtime, CohortMember const& member, AudioChannels& audioChannels)
 {
-    return runCohort(runtime, {member}).front();
+    return runCohort(runtime, {member}, audioChannels).front();
 }
 
 //! What request files may set for the runners this binary links.
@@ -1289,9 +1368,11 @@ bool attachesVideo(ms::MultiStageConfig const& config, bool requested, bool& att
 
 //! llm_inference request-file keys only its own parser reads. A request passed field by field
 //! would drop them, so a file that sets one is refused on that path.
-constexpr std::array<char const*, 13> kParserOnlyKeys = {"sampling_seed", "spec_proposal_sampling", "logit_bias",
-    "guided_decoding", "num_logprobs", "available_lora_weights", "lora_name", "context_cache_lookup_policy",
-    "context_cache_commit_policy", "disable_spec_decode", "stop", "diffusion_config", "diffusion_max_denoising_steps"};
+//! `repetition_penalty` is absent: it is the talker's sampling key.
+constexpr std::array<char const*, 15> kParserOnlyKeys = {"sampling_seed", "spec_proposal_sampling", "logit_bias",
+    "presence_penalty", "frequency_penalty", "guided_decoding", "num_logprobs", "available_lora_weights", "lora_name",
+    "context_cache_lookup_policy", "context_cache_commit_policy", "disable_spec_decode", "stop", "diffusion_config",
+    "diffusion_max_denoising_steps"};
 
 //! The first parser-only key in @p document or @p requests and where it sits; empty when none.
 std::string parserOnlyKey(nlohmann::json const& document, nlohmann::json const& requests)
@@ -1367,7 +1448,7 @@ private:
     cudaStream_t mStream{nullptr};
 };
 
-//! qwen3_tts_inference's RVQ dump: one int32 [frames, codes per frame] tensor named rvq_codes.
+//! The RVQ dump: one int32 [frames, codes per frame] tensor named rvq_codes.
 bool writeRvqCodes(std::filesystem::path const& path, nlohmann::json const& frames, cudaStream_t stream)
 {
     auto const numFrames = static_cast<int64_t>(frames.size());
@@ -1448,6 +1529,12 @@ int runBatch(Args const& args)
             target.temperature = sampling.value("temperature", target.temperature);
             target.topP = sampling.value("top_p", target.topP);
             target.topK = sampling.value("top_k", target.topK);
+            // In a multistage request file `repetition_penalty` is the talker's sampling key, so the thinker keeps
+            // the default whatever the parser read for it.
+            for (auto& item : target.requests)
+            {
+                item.repetitionPenalty = 1.0F;
+            }
             if (args.maxGenerateLength < 0)
             {
                 target.maxGenerateLength = sampling.value("max_generate_length", target.maxGenerateLength);
@@ -1480,7 +1567,9 @@ int runBatch(Args const& args)
         }
     }
 
+    // Declared before the runtime so they outlive every stage that borrowed them.
     SharedResources shared;
+    AudioChannels audioChannels;
     ms::MultiStageRuntime runtime;
     runtime.load(std::move(graph), args.configDir, shared);
 
@@ -1529,7 +1618,7 @@ int runBatch(Args const& args)
 
     for (int32_t run = 0; run < args.warmup && !requests.empty(); ++run)
     {
-        auto const discarded = runRequest(runtime, memberFor(0, /*keepAudio=*/false));
+        auto const discarded = runRequest(runtime, memberFor(0, /*keepAudio=*/false), audioChannels);
         if (!discarded.ok)
         {
             std::cerr << "warmup run " << run << " failed: " << discarded.error << "\n";
@@ -1543,8 +1632,8 @@ int runBatch(Args const& args)
         memoryMonitor.start();
     }
 
-    // llm_inference's per-response fields, from the backbone's report, and qwen3_tts_inference's
-    // audio fields. A talker reports its codes only for the RVQ dump, so they leave the report here.
+    // llm_inference's per-response fields, from the backbone's report, and the audio fields the
+    // TTS scorers read. A talker reports its codes only for the RVQ dump, so they leave the report here.
     auto const respond = [&](size_t index, RequestResult& result) {
         nlohmann::json response{{"request_idx", index}, {"batch_idx", 0}, {"output_text", kFailedOutputText}};
         if (!result.ok)
@@ -1616,9 +1705,19 @@ int runBatch(Args const& args)
             response["audio_sample_rate"] = static_cast<int32_t>(sampleRate);
             response["audio_channels"] = result.numChannels;
             response["audio_duration_ms"] = static_cast<int64_t>(1000.0 * result.samples / sampleRate);
-            // Host wall clock from run() to the first non-empty PCM chunk received, not the
-            // CUDA-event latency llm_inference reports under the same name in its profile.
-            response["time_to_first_playable_audio_ms"] = result.firstAudioMs;
+        }
+        // Host wall clock from the cohort's run(), not the CUDA-event latencies llm_inference
+        // reports under these names in its profile.
+        auto const& arrivals = result.arrivals;
+        auto const arrived = [](double ms) { return ms < 0.0 ? nlohmann::json(nullptr) : nlohmann::json(ms); };
+        response["time_to_first_token_ms"] = arrived(arrivals.firstTokenMs);
+        response["end_to_end_ms"]
+            = arrived(std::max({arrivals.lastTokenMs, arrivals.lastAudioMs, arrivals.lastVideoMs}));
+        if (attachAudio)
+        {
+            response["time_to_first_playable_audio_ms"] = arrived(arrivals.firstAudioMs);
+            response["audio_stall_ms"]
+                = arrivals.firstAudioMs < 0.0 ? nlohmann::json(nullptr) : nlohmann::json(arrivals.stallMs);
         }
         if (result.ok && attachVideo)
         {
@@ -1638,7 +1737,7 @@ int runBatch(Args const& args)
     std::vector<nlohmann::json> responses(requests.size());
     size_t failures = 0;
     int64_t generatedTokens = 0;
-    // qwen3_tts_inference's talker summary: batched runs, utterances and codec frames.
+    // The talker summary: batched runs, utterances and codec frames.
     int64_t talkerRuns = 0;
     int64_t talkerOutputs = 0;
     int64_t talkerFrames = 0;
@@ -1659,7 +1758,7 @@ int runBatch(Args const& args)
             members.push_back(memberFor(indices.back(), /*keepAudio=*/true));
         }
 
-        auto results = runCohort(runtime, members);
+        auto results = runCohort(runtime, members, audioChannels);
         // A member refused behind a seated one leads a later cohort instead, in file order.
         std::vector<size_t> deferred;
         bool talkerRan = false;
@@ -1678,8 +1777,10 @@ int runBatch(Args const& args)
                 ++failures;
                 std::cerr << "request " << index << " failed: " << result.error << "\n";
             }
+            auto const& arrivals = result.arrivals;
             std::cout << "request " << index << ": " << result.text.size() << " bytes, " << result.samples
-                      << " samples, ttfa " << std::fixed << std::setprecision(1) << result.firstAudioMs << " ms\n";
+                      << " samples, ttft " << std::fixed << std::setprecision(1) << arrivals.firstTokenMs
+                      << " ms, ttfa " << arrivals.firstAudioMs << " ms\n";
             for (auto const& stage : result.stages)
             {
                 generatedTokens += stage.value("generated_tokens", int64_t{0});
@@ -1782,8 +1883,9 @@ int runBatch(Args const& args)
 
 int runOnce(Args const& args)
 {
-    // Declared before the runtime so it outlives every stage that borrowed it.
+    // Declared before the runtime so they outlive every stage that borrowed them.
     SharedResources shared;
+    AudioChannels audioChannels;
     ms::MultiStageRuntime runtime;
     runtime.load(loadGraph(args), args.configDir, shared);
 
@@ -1796,7 +1898,7 @@ int runOnce(Args const& args)
     {
         return 1;
     }
-    auto const result = runRequest(runtime, member);
+    auto const result = runRequest(runtime, member, audioChannels);
 
     std::cout << "\nrequest (" << runtime.config().label << ")\n";
     if (hasTerminal(runtime.config(), ms::PortKind::kText))
@@ -1813,9 +1915,9 @@ int runOnce(Args const& args)
             std::cout << " -> " << args.outAudioPath;
         }
         std::cout << "\n";
-        if (result.firstAudioMs > 0.0)
+        if (result.arrivals.firstAudioMs >= 0.0)
         {
-            std::cout << "  time to first audio: " << result.firstAudioMs << " ms\n";
+            std::cout << "  time to first audio: " << result.arrivals.firstAudioMs << " ms\n";
         }
     }
     if (member.video)

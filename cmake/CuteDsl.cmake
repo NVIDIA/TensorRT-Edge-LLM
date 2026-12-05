@@ -119,7 +119,13 @@ function(_cute_dsl_artifact_root OUT_VAR ARCH)
   # COFF and ELF artifacts with the same architecture/tag are incompatible. Keep
   # them separate so Windows and Linux builds can share one checkout.
   if(WIN32)
-    set(_root "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/windows/${ARCH}")
+    if(IS_TRT_RTX AND "${ARCH}" STREQUAL "aarch64")
+      set(_root
+          "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/rtx/windows/${ARCH}")
+    else()
+      set(_root
+          "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/windows/${ARCH}")
+    endif()
   else()
     set(_root "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/${ARCH}")
   endif()
@@ -255,7 +261,8 @@ function(cute_dsl_setup)
   endif()
 
   # Detect host/target CPU architecture.
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _system_processor)
+  if(_system_processor MATCHES "aarch64|arm64")
     set(_arch "aarch64")
   else()
     set(_arch "x86_64")
@@ -290,8 +297,18 @@ function(cute_dsl_setup)
   set(_inc_dir "${_artifact_dir}/include")
   set(_metadata "${_artifact_dir}/metadata.json")
   set(_prebuilt_dir "${CMAKE_SOURCE_DIR}/kernelSrcs/cuteDSLPrebuilt")
+  set(_generator_prefix "")
+  set(_generator_output_arg "")
   if(WIN32)
-    set(_prebuilt_platform "windows_")
+    if(IS_TRT_RTX AND _arch STREQUAL "aarch64")
+      set(_prebuilt_platform "windows_rtx_")
+      set(_generator_prefix "cmake -E env CUTE_DSL_VERSION=4.9.0.dev1 ")
+      set(_generator_output_arg
+          " --output_dir \"${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/rtx\""
+      )
+    else()
+      set(_prebuilt_platform "windows_")
+    endif()
   else()
     set(_prebuilt_platform "")
   endif()
@@ -332,9 +349,9 @@ function(cute_dsl_setup)
         "Expected prebuilt tarball:\n"
         "  ${_prebuilt_dir}/cutedsl_${_prebuilt_platform}${_arch}_${_artifact_tag}_cuda${_cute_dsl_cuda_major}.tar.gz\n"
         "Provide the matching tarball above, or generate every kernel with:\n"
-        "  python kernelSrcs/build_cutedsl.py --kernels ALL --gpu_arch ${_artifact_gpu_arch_arg} --arch ${_arch}\n"
+        "  ${_generator_prefix}python kernelSrcs/build_cutedsl.py --kernels ALL --gpu_arch ${_artifact_gpu_arch_arg} --arch ${_arch}${_generator_output_arg}\n"
         "Artifacts are generated locally under:\n"
-        "  cpp/kernels/cuteDSLArtifact/<arch>/<artifact_tag>/")
+        "  ${_artifact_dir}/")
   endif()
   set_property(GLOBAL PROPERTY EDGELLM_CUTE_DSL_STATIC_LIBRARY "${_static_lib}")
   if(NOT TARGET edgellmCuteDsl)
@@ -522,6 +539,14 @@ function(cute_dsl_setup)
     endforeach()
   endif()
 
+  if("nvfp4_moe" IN_LIST _active_groups
+     AND NOT "nvfp4_moe_sm110_fc2_n128_partials_fp16" IN_LIST _variants)
+    message(
+      FATAL_ERROR
+        "NVFP4 MoE requires routed-partial FC2 artifacts. Regenerate nvfp4_moe with kernelSrcs/build_cutedsl.py."
+    )
+  endif()
+
   # The MoE, LayerNorm, and RMSNorm runners need the artifact SM metadata for
   # their availability guards. A combined artifact dispatches among all listed
   # SMs.
@@ -529,7 +554,8 @@ function(cute_dsl_setup)
      OR "w2a16_moe" IN_LIST _active_groups
      OR "lora" IN_LIST _active_groups
      OR "layernorm" IN_LIST _active_groups
-     OR "rmsnorm" IN_LIST _active_groups)
+     OR "rmsnorm" IN_LIST _active_groups
+     OR "ssd" IN_LIST _active_groups)
     list(LENGTH _meta_gpu_archs _meta_gpu_arch_count)
     if(_meta_gpu_arch_count GREATER 1)
       set(_cute_dsl_multi_arch TRUE)
@@ -596,6 +622,41 @@ function(cute_dsl_setup)
     )
   endif()
 
+  set(_ssd_packed_found TRUE)
+  set(_ssd_packed_no_softplus_found TRUE)
+  foreach(_ssd_dim 64 80 128)
+    foreach(_ssd_state 64 128)
+      if(NOT "ssd_prefill_packed_d${_ssd_dim}_n${_ssd_state}" IN_LIST _variants)
+        set(_ssd_packed_found FALSE)
+      endif()
+      if(NOT "ssd_prefill_packed_d${_ssd_dim}_n${_ssd_state}_no_softplus"
+         IN_LIST _variants)
+        set(_ssd_packed_no_softplus_found FALSE)
+      endif()
+    endforeach()
+  endforeach()
+  if(_ssd_packed_found AND "ssd" IN_LIST _active_groups)
+    foreach(_tgt ${ARG_TARGETS} ${ARG_LINK_TARGETS})
+      target_compile_definitions(${_tgt} PRIVATE "CUTE_DSL_SSD_PACKED_ENABLED")
+    endforeach()
+    message(
+      STATUS
+        "CuTe DSL: packed five-kernel SSD — CUTE_DSL_SSD_PACKED_ENABLED set")
+  endif()
+
+  if(_ssd_packed_found
+     AND _ssd_packed_no_softplus_found
+     AND "ssd" IN_LIST _active_groups)
+    foreach(_tgt ${ARG_TARGETS} ${ARG_LINK_TARGETS})
+      target_compile_definitions(
+        ${_tgt} PRIVATE "CUTE_DSL_SSD_PACKED_NO_SOFTPLUS_ENABLED")
+    endforeach()
+    message(
+      STATUS
+        "CuTe DSL: packed raw-dt SSD — CUTE_DSL_SSD_PACKED_NO_SOFTPLUS_ENABLED set"
+    )
+  endif()
+
   set(_ssd_sm12x_found TRUE)
   foreach(_ssd_sm12x_dim 64 80 128)
     foreach(_ssd_sm12x_state 64 128)
@@ -609,6 +670,29 @@ function(cute_dsl_setup)
     foreach(_tgt ${ARG_TARGETS} ${ARG_LINK_TARGETS})
       target_compile_definitions(${_tgt} PRIVATE "CUTE_DSL_SSD_SM12X_ENABLED")
     endforeach()
+  endif()
+
+  set(_ssd_sm12x_no_softplus_found TRUE)
+  foreach(_ssd_sm12x_dim 64 80 128)
+    foreach(_ssd_sm12x_state 64 128)
+      if(NOT
+         "ssd_prefill_sm12x_d${_ssd_sm12x_dim}_n${_ssd_sm12x_state}_no_softplus"
+         IN_LIST _variants)
+        set(_ssd_sm12x_no_softplus_found FALSE)
+      endif()
+    endforeach()
+  endforeach()
+  if(_ssd_sm12x_found
+     AND _ssd_sm12x_no_softplus_found
+     AND "ssd" IN_LIST _active_groups)
+    foreach(_tgt ${ARG_TARGETS} ${ARG_LINK_TARGETS})
+      target_compile_definitions(
+        ${_tgt} PRIVATE "CUTE_DSL_SSD_SM12X_NO_SOFTPLUS_ENABLED")
+    endforeach()
+    message(
+      STATUS
+        "CuTe DSL: SM12x raw-dt SSD — CUTE_DSL_SSD_SM12X_NO_SOFTPLUS_ENABLED set"
+    )
   endif()
 
   # The Blackwell SSD runner references the full variant set under one define.
@@ -637,6 +721,35 @@ function(cute_dsl_setup)
       STATUS
         "CuTe DSL: Blackwell SSD prefill variant(s) found — CUTE_DSL_SSD_BLACKWELL_ENABLED set"
     )
+  endif()
+
+  if("w2a16_gemm" IN_LIST _active_groups)
+    # The runner is compiled for the kernel families of the artifact: Blackwell
+    # (sm_100/103/110, CUDA 13) and Blackwell GeForce (sm_120/121). A multi-SM
+    # artifact dispatches by the running device.
+    set(_w2a16_gemm_families)
+    foreach(_gpu_arch IN LISTS _meta_gpu_archs)
+      if(_gpu_arch MATCHES "^sm_(100|103|110)$")
+        list(APPEND _w2a16_gemm_families "CUTE_DSL_W2A16_GEMM_BLACKWELL=1")
+      elseif(_gpu_arch MATCHES "^sm_(120|121)$")
+        list(APPEND _w2a16_gemm_families
+             "CUTE_DSL_W2A16_GEMM_BLACKWELL_GEFORCE=1")
+      else()
+        message(
+          FATAL_ERROR
+            "W2A16 GEMM supports sm_100/103/110 (CUDA 13) and sm_120/121 artifacts; got '${_gpu_arch}'."
+        )
+      endif()
+    endforeach()
+    if(NOT _w2a16_gemm_families)
+      message(
+        FATAL_ERROR
+          "W2A16 GEMM requires at least one target SM in the artifact.")
+    endif()
+    list(REMOVE_DUPLICATES _w2a16_gemm_families)
+    foreach(_tgt ${ARG_TARGETS} ${ARG_LINK_TARGETS})
+      target_compile_definitions(${_tgt} PRIVATE ${_w2a16_gemm_families})
+    endforeach()
   endif()
 
   if("w2a16_moe" IN_LIST _active_groups)
@@ -719,7 +832,7 @@ function(cute_dsl_setup)
     endforeach()
   endif()
 
-  foreach(_group f16_moe rmsnorm layernorm)
+  foreach(_group f16_moe rmsnorm layernorm ssd)
     if(NOT "${_group}" IN_LIST _active_groups)
       continue()
     endif()
@@ -736,6 +849,9 @@ function(cute_dsl_setup)
       if(_group STREQUAL "f16_moe")
         list(FILTER _artifact_sms INCLUDE REGEX
              "^(80|86|87|89|100|101|103|110|120|121)$")
+      elseif(_group STREQUAL "ssd")
+        list(FILTER _artifact_sms INCLUDE REGEX
+             "^(80|86|87|89|90|100|101|103|110|120|121)$")
       else()
         list(FILTER _artifact_sms INCLUDE REGEX
              "^(80|86|87|90|100|101|103|110|120|121)$")

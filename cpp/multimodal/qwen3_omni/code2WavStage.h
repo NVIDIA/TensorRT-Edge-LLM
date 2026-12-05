@@ -46,6 +46,9 @@ namespace qwen3_omni
  * Config keys:
  *   chunk_frames   codec frames published per step; defaults to 25 and may not exceed the engine's
  *                  opt_code_len. Together with the vocoder's left context it must fit max_code_len.
+ *   first_chunk_frames  frames in the first window, at most chunk_frames, which it defaults to. The
+ *                  second window then ends on the chunk_frames grid, so every later window matches
+ *                  the one a single chunk size would have vocoded.
  *   stream_depth   PCM slots per member behind the `audio` port; at least 2, and at least as many
  *                  windows as a reader of that port holds at once
  *   checkpoint     optional, checkpoint-backed engine weights
@@ -81,6 +84,8 @@ private:
         int32_t totalFrames{0};
         int32_t cursor{0};
         int32_t slot{0};
+        //! finish() has ended this member's stream; a second end would reach its listener as another final chunk.
+        bool finished{false};
     };
 
     Row& rowFor(multiStage::StageExecContext const& ctx);
@@ -90,6 +95,8 @@ private:
     void bindWindow(multiStage::StageExecContext& ctx, int32_t slot, int64_t samples, int32_t frames, bool complete);
     //! Vocode this member's next window and publish it. False on engine failure.
     bool vocodeNextWindow(multiStage::StageExecContext& ctx, bool complete);
+    //! Where the window starting at @p cursor ends when the stream has frames to fill it.
+    int32_t windowEnd(int32_t cursor) const noexcept;
     //! Convert one window to little-endian int16 and hand it to the caller's channel.
     //! A no-op when no audio sink is attached, which is how a text-only request pays nothing.
     void emitAudio(
@@ -103,6 +110,7 @@ private:
     std::unique_ptr<Code2WavRunner> mVocoder;
 
     int32_t mChunkFrames{0};
+    int32_t mFirstChunkFrames{0};
     int32_t mLeftContext{0};
     int32_t mStreamDepth{4};
     int32_t mUpsampleRate{0};
@@ -118,6 +126,8 @@ private:
     rt::Tensor mWindowPcm;                        //!< [spanFrames * upsampleRate] samples, host, claimed once.
     std::vector<std::vector<int32_t>> mCodeLanes; //!< [numQuantizers][spanFrames], host, capacity claimed once.
     std::vector<Row> mRows;
+    //! The audio port value by batch slot, updated in place so a rebind per window allocates nothing.
+    std::vector<multiStage::PortValue> mWindowValues;
 };
 
 std::unique_ptr<multiStage::IStage> createCode2WavStage(multiStage::StageInitContext const& init);

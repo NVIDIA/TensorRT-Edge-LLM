@@ -209,6 +209,7 @@ Json makeDFlashDraftConfig(int32_t maxSpecDraftTokens, int32_t maxBatchSize = 2)
     Json config = makeDraftConfig(/*maxVerify=*/0, maxSpecDraftTokens, maxBatchSize);
     config["spec_decode_type"] = "dflash";
     config["engine_role"] = "draft";
+    config["base_model_hidden_size"] = config["hidden_size"].get<int32_t>() * 2;
     config["dflash_config"]
         = Json{{"block_size", 16}, {"mask_token_id", 248070}, {"target_layer_ids", Json::array({1, 8})}};
     return config;
@@ -446,7 +447,9 @@ TEST_F(DeploymentConfigTest, VanillaBundle)
     EXPECT_FALSE(bundle.specConfig.has_value());
 }
 
-TEST_F(DeploymentConfigTest, BoundedSwaSelectionFallsBackForUnsupportedRuntimeModes)
+// Given bounded-capable FP16/FP8 layers, when selecting storage, then speculation does not disable it while context
+// reuse selects full storage.
+TEST_F(DeploymentConfigTest, BoundedSwaSelectionUsesCapabilitiesAndPoolSizes)
 {
     DeploymentConfig deployment;
     deployment.base.maxKVCacheCapacity = 256;
@@ -467,7 +470,95 @@ TEST_F(DeploymentConfigTest, BoundedSwaSelectionFallsBackForUnsupportedRuntimeMo
     deployment.base.kvCacheDtype = trt_edgellm::DataType::kHALF;
     deployment.base.specDecodeType = SpecDecodeMode::kEAGLE;
     deployment.selectSwaKVCacheMode(/*contextReuseEnabled=*/false);
+    EXPECT_TRUE(deployment.base.usesBoundedSwaKVCache());
+
+    deployment.base.numSwaPages = deployment.base.kvPoolPages;
+    deployment.selectSwaKVCacheMode(/*contextReuseEnabled=*/false);
     EXPECT_FALSE(deployment.base.usesBoundedSwaKVCache());
+}
+
+// Given a bounded-capable base whose pool exceeds its SWA window, paired with a DFlash or EAGLE draft that owns its KV
+// cache, or with a Gemma4 MTP draft that reads the target's
+// When selecting blocking storage
+// Then only the shared-KV pairing bounds the base, because the runtime's bounded SWA paging drives a single cache.
+TEST_F(DeploymentConfigTest, BoundedSwaRequiresTheDraftToShareTheTargetKVCache)
+{
+    constexpr int32_t kMaxKVCacheCapacity{2048};
+    constexpr int32_t kFullPoolPages{32};
+    constexpr int32_t kSwaWindowPages{18};
+    constexpr int32_t kNumKVHeads{2};
+    constexpr int32_t kHeadDim{64};
+    constexpr int32_t kSwaLayerCapacity{128};
+    static_assert(kSwaWindowPages < kFullPoolPages);
+    for (auto const mode : {SpecDecodeMode::kDFlash, SpecDecodeMode::kEAGLE, SpecDecodeMode::kGemma4MTP})
+    {
+        SCOPED_TRACE(::testing::Message() << "mode=" << static_cast<int>(mode));
+        DeploymentConfig deployment;
+        deployment.base.maxKVCacheCapacity = kMaxKVCacheCapacity;
+        deployment.base.kvPoolPages = kFullPoolPages;
+        deployment.base.numSwaPages = kSwaWindowPages;
+        deployment.base.specDecodeType = mode;
+        deployment.base.kvLayerConfigs = {{kNumKVHeads, kHeadDim, kSwaLayerCapacity}};
+        deployment.specConfig.emplace();
+        deployment.draft = deployment.base;
+        deployment.draft->sharesTargetKV = mode == SpecDecodeMode::kGemma4MTP;
+        deployment.draft->hasOwnKVCache = !deployment.draft->sharesTargetKV;
+
+        deployment.selectSwaKVCacheMode(/*contextReuseEnabled=*/false);
+
+        EXPECT_EQ(deployment.base.usesBoundedSwaKVCache(), deployment.draft->sharesTargetKV);
+        EXPECT_EQ(deployment.draft->usesBoundedSwaKVCache(), deployment.draft->sharesTargetKV);
+    }
+}
+
+// Given bounded-capable FP16/FP8 deployments with vanilla, independent-draft or shared-draft decoding
+// When selecting blocking or live-session storage, with context reuse enabled or disabled
+// Then sessions, context reuse and independent drafts use full pools, blocking without reuse retains bounded pools
+//      otherwise, and the SWA window and shared ownership are preserved.
+TEST_F(DeploymentConfigTest, SessionStoragePreservesSwaSemanticsAndDraftOwnership)
+{
+    for (auto const dtype : {DataType::kHALF, DataType::kFP8})
+    {
+        for (auto const mode : {SpecDecodeMode::kNONE, SpecDecodeMode::kEAGLE, SpecDecodeMode::kGemma4MTP})
+        {
+            for (bool const reuse : {false, true})
+            {
+                DeploymentConfig deployment;
+                deployment.base.maxKVCacheCapacity = 2048;
+                deployment.base.kvPoolPages = 32;
+                deployment.base.numSwaPages = 18;
+                deployment.base.kvCacheDtype = dtype;
+                deployment.base.specDecodeType = mode;
+                deployment.base.kvLayerConfigs = {{2, 64, 128}};
+                if (mode != SpecDecodeMode::kNONE)
+                {
+                    deployment.specConfig.emplace();
+                    deployment.draft = deployment.base;
+                    deployment.draft->sharesTargetKV = mode == SpecDecodeMode::kGemma4MTP;
+                    if (!deployment.draft->sharesTargetKV)
+                    {
+                        deployment.draft->kvLayerConfigs.front().kvCacheCapacity = 0;
+                    }
+                }
+                bool const independentDraft = deployment.draft.has_value() && !deployment.draft->sharesTargetKV;
+                for (bool const session : {true, false})
+                {
+                    SCOPED_TRACE(::testing::Message()
+                        << "dtype=" << static_cast<int>(dtype) << " mode=" << static_cast<int>(mode)
+                        << " reuse=" << reuse << " session=" << session);
+                    deployment.selectSwaKVCacheMode(reuse, session);
+                    EXPECT_EQ(deployment.base.getKVPoolPagesForLayer(deployment.base.kvLayerConfigs.front()),
+                        session || reuse || independentDraft ? 32 : 18);
+                    EXPECT_EQ(deployment.base.kvLayerConfigs.front().kvCacheCapacity, 128);
+                    if (deployment.draft)
+                    {
+                        EXPECT_EQ(deployment.draft->getKVPoolPagesForLayer(deployment.draft->kvLayerConfigs.front()),
+                            session || reuse || !deployment.draft->sharesTargetKV ? 32 : 18);
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Given a vanilla FP16 deployment whose bounded SWA page budget is smaller than its full page budget,
@@ -1673,7 +1764,7 @@ TEST_F(DeploymentConfigTest, DFlashLinearRuntimeConfigIsBidirectional)
     EXPECT_EQ(cfg.candidateTopK, 1);
     EXPECT_EQ(cfg.maskTokenId, 123);
     EXPECT_EQ(cfg.draftHiddenSize, 768);
-    EXPECT_EQ(cfg.baseOutputHiddenDim, 2304);
+    EXPECT_EQ(cfg.baseOutputHiddenDim, 1536);
     EXPECT_EQ(cfg.draftVocabSize, 32000);
 }
 
@@ -2764,7 +2855,8 @@ TEST_F(DeploymentConfigTest, DSparkTreeRecurrentReplayRequiresExactVerifyProfile
     baseJson["conv_kernel"] = 4;
     baseJson["recurrent_state_dtype"] = "fp16";
     baseJson["conv_state_dtype"] = "fp16";
-    baseJson["recurrent_spec_verify_mode"] = "replay";
+    // Mamba2 (B/C groups present) is what forces tree accept through full-size replay; GDN snapshots instead.
+    baseJson["recurrent_state_num_groups"] = 2;
     auto const basePath = writeJsonToTempFile(baseJson, "base");
     auto const draftPath = writeJsonToTempFile(makeDSparkDraftConfig(/*maxDraft=*/7), "draft");
 
@@ -3098,7 +3190,11 @@ TEST_F(DeploymentConfigTest, DFlashRejectsVersionMismatchWithoutDraftingOverride
         std::runtime_error);
 }
 
-TEST_F(DeploymentConfigTest, DFlash2RejectsMismatchedProductionPair)
+// Given a DFlash2 base and drafts whose target layer IDs, conditioning width, hidden size, or vocabulary disagree
+// with it
+// When each pair is assembled into a deployment
+// Then every mismatch is rejected before any engine loads
+TEST_F(DeploymentConfigTest, DFlash2RejectsMismatchedPair)
 {
     auto expectInvalid = [&](Json const& draft) {
         auto const basePath = writeJsonToTempFile(makeDFlash2BaseConfig(/*maxVerify=*/8), "base");
@@ -3114,10 +3210,6 @@ TEST_F(DeploymentConfigTest, DFlash2RejectsMismatchedProductionPair)
     targetMismatch["dflash_config"]["target_layer_ids"] = Json::array({1, 3, 5, 9, 11});
     expectInvalid(targetMismatch);
 
-    Json layerCountMismatch = makeDFlash2DraftConfig(/*maxDraft=*/8);
-    layerCountMismatch["num_hidden_layers"] = 4;
-    expectInvalid(layerCountMismatch);
-
     Json conditioningMismatch = makeDFlash2DraftConfig(/*maxDraft=*/8);
     conditioningMismatch["base_model_hidden_size"] = 768;
     expectInvalid(conditioningMismatch);
@@ -3129,6 +3221,30 @@ TEST_F(DeploymentConfigTest, DFlash2RejectsMismatchedProductionPair)
     Json vocabMismatch = makeDFlash2DraftConfig(/*maxDraft=*/8);
     vocabMismatch["draft_vocab_size"] = 31999;
     expectInvalid(vocabMismatch);
+}
+
+// Given a DFlash V1 base and drafts whose target layer IDs or conditioning width disagree with it
+// When each pair is assembled into a deployment
+// Then every mismatch is rejected before any engine loads, and the matching pair is accepted
+TEST_F(DeploymentConfigTest, DFlashRejectsMismatchedPair)
+{
+    auto const basePath = writeJsonToTempFile(makeDenseDFlashBaseConfig(/*maxVerify=*/16), "base");
+    auto const rejection = [&](Json const& draft) {
+        SpecDecodeDraftingConfig drafting{};
+        drafting.draftTopK = 1;
+        drafting.verifyTokens = 16;
+        return deploymentRejection(basePath, writeJsonToTempFile(draft, "draft"), drafting);
+    };
+
+    EXPECT_EQ(rejection(makeDFlashDraftConfig(/*maxDraft=*/16)), "<accepted>");
+
+    Json targetMismatch = makeDFlashDraftConfig(/*maxDraft=*/16);
+    targetMismatch["dflash_config"]["target_layer_ids"] = Json::array({1, 5});
+    EXPECT_THAT(rejection(targetMismatch), ::testing::HasSubstr("target layer IDs must match"));
+
+    Json conditioningMismatch = makeDFlashDraftConfig(/*maxDraft=*/16);
+    conditioningMismatch["base_model_hidden_size"] = 768 * 8;
+    EXPECT_THAT(rejection(conditioningMismatch), ::testing::HasSubstr("base_model_hidden_size"));
 }
 
 // Given a DFlash2 pair whose checkpoint selector lists 16 support tokens per row (block_size 8) and a base built for
@@ -3232,4 +3348,34 @@ TEST_F(DeploymentConfigTest, LiLiCorrRejectsTreeTopK)
     drafting.verifyTokens = 8;
 
     EXPECT_THAT(deploymentRejection(basePath, draftPath, drafting), HasSubstr("draftTopK must be 1"));
+}
+
+// Given a DFlash V2 base/draft pair where both declare is_causal=true, and a pair where base and draft disagree
+// When createDeploymentConfig validates each pair
+// Then the matching causal pair is accepted with specDraftCausalHead=true and the mismatched pair is rejected
+TEST_F(DeploymentConfigTest, DFlash2CausalBaseDraftParityEnforced)
+{
+    using ::testing::HasSubstr;
+
+    Json causalBase = makeDFlash2BaseConfig(/*maxVerify=*/8);
+    causalBase["dflash_config"]["is_causal"] = true;
+    Json causalDraft = makeDFlash2DraftConfig(/*maxDraft=*/8);
+    causalDraft["dflash_config"]["is_causal"] = true;
+    Json nonCausalDraft = makeDFlash2DraftConfig(/*maxDraft=*/8);
+    nonCausalDraft["dflash_config"]["is_causal"] = false;
+
+    SpecDecodeDraftingConfig drafting{};
+    drafting.draftTopK = 1;
+    drafting.verifyTokens = 8;
+
+    auto const causalBasePath = writeJsonToTempFile(causalBase, "causal_base");
+    auto const causalDraftPath = writeJsonToTempFile(causalDraft, "causal_draft");
+    auto const nonCausalDraftPath = writeJsonToTempFile(nonCausalDraft, "noncausal_draft");
+
+    DeploymentConfig const accepted = createDeploymentConfig(causalBasePath,
+        std::optional<std::filesystem::path>{causalDraftPath}, std::optional<SpecDecodeDraftingConfig>{drafting});
+    EXPECT_TRUE(accepted.base.specDraftCausalHead);
+    EXPECT_TRUE(accepted.draft->specDraftCausalHead);
+
+    EXPECT_THAT(deploymentRejection(causalBasePath, nonCausalDraftPath, drafting), HasSubstr("is_causal"));
 }

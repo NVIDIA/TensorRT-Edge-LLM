@@ -92,6 +92,8 @@ public:
         int32_t numSwaPages{0};
         //! Runtime policy. False keeps capability markers but allocates every layer from the full page budget.
         bool useBoundedSwaKVCache{true};
+        int32_t maxAppendTokens{1}; //!< Maximum physical target write span, including padded verification slots.
+        int32_t publicationLag{0};  //!< Maximum physical endpoint minus the common visible publication endpoint.
     };
     //! \endcond
 
@@ -133,6 +135,12 @@ public:
     //!         [2, numPages(attnLayerIdx), kTOKENS_PER_PAGE, numKVHeads_i, headDim_i].
     rt::Tensor& getCombinedKVCache(int32_t attnLayerIdx) noexcept;
     rt::Tensor const& getCombinedKVCache(int32_t attnLayerIdx) const noexcept;
+
+    //! Zero every layer's page pool.
+    //! Discards K/V written by a simulated execution, such as a CUDA graph warmup, which resetting the
+    //! committed lengths alone leaves behind.
+    //! @param stream CUDA stream the clears are ordered on.
+    void clear(cudaStream_t stream);
 
     //! Get the K-half and V-half of the given attention layer's pool as separate tensor views.
     //! @param attnLayerIdx The index of the attention layer.

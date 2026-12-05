@@ -48,6 +48,9 @@ struct DeploymentOptions
     std::optional<std::filesystem::path> runtimeCachePath{}; //!< TRT-RTX runtime cache file path.
     RuntimeBenchmarkOptions benchmark{};
     bool offloadEmbedding{false}; //!< Keep embedding storage in CUDA-pinned host memory, using the same GPU lookup.
+    bool requiresSeatedAdmission{false}; //!< Select session-compatible KV storage before loading executors.
+    //! Prepare Action CUDA Graphs during TP=1 initialization; recoverable capture failures use eager execution.
+    bool enableActionCudaGraph{true};
 };
 
 } // namespace rt

@@ -41,9 +41,11 @@ SCHEDULING_KWARGS = ("ifb_scheduling_mode", "max_num_tokens",
                      "priority_reserved_slots", "max_pause_steps")
 MIXED_ONLY_KWARGS = ("max_num_tokens", "max_chunk_tokens", "preemption",
                      "max_pause_steps")
+PENALTY_FIELDS = ("presence_penalty", "frequency_penalty",
+                  "repetition_penalty")
 REQUEST_FIELDS = ("max_generate_length", "apply_chat_template",
                   "add_generation_prompt", "enable_thinking", "ignore_eos",
-                  "priority", "skip_special_tokens")
+                  "priority", "skip_special_tokens") + PENALTY_FIELDS
 POLL_SLEEP_S = 0.0002
 DEFAULT_MAX_TRIGGER_LAG_TOKENS = 8
 #: The stats_issues key of a run-level (EngineMetrics) expectation.
@@ -210,6 +212,9 @@ def build_request(rt, trace, spec, num_logprobs, channel, with_priority):
     item = rt.Request(messages=msgs)
     if images:
         item.image_buffers = images
+    for key in PENALTY_FIELDS:
+        if key in settings:
+            setattr(item, key, float(settings[key]))
     req.requests = [item]
     if channel is not None:
         req.stream_channels = [channel]

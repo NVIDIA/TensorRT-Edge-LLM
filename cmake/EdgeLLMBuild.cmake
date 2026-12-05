@@ -2,6 +2,8 @@
 # All rights reserved. SPDX-License-Identifier: Apache-2.0
 
 include(GNUInstallDirs)
+# Launcher and path defaults must be set before targets capture them.
+include(${CMAKE_CURRENT_LIST_DIR}/ReproducibleBuild.cmake)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -28,8 +28,14 @@ set(NVRTC_INCLUDE_HINTS)
 set(NVRTC_LIBRARY_HINTS)
 foreach(nvrtc_root ${NVRTC_ROOT_HINTS})
   list(APPEND NVRTC_INCLUDE_HINTS "${nvrtc_root}/include")
-  list(APPEND NVRTC_LIBRARY_HINTS "${nvrtc_root}/lib" "${nvrtc_root}/lib64"
-       "${nvrtc_root}/lib/x64")
+  if(WIN32 AND AARCH64_BUILD)
+    # CUDA for Windows on ARM64 installs lib/arm64 next to lib/x64; only the
+    # arm64 import library links into an ARM64 build.
+    list(APPEND NVRTC_LIBRARY_HINTS "${nvrtc_root}/lib/arm64")
+  else()
+    list(APPEND NVRTC_LIBRARY_HINTS "${nvrtc_root}/lib" "${nvrtc_root}/lib64"
+         "${nvrtc_root}/lib/x64")
+  endif()
 endforeach()
 if(DEFINED CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES)
   list(APPEND NVRTC_INCLUDE_HINTS ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})

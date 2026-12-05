@@ -187,10 +187,9 @@ protected:
     TensorMap mDraftTensorMap;
     ExternalWeightManager mDraftExternalWeightManager;
 
-    Tensor mDraftInputsEmbeds;        //!< [B, blockSize, draftHiddenSize] FP16
-    Tensor mDraftTargetHidden;        //!< Compact scratch for [B, <= blockSize, baseOutputHiddenDim] FP16
-    Tensor mDraftPrefillTargetHidden; //!< Lazy scratch for non-compact round-0 target hidden FP16, max batch reserve
-    Tensor mDraftOutputLogits;        //!< [B, blockSize, vocabSize] FP32; empty when the draft engine emits no logits
+    Tensor mDraftInputsEmbeds; //!< [B, blockSize, draftHiddenSize] FP16
+    Tensor mDraftTargetHidden; //!< Compact scratch for [B, <= blockSize, baseOutputHiddenDim] FP16
+    Tensor mDraftOutputLogits; //!< [B, blockSize, vocabSize] FP32; empty when the draft engine emits no logits
 
     Tensor mDraftPackedAttentionMask;  //!< [B, blockSize, divUp(blockSize,32)] INT32
     Tensor mDraftAttentionPosId;       //!< [B, blockSize] INT32
@@ -213,6 +212,7 @@ protected:
     Tensor mTreeTokenIds;         //!< [B, jumpVerifyTokenCount] INT32, DDTree node tokens
     Tensor mTreeNodeScores;       //!< [B, verifyTokenCount] FP32, DDTree prefix scores
     Tensor mValidCounts;          //!< [B] INT32, DDTree valid node counts
+    Tensor mHostValidCounts;      //!< [B] INT32 (CPU), DDTree valid node counts
     Tensor mVerifyTokenIds;       //!< [B, jumpVerifyTokenCount] INT32
     Tensor mAcceptedTokenIds;     //!< [B, maxAcceptBufferSize] INT32
     Tensor mAcceptedTokenIndices; //!< [B, maxAcceptBufferSize] INT32, verify logits/KV indices

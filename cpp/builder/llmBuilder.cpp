@@ -390,7 +390,8 @@ bool LLMBuilder::build()
     // Apply the compile workarounds after config.json is parsed: the exporter's `use_trt_native_moe` marker
     // keeps CUDA Tile code generation enabled for TensorRT's native MoE layer.
     bool const useTrtNativeMoe = mModelConfig.value("use_trt_native_moe", false);
-    std::string const lunowudFlags = applyCompileWorkarounds(useTrtNativeMoe);
+    std::string const lunowudFlags
+        = applyCompileWorkarounds(useTrtNativeMoe, mModelConfig.value("model", std::string{}));
     if (!lunowudFlags.empty())
     {
         LOG_INFO("Using __LUNOWUD=%s", lunowudFlags.c_str());
@@ -461,6 +462,7 @@ bool LLMBuilder::build()
         "LLMBuilder: every common decoder ONNX must expose the unified token-major ABI. Re-export the model.");
     ELLM_CHECK(getInputRank(*network, binding_names::kInputsEmbeds) == 2,
         "LLMBuilder: inputs_embeds must be rank-2 [physical_tokens, hidden_size]. Re-export the model.");
+    makeEmptyShapeInputDynamic(*network, binding_names::kContextSequenceCountCarrier);
 
     // Create builder config
     auto config = createBuilderConfig(builder.get(), usesAliasedPluginIO(mModelConfig));
@@ -701,12 +703,23 @@ bool LLMBuilder::parseConfig()
         mHeadSize = mHiddenSize / numAttentionHeads;
     }
 
+    mNumConvOnlyLayers = mModelConfig.value("num_conv_only_layers", 0);
+    ELLM_CHECK(mNumConvOnlyLayers >= 0, "num_conv_only_layers must be non-negative");
+    if (mNumConvOnlyLayers > 0)
+    {
+        ELLM_CHECK(mModelConfig.value("num_linear_attn_layers", 0) == 0,
+            "Mixed standalone convolution and Mamba/GDN models are unsupported");
+        ELLM_CHECK(mModelConfig.value("spec_decode_type", std::string("none")) == "none",
+            "Speculative decoding is unsupported for convolution-only layers");
+    }
     mNumLinearAttnLayers = mModelConfig.value("num_linear_attn_layers", 0);
     mRecurrentStateNumHeads = mModelConfig.value("recurrent_state_num_heads", 0);
     mRecurrentStateHeadDim = mModelConfig.value("recurrent_state_head_dim", 0);
     mRecurrentStateSize = mModelConfig.value("recurrent_state_size", 0);
     mConvDim = mModelConfig.value("conv_dim", 0);
     mConvKernel = mModelConfig.value("conv_kernel", 0);
+    ELLM_CHECK(mNumConvOnlyLayers == 0 || (mConvDim > 0 && mConvKernel >= 2 && mConvKernel <= 8),
+        "Standalone convolution requires positive channels and a supported kernel width (2..8)");
 
     mNgramLayers = mModelConfig.value("ngram_layers", std::vector<int32_t>{});
     if (!mNgramLayers.empty())
@@ -847,10 +860,11 @@ bool LLMBuilder::parseConfig()
     }
     if (reducedCapacity.has_value())
     {
-        if (specType != "none" || configRevealsSpecDecode(mModelConfig) || mBuilderConfig.specBase
-            || mBuilderConfig.specDraft)
+        if (mBuilderConfig.specDraft && !mModelConfig.value("shares_target_kv", false))
         {
-            LOG_ERROR("Reduced SWA KV pools do not support speculative decoding.");
+            LOG_ERROR(
+                "Bounded KV storage is not supported for independent speculative drafts. "
+                "Use full-capacity KV pools; sliding-window attention remains supported.");
             return false;
         }
         try
@@ -975,7 +989,7 @@ bool LLMBuilder::setupLLMOptimizationProfiles(
     // Setup Deepstack profiles for Qwen3VL models
     result &= setupDeepstackProfiles(*contextProfile, *generationProfile, network);
 
-    // Setup lm_head_weight profile for CodePredictor (Qwen3-Omni)
+    // Setup lm_head_weight profile for an LM head the runtime binds
     result &= setupLmHeadWeightProfiles(*contextProfile, *generationProfile, network);
 
     if (mBuilderConfig.maxLoraRank > 0)
@@ -1208,9 +1222,9 @@ bool LLMBuilder::setupDiffusionBackboneProfiles(nvinfer1::IOptimizationProfile& 
     result &= setOptimizationProfile(&generationProfile, binding_names::kQueryStartOffsets, createDims({2}),
         createDims({mBuilderConfig.maxBatchSize + 1}), createDims({mBuilderConfig.maxBatchSize + 1}));
     result &= setOptimizationProfile(&contextProfile, binding_names::kContextSequenceCountCarrier, createDims({0}),
-        createDims({0}), createDims({0}));
+        createDims({0}), createDims({emptyShapeInputProfileMax()}));
     result &= setOptimizationProfile(&generationProfile, binding_names::kContextSequenceCountCarrier, createDims({0}),
-        createDims({0}), createDims({0}));
+        createDims({0}), createDims({emptyShapeInputProfileMax()}));
     result &= setOptimizationProfile(
         &contextProfile, binding_names::kExecutionPhaseMarker, createDims({1}), createDims({7}), createDims({8}));
     result &= setOptimizationProfile(
@@ -1287,7 +1301,7 @@ bool LLMBuilder::setupVanillaProfiles(nvinfer1::IOptimizationProfile& contextPro
         createDims({prefill.min.numSequences}), createDims({prefill.opt.numSequences}),
         createDims({prefill.max.numSequences}));
     result &= setOptimizationProfile(&generationProfile, binding_names::kContextSequenceCountCarrier, createDims({0}),
-        createDims({0}), createDims({codePredictor ? decode.max.numSequences : 0}));
+        createDims({0}), createDims({codePredictor ? decode.max.numSequences : emptyShapeInputProfileMax()}));
     result
         &= setOptimizationProfile(&contextProfile, binding_names::kLogitsIndices, createDims({prefill.min.logitsRows}),
             createDims({prefill.opt.logitsRows}), createDims({prefill.max.logitsRows}));
@@ -1355,7 +1369,7 @@ bool LLMBuilder::setupSpecDecodeProfiles(nvinfer1::IOptimizationProfile& context
     result &= setOptimizationProfile(&contextProfile, binding_names::kContextSequenceCountCarrier, createDims({1}),
         createDims({contextOptSequences}), createDims({contextOptSequences}));
     result &= setOptimizationProfile(&generationProfile, binding_names::kContextSequenceCountCarrier, createDims({0}),
-        createDims({0}), createDims({0}));
+        createDims({0}), createDims({emptyShapeInputProfileMax()}));
     if (hasInputBinding(network, binding_names::kLogitsIndices))
     {
         result &= setOptimizationProfile(&contextProfile, binding_names::kLogitsIndices,
@@ -1393,10 +1407,11 @@ bool LLMBuilder::setupSpecDecodeProfiles(nvinfer1::IOptimizationProfile& context
         createDims({mBuilderConfig.specDraft ? 4 : 5}), createDims({8}));
     if (hasInputBinding(network, binding_names::kSpecVerifyLayout))
     {
-        result &= setOptimizationProfile(
-            &contextProfile, binding_names::kSpecVerifyLayout, createDims({0}), createDims({0}), createDims({0}));
+        result &= setOptimizationProfile(&contextProfile, binding_names::kSpecVerifyLayout, createDims({0}),
+            createDims({0}), createDims({emptyShapeInputProfileMax()}));
         result &= setOptimizationProfile(&generationProfile, binding_names::kSpecVerifyLayout, createDims({0}),
-            createDims({mBuilderConfig.specDraft ? 0 : 1}), createDims({mBuilderConfig.specDraft ? 0 : 2}));
+            createDims({mBuilderConfig.specDraft ? 0 : 1}),
+            createDims({mBuilderConfig.specDraft ? emptyShapeInputProfileMax() : 2}));
     }
 
     return result;
@@ -1463,8 +1478,8 @@ bool LLMBuilder::setupDFlashDraftProfiles(
         }
         ok &= setOptimizationProfile(&profile, binding_names::kQueryStartOffsets, createDims({2}),
             createDims({mBuilderConfig.maxBatchSize + 1}), createDims({mBuilderConfig.maxBatchSize + 1}));
-        ok &= setOptimizationProfile(
-            &profile, binding_names::kContextSequenceCountCarrier, createDims({0}), createDims({0}), createDims({0}));
+        ok &= setOptimizationProfile(&profile, binding_names::kContextSequenceCountCarrier, createDims({0}),
+            createDims({0}), createDims({emptyShapeInputProfileMax()}));
         ok &= setOptimizationProfile(
             &profile, binding_names::kExecutionPhaseMarker, createDims({1}), createDims({4}), createDims({8}));
         // kv_page_table: [batch, 2, maxPagesPerSeq] int32 for proposal self-attention and target-KV updates.
@@ -1531,20 +1546,26 @@ bool LLMBuilder::setupGemma4MTPDraftProfiles(nvinfer1::IOptimizationProfile& con
         }
         ok &= setOptimizationProfile(&profile, binding_names::kQueryStartOffsets, createDims({2}),
             createDims({mBuilderConfig.maxBatchSize + 1}), createDims({mBuilderConfig.maxBatchSize + 1}));
-        ok &= setOptimizationProfile(
-            &profile, binding_names::kContextSequenceCountCarrier, createDims({0}), createDims({0}), createDims({0}));
+        ok &= setOptimizationProfile(&profile, binding_names::kContextSequenceCountCarrier, createDims({0}),
+            createDims({0}), createDims({emptyShapeInputProfileMax()}));
         ok &= setOptimizationProfile(
             &profile, binding_names::kExecutionPhaseMarker, createDims({1}), createDims({4}), createDims({8}));
 
-        // kv_page_table: [batch, 2, maxPagesPerSeq] int32 — the TARGET pool's page table
-        // (the assistant reads the target's paged KV pool; the runtime binds the target's
-        // identity table here).
+        // The assistant borrows the target's gathered full/SWA tables at full logical width.
         int32_t const maxPagesPerSeq
             = rt::computeMaxPagesPerSeq(static_cast<int32_t>(mBuilderConfig.maxKVCacheCapacity));
         ok &= setOptimizationProfile(&profile, binding_names::kKVPageTable, createDims({1, 2, maxPagesPerSeq}),
             createDims({mBuilderConfig.maxBatchSize, 2, maxPagesPerSeq}),
             createDims({mBuilderConfig.maxBatchSize, 2, maxPagesPerSeq}));
 
+        if (hasInputBinding(network, binding_names::kSwaKVPageTable))
+        {
+            ok &= setOptimizationProfile(&profile, binding_names::kSwaKVPageTable, createDims({1, 2, maxPagesPerSeq}),
+                createDims({mBuilderConfig.maxBatchSize, 2, maxPagesPerSeq}),
+                createDims({mBuilderConfig.maxBatchSize, 2, maxPagesPerSeq}));
+            ok &= setOptimizationProfile(
+                &profile, binding_names::kSwaKVCacheMode, createDims({0}), createDims({1}), createDims({1}));
+        }
         if (auto const rotaryDim = getStaticInputDim(network, binding_names::kRopeCosSinSliding, 1))
         {
             ok &= setupRopeProfile(profile, binding_names::kRopeCosSinSliding, *rotaryDim);
@@ -1558,22 +1579,18 @@ bool LLMBuilder::setupGemma4MTPDraftProfiles(nvinfer1::IOptimizationProfile& con
             ok &= setupRopeProfile(profile, binding_names::kRopeCosSin, *rotaryDim);
         }
 
-        // KV cache per-layer: the assistant binds the TARGET model's paged pool tensors
-        // directly ([2, numPages, kTOKENS_PER_PAGE, numKVHeads, headDim]), so the profile
-        // uses the same fixed page count as the target's setupKVCacheProfiles.
+        // Borrowed pools use the same full/bounded profile envelope as the target.
         for (int i = 0; i < mNbKVCacheInputs; ++i)
         {
             int64_t const layerHeadSize = (!mPerLayerHeadSize.empty()) ? mPerLayerHeadSize[i] : mHeadSize;
             int64_t const layerNumKVHeads = (!mPerLayerNumKVHeads.empty()) ? mPerLayerNumKVHeads[i] : mNumKVHeads;
             int32_t const layerCapacity
                 = mPerLayerKVCacheCapacity.empty() ? 0 : mPerLayerKVCacheCapacity[static_cast<size_t>(i)];
-            bool const reduced
-                = rt::isReducedKvCacheCapacity(layerCapacity, static_cast<int32_t>(mBuilderConfig.maxKVCacheCapacity));
-            int64_t const numPages = reduced ? mBuilderConfig.numSwaPages : mBuilderConfig.resolvedKVPoolPages();
-            nvinfer1::Dims const kvCacheShape
-                = createDims({2, numPages, rt::kTOKENS_PER_PAGE, layerNumKVHeads, layerHeadSize});
-            ok &= setOptimizationProfile(
-                &profile, binding_names::formatKVCacheName(i, true).c_str(), kvCacheShape, kvCacheShape, kvCacheShape);
+            auto const pages = mBuilderConfig.resolveKVPoolPageProfile(layerCapacity);
+            ok &= setOptimizationProfile(&profile, binding_names::formatKVCacheName(i, true).c_str(),
+                createDims({2, pages[0], rt::kTOKENS_PER_PAGE, layerNumKVHeads, layerHeadSize}),
+                createDims({2, pages[1], rt::kTOKENS_PER_PAGE, layerNumKVHeads, layerHeadSize}),
+                createDims({2, pages[2], rt::kTOKENS_PER_PAGE, layerNumKVHeads, layerHeadSize}));
         }
 
         return ok;
@@ -1643,8 +1660,8 @@ bool LLMBuilder::setupDSparkDraftProfiles(
         }
         ok &= setOptimizationProfile(&profile, binding_names::kQueryStartOffsets, createDims({2}),
             createDims({mBuilderConfig.maxBatchSize + 1}), createDims({mBuilderConfig.maxBatchSize + 1}));
-        ok &= setOptimizationProfile(
-            &profile, binding_names::kContextSequenceCountCarrier, createDims({0}), createDims({0}), createDims({0}));
+        ok &= setOptimizationProfile(&profile, binding_names::kContextSequenceCountCarrier, createDims({0}),
+            createDims({0}), createDims({emptyShapeInputProfileMax()}));
         ok &= setOptimizationProfile(
             &profile, binding_names::kExecutionPhaseMarker, createDims({1}), createDims({4}), createDims({8}));
         // kv_page_table: [batch, 2, maxPagesPerSeq] int32. Proposal self-attention's page
@@ -1788,17 +1805,15 @@ bool LLMBuilder::setupLmHeadWeightProfiles(nvinfer1::IOptimizationProfile& conte
         }
     }
 
-    // If no lm_head_weight input found, return early (not a CodePredictor model)
+    // If no lm_head_weight input found, return early
     if (!hasLmHeadWeight)
     {
         return true;
     }
 
-    LOG_INFO("Detected lm_head_weight input (CodePredictor model)");
+    LOG_INFO("Detected lm_head_weight input");
 
-    // lm_head_weight shape: [vocab_size, hidden_size]
-    // For CodePredictor: vocab_size=2048 (codebook size), hidden_size=1024
-    // This is a fixed-size weight tensor that gets bound at runtime
+    // lm_head_weight shape: [vocab_size, hidden_size], a fixed-size weight bound at runtime
     int64_t const vocabSize = mModelConfig["vocab_size"].get<int64_t>();
     int64_t const hiddenSize = mHiddenSize;
 
@@ -1962,7 +1977,7 @@ bool LLMBuilder::setupRecurrentStateProfiles(
 bool LLMBuilder::setupConvStateProfiles(
     nvinfer1::IOptimizationProfile* const contextProfile, nvinfer1::IOptimizationProfile* const generationProfile)
 {
-    if (mNumLinearAttnLayers == 0 || mConvDim == 0 || mConvKernel == 0)
+    if (mNumLinearAttnLayers + mNumConvOnlyLayers == 0 || mConvDim == 0 || mConvKernel == 0)
     {
         return true;
     }
@@ -1975,7 +1990,7 @@ bool LLMBuilder::setupConvStateProfiles(
     nvinfer1::Dims optConvShape = createDims({mBuilderConfig.maxBatchSize, mConvDim, mConvKernel});
     nvinfer1::Dims maxConvShape = createDims({mBuilderConfig.maxBatchSize, mConvDim, mConvKernel});
 
-    for (int32_t i = 0; i < mNumLinearAttnLayers; ++i)
+    for (int32_t i = 0; i < mNumLinearAttnLayers + mNumConvOnlyLayers; ++i)
     {
         std::string const convStateName = binding_names::formatConvStateName(i, /*isPast=*/true);
         result

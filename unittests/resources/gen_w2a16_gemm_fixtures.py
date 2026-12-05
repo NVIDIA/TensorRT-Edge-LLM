@@ -93,8 +93,8 @@ def main():
     args = parser.parse_args()
     if args.slice and len(args.tensor) != 1:
         parser.error('--slice requires exactly one --tensor')
-    if any(m < 1 or m > 32768 for m in args.rows):
-        parser.error('Every M must be in [1,32768]')
+    if any(m < 1 or m > 65536 for m in args.rows):
+        parser.error('Every M must be in [1,65536]')
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(8)
     manifest = dict(

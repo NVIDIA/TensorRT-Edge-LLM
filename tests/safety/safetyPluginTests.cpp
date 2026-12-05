@@ -499,7 +499,7 @@ public:
     }
 };
 
-void checkVisual(int32_t dim, int32_t tokens, int32_t split)
+void checkVisual(int32_t dim, int32_t tokens, int32_t split, int32_t workspaceOffset = 0)
 {
     Stream stream;
     auto plugin = makePlugin(AttentionRole::kVISUAL, TensorRTPhase::kRUNTIME, dim);
@@ -510,7 +510,7 @@ void checkVisual(int32_t dim, int32_t tokens, int32_t split)
     Buffer<half> q(tokens * heads * dim), k(q.count), v(q.count), output(q.count);
     Buffer<int32_t> ends(3);
     Buffer<uint64_t> error(1);
-    Buffer<char> workspace(256 + q.count * sizeof(half));
+    Buffer<char> workspace(256 + workspaceOffset);
     ends.host[0] = 0;
     ends.host[1] = split;
     ends.host[2] = tokens;
@@ -536,7 +536,7 @@ void checkVisual(int32_t dim, int32_t tokens, int32_t split)
     in[4].memPlacement = MemoryPlacement::kNONE;
     void const* inputs[]{q.device, k.device, v.device, ends.device, nullptr};
     void* outputs[]{output.device};
-    ASSERT_EQ(runtime->enqueue(in, out, inputs, outputs, workspace.device, stream.value), 0);
+    ASSERT_EQ(runtime->enqueue(in, out, inputs, outputs, workspace.device + workspaceOffset, stream.value), 0);
     output.download(stream.value);
     error.download(stream.value);
     checked(cudaStreamSynchronize(stream.value));
@@ -573,7 +573,7 @@ void checkVisual(int32_t dim, int32_t tokens, int32_t split)
     }
     ends.host[1] = tokens + 1;
     ends.upload(stream.value);
-    ASSERT_EQ(runtime->enqueue(in, out, inputs, outputs, workspace.device, stream.value), 0);
+    ASSERT_EQ(runtime->enqueue(in, out, inputs, outputs, workspace.device + workspaceOffset, stream.value), 0);
     error.download(stream.value);
     checked(cudaStreamSynchronize(stream.value));
     EXPECT_NE(error.host[0], 0U);
@@ -597,6 +597,7 @@ struct LlmConfig
     int32_t headSize{64};
     bool inPlaceCache{false};
     MetadataError error{MetadataError::kNONE};
+    int32_t workspaceOffset{0};
 };
 
 //! Native LLM test data and independent CPU reference; the stream outlives every buffer.
@@ -619,7 +620,7 @@ struct LlmCase
         , past(2 * kCAPACITY * kKV_HEADS * config.headSize)
         , present(past.count)
         , output(config.tokens * kHEADS * config.headSize)
-        , workspace(256 + output.count * sizeof(half))
+        , workspace(256 + output.count * sizeof(half) + config.workspaceOffset)
         , queries(output.count)
     {
         lengths.host[0] = std::min(2, config.tokens);
@@ -726,7 +727,8 @@ struct LlmCase
         TensorDescriptor out[]{descriptor({1, config.tokens, kHEADS, config.headSize}, DataType::kHALF), in[1]};
         void const* inputs[]{packed.device, past.device, lengths.device, rope.device, starts.device};
         void* outputs[]{output.device, config.inPlaceCache ? past.device : present.device};
-        ASSERT_EQ(runtime->enqueue(in, out, inputs, outputs, workspace.device, stream.value), 0);
+        ASSERT_EQ(
+            runtime->enqueue(in, out, inputs, outputs, workspace.device + config.workspaceOffset, stream.value), 0);
         output.download(stream.value);
         error.download(stream.value);
         if (config.inPlaceCache)
@@ -805,6 +807,24 @@ void checkLlm(LlmConfig const& config)
 TEST(SafetyGpu, VisualPluginMatchesReferenceAndReportsInvalidSegments)
 {
     checkVisual(64, 5, 2);
+}
+
+TEST(SafetyGpu, WorkspaceSuballocationsPreserveAttentionResults)
+{
+    // Given unaligned workspace bases, when executing, then visual attention and LLM prefill/decode match the
+    // reference.
+    for (int32_t const offset : {1, 4, 16, 127, 255})
+    {
+        SCOPED_TRACE(offset);
+        checkVisual(64, 5, 2, offset);
+        LlmConfig config{};
+        config.workspaceOffset = offset;
+        checkLlm(config);
+        config.tokens = 1;
+        config.start = 129;
+        config.inPlaceCache = true;
+        checkLlm(config);
+    }
 }
 
 TEST(SafetyGpu, VisualRaggedSequencesCrossTileBoundaryD64AndD128)
@@ -1172,6 +1192,7 @@ namespace
 {
 TEST(SafetyGpu, UnalignedBuffersAreRejectedWithoutRevivingPlugin)
 {
+    // Given invalid tensor bindings or workspace ranges, when enqueuing, then reject and remain terminal.
     Stream stream;
     Buffer<half> data(2 * 64), output(data.count);
     Buffer<int32_t> ends(2);
@@ -1210,7 +1231,7 @@ TEST(SafetyGpu, UnalignedBuffersAreRejectedWithoutRevivingPlugin)
         }
         else if (failure == 5)
         {
-            scratch = workspace.device + 16;
+            scratch = reinterpret_cast<void*>(std::numeric_limits<uintptr_t>::max() - 127);
         }
         else if (failure == 6)
         {

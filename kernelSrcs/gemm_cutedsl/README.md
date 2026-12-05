@@ -125,7 +125,7 @@ batch `L=1`:
 `CuteDslGemmRunner` lives in:
 
 - `cpp/kernels/talkerMLPKernels/cuteDslGemmRunner.h`
-- `cpp/kernels/talkerMLPKernels/cuteDslGemmRunner.cpp`
+- `cpp/kernels/talkerMLPKernels/cuteDslGemmRunner.cu`
 
 It dispatches by runtime SM version:
 
@@ -133,12 +133,8 @@ It dispatches by runtime SM version:
 - `SM100-119` → Blackwell GEMM
 - `SM120+` → Blackwell GeForce GEMM
 
-`talkerMLPKernels.cu` uses `CuteDslGemmRunner::run()` to implement:
-
-- `invokeTalkerMLP()`
-- `invokeLinearLayer()`
-
-replacing the old cuBLAS-based path.
+`talkerMLPKernels.cu` implements `invokeTalkerMLP()` and `invokeLinearLayer()`
+with the fused `runBiasSiLU()` and `runBias()` epilogues.
 
 ## NVFP4 Blockscaled GEMM
 

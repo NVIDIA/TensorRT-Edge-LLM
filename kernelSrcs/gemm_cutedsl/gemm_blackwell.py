@@ -639,7 +639,7 @@ class GemmBlackwellFP16:
             gBias_tile = cute.make_tensor(
                 mBias.iterator + n_tile_offset,
                 cute.make_layout(
-                    (self.mma_tiler[0], self.mma_tiler[1]), stride=(0, 1)
+                    (self.cta_tile_shape_mnk[0], self.mma_tiler[1]), stride=(0, 1)
                 ),
             )
             tCgBias_epi = cute.flat_divide(gBias_tile, epi_tile)
@@ -768,7 +768,7 @@ class GemmBlackwellFP16:
             gBias_tile = cute.make_tensor(
                 mBias.iterator + n_tile_offset,
                 cute.make_layout(
-                    (self.mma_tiler[0], self.mma_tiler[1]), stride=(0, 1)
+                    (self.cta_tile_shape_mnk[0], self.mma_tiler[1]), stride=(0, 1)
                 ),
             )
             tCgBias_epi = cute.flat_divide(gBias_tile, epi_tile)

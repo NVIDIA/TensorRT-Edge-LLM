@@ -24,7 +24,6 @@
 #include "runtime/exec/tensorMap.h"
 #include "runtime/state/sharedResources.h"
 
-#include <NvInferRuntime.h>
 #include <cstdint>
 #include <cuda_runtime_api.h>
 #include <utility>
@@ -56,13 +55,12 @@ private:
 };
 
 //! Persistent copies of the prefill-time input embeddings and engine
-//! hidden_states output, used by streaming consumers that run concurrently
-//! with the base model's decode loop.
+//! hidden_states output for a hidden-state capture.
 //!
 //! The base model's `inputsEmbeds` and `outputHiddenStates` tensors are
 //! reshaped to `{B, 1, H}` and overwritten by every decode step. This struct
 //! retains the `{B, prefillLen, H}` view as it stood at the end of prefill,
-//! so consumers reading these buffers do not race with decode writes.
+//! which the caller reads after handleRequest() returns.
 struct StreamingPrefillBuffers
 {
     Tensor inputEmbeds;        //!< Prefill-time layer-0 input embeddings.
@@ -139,11 +137,10 @@ struct PipelineIO
     //! audio rather than an error.
     Tensor outputHiddenStates;
 
-    //! Per-request copies of `inputsEmbeds` / `outputHiddenStates` that
-    //! streaming consumers (e.g. the Qwen3-Omni Talker) read while the base
-    //! model's decode loop overwrites the live buffers. Populated by
-    //! `LLMInferenceRuntime` only when streaming output is enabled for the
-    //! request; otherwise the buffers stay empty (no allocation cost).
+    //! Per-request copies of `inputsEmbeds` / `outputHiddenStates` as they
+    //! stood at the end of prefill. Populated by `LLMRankRuntime` only when
+    //! handleRequest() captures hidden states; otherwise the buffers stay
+    //! empty (no allocation cost).
     StreamingPrefillBuffers streamingPrefill;
 
     // SpecDecode engine-bound tensors (empty for vanilla LLM runtime).
@@ -175,7 +172,9 @@ struct PipelineIO
 
     //! Build PipelineIO for the vanilla single-engine LLM runtime
     //! (basic I/O tensors, deepstack embeds, MRope cos/sin cache).
-    static PipelineIO createForLLM(LLMEngineConfig const& cfg, cudaStream_t stream);
+    //! `hasHiddenStatesOutput` says whether the engine exposes `hidden_states` or
+    //! `accept_hidden_states`; without either, `outputHiddenStates` stays empty.
+    static PipelineIO createForLLM(LLMEngineConfig const& cfg, cudaStream_t stream, bool hasHiddenStatesOutput = true);
 
     //! Build PipelineIO for a two-engine speculative-decoding runtime
     //! (basic I/O, hidden states, deepstack embeds, MRope cos/sin cache).
@@ -211,8 +210,10 @@ void allocateBasicIO(PipelineIO& io, int32_t maxBatch, int32_t vocabSize);
 void allocateDeepstackEmbeds(PipelineIO& io, int32_t numFeatures, int32_t maxBatch, int32_t maxSeq, int32_t hiddenSize,
     trt_edgellm::DataType dtype);
 
+//! `draftOutputRowsPerSeq` bounds the draft engine's selected hidden-state rows per sequence; 0 allocates no draft
+//! hidden states.
 void allocateSpecDecodeHiddenStates(PipelineIO& io, int32_t maxBatch, int32_t maxSeq, int32_t baseHiddenDim,
-    int32_t draftHiddenDim, trt_edgellm::DataType dtype, bool allocateDraftHiddenStates);
+    int32_t draftHiddenDim, trt_edgellm::DataType dtype, int32_t draftOutputRowsPerSeq);
 
 void allocateMRope(
     PipelineIO& io, int32_t residentRows, int32_t activeRows, int32_t maxKVCacheCapacity, int32_t rotaryDim);
@@ -234,6 +235,10 @@ void prepareRaggedKVPageTable(PipelineIO& io, KVPageTable const& pageTable, int3
 void prepareRaggedSwaKVPageTable(
     PipelineIO& io, KVPageTable const& pageTable, int32_t numSequences, cudaStream_t stream);
 
+//! Gather the full and selected SWA namespaces using the physical cache owner's configuration.
+void prepareTargetPageTables(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& ownerConfig,
+    int32_t kvCacheIndex, int32_t numSequences, cudaStream_t stream);
+
 //! Upload one validated execution batch and derive every token-major engine binding backed by persistent resources.
 //! MRoPE resident rows must already have been initialized or published by the caller.
 void prepareRaggedExecutionBindings(PipelineIO& io, SharedResources& resources, LLMEngineConfig const& cfg,
@@ -242,7 +247,7 @@ void prepareRaggedExecutionBindings(PipelineIO& io, SharedResources& resources, 
 //! Populate a TensorMap from PipelineIO + SharedResources for engine binding.
 //!
 //! This is the critical glue function that wires all allocated tensors into the
-//! name-to-pointer map consumed by TensorRegistry::bindAll().
+//! name-to-pointer map that EngineExecutor::prepare() binds.
 //!
 //! @param map          Output map to populate.
 //! @param io           Pipeline I/O tensors.

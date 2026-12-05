@@ -34,12 +34,13 @@ namespace rt
 {
 
 class EngineExecutor;
+class ModelView;
 
 //! Owns immutable, final-layout model weights prepared during initialization.
 //!
 //! Checkpoint transforms write directly from bounded CUDA-mapped source ranges.
-//! Inputs, embeddings and plugin resources use a persistent arena; refit weights
-//! use a separate temporary arena transferred to engine initialization.
+//! Inputs, embeddings and plugin resources use a persistent arena; refit recipes
+//! are materialized in bounded batches during engine initialization.
 class ExternalWeightManager
 {
 public:
@@ -58,9 +59,9 @@ public:
     //! this engine. targetCheckpointDir supplies target-owned fallback weights
     //! for a separately packaged draft.
     //!
-    //! The stream is synchronized before returning. All tensors have final layouts;
-    //! temporary refit storage remains owned here until takeRefitWeights().
-    //! checkCancelled runs synchronously between completed weight operations and may throw to abort loading.
+    //! The stream is synchronized before returning. Persistent tensors have final layouts;
+    //! refit recipes remain owned here until takeRefitWeights().
+    //! checkCancelled is copied and runs synchronously between completed load/refit weight operations.
     void load(std::filesystem::path const& engineDir, std::filesystem::path const& configPath, cudaStream_t stream,
         std::filesystem::path const& componentCheckpointDir = {}, std::filesystem::path const& targetCheckpointDir = {},
         std::optional<int32_t> tpRank = std::nullopt, std::optional<int32_t> tpSize = std::nullopt,
@@ -70,18 +71,17 @@ public:
 
     void registerTensorMapEntries(TensorMap& map);
 
-    //! Validate against a raw engine and point its inputs at the loaded weights.
+    //! Validate against a model and hand each weight to @p bind.
     //!
-    //! Encoder runners drive TensorRT directly instead of through EngineExecutor
+    //! Encoder runners drive their engine directly instead of through EngineExecutor
     //! and TensorMap, so they bind here. Weight addresses are immutable for the
-    //! life of the context, so one call at load time is enough.
-    void bindToContext(
-        nvinfer1::ICudaEngine const& engine, nvinfer1::IExecutionContext& context, std::string_view engineLabel);
+    //! life of the binding, so one call at load time is enough.
+    void bindToModel(ModelView const& model, std::function<void(Tensor&)> const& bind, std::string_view engineLabel);
 
     //! Transfer the checkpoint-backed embedding prepared during load(), if any.
     std::optional<Tensor> takeEmbedding();
 
-    //! Transfer temporary refit storage once after load; null for ordinary engines.
+    //! Transfer deferred checkpoint refit ownership once after load; null for ordinary engines.
     //! The returned owner must survive refit completion. Throws before load or on repeated transfer.
     std::unique_ptr<RefitWeightSet> takeRefitWeights();
 
@@ -97,12 +97,20 @@ private:
         int32_t resourceId;
     };
 
+    struct LoadStatistics;
+
+    void loadCheckpointWeights(nlohmann::json const& config, nlohmann::json const& bindings,
+        std::filesystem::path const& configPath, std::filesystem::path const& componentCheckpointDir,
+        std::filesystem::path const& targetCheckpointDir, cudaStream_t stream,
+        std::function<void()> const& checkCancelled, LoadStatistics& stats);
     void releasePluginResources() noexcept;
+    void registerPluginResources(nlohmann::json const& bindings, std::vector<Tensor> const& preparedWeights);
+    void publishPersistentWeights(nlohmann::json const& bindings, std::vector<Tensor>& preparedWeights);
 
     // One allocation owns every checkpoint-backed engine input and plugin
     // resource. Individual tensors below are stable, non-owning views into this
     // storage.
-    Tensor mWeightStorage{};
+    std::shared_ptr<Tensor> mWeightStorage{};
     std::unique_ptr<RefitWeightSet> mRefitWeights{};
     std::vector<Tensor> mWeights{};
     std::vector<Tensor> mPluginResourceTensors{};

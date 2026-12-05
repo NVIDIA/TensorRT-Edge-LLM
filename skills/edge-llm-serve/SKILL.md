@@ -15,9 +15,22 @@ description: Launch and verify TensorRT Edge-LLM's experimental OpenAI-compatibl
 Do the work; do not stop after printing a command. The default path is: launch,
 wait until ready, send one request, report, stop the server.
 
+## When not to use
+
+If the user has an ONNX file or a TensorRT/C++ engine directory, or wants to run
+`llm_inference`, stop: `trtedge serve` cannot take them. Say so in the first
+sentence, route the export, engine build and `llm_inference` run to
+`edge-llm-convert-model`, and do not write a `trtedge serve <engine-dir>` command.
+If an HTTP server is also wanted, offer `trtedge serve` on the original
+checkpoint as a separate path.
+
 ## Instructions
 
 Launch the server on loopback with a recorded PID and a log, wait for `/health/ready`, send one deterministic request that matches the user's modality, report the evidence, and stop the server unless the user asked to keep it. Add sizing, auth, media, tools, or batching only when asked.
+
+Required steps, and echo them in the answer: run directory, loopback bind,
+PID and log capture, `/health/ready` poll with a deadline, one deterministic
+request (a streamed one when asked), stop.
 
 ## Source of truth
 
@@ -67,8 +80,8 @@ every other option (batching, speculative decoding, tools and reasoning parsers,
 Three facts `--help` does not make obvious: speculative decoding cannot be
 combined with in-flight batching; the default server serializes requests, so
 concurrency needs `--enable-in-flight-batching` with a matching
-`--max-batch-size`; and requests beyond the running batch plus
-`--max-queued-requests` get HTTP 429. Use `--allowed-local-media-path` only for a
+`--max-batch-size`; and admission equals `--max-batch-size` plus
+`--max-queued-requests` (default 16), and requests beyond that get HTTP 429. Use `--allowed-local-media-path` only for a
 directory the user approved, and never print an API key.
 
 ## Prove the API
@@ -88,9 +101,11 @@ accuracy `edge-llm-benchmark-accuracy`. Do not time one `curl`.
 
 | Failure | Action |
 |---|---|
+| Connection refused, PID alive | Still loading: `kill -0 <pid>`, `tail -n 50 <log>`, then poll `curl -fsS http://127.0.0.1:<port>/health/ready` until the deadline |
 | Exits before ready | Report the first actionable log error (checkpoint access, memory, profile limits, native payload) |
 | 400 / 404 / 413 | Request schema or unknown field / served model name / input over `--max-input-len` |
-| 401 / 429 | API key / queue full |
+| 401 | The server was started with `--api-key`; send `Authorization: Bearer <key>` (never print it) |
+| 429 | Admission (`--max-batch-size` plus `--max-queued-requests`) is full; lower client concurrency or raise those flags, then rerun the load |
 | 503 | Shutting down, or the engine failed; read `/health` `reason` and the log |
 | Plugin or TensorRT load error | `edge-llm-install`; do not reinstall over the environment blindly |
 | Empty or wrong output | Keep the artifacts; `edge-llm-few-layer-test`, then `edge-llm-accuracy-debugging` |

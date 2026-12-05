@@ -36,11 +36,13 @@ struct SwaCacheConfig
 {
     int32_t windowSizeTokens{};
     int32_t replacementPageCount{kSWA_REPLACEMENT_PAGES};
+    int32_t publicationLag{};
 };
 
 inline bool operator==(SwaCacheConfig const& lhs, SwaCacheConfig const& rhs) noexcept
 {
-    return lhs.windowSizeTokens == rhs.windowSizeTokens && lhs.replacementPageCount == rhs.replacementPageCount;
+    return lhs.windowSizeTokens == rhs.windowSizeTokens && lhs.replacementPageCount == rhs.replacementPageCount
+        && lhs.publicationLag == rhs.publicationLag;
 }
 
 //! One absolute logical-to-physical binding in a bounded SWA window.
@@ -99,6 +101,14 @@ struct SwaKVCacheState : SwaWindowState
     std::vector<SwaPageBinding> newPageBindings;
     std::vector<SwaPageBinding> pendingRetireBindings;
     std::optional<int32_t> pendingEndpoint;
+    int32_t roundOldEndpoint{};
+};
+
+//! Physical target writes and the coherent visible prefix may differ after rejection or EOS.
+struct SwaCommitFrontier
+{
+    int32_t physical{};
+    int32_t publishable{};
 };
 
 //! Non-owning access to the bounded manager's settled per-sequence windows. The manager retains ownership and the

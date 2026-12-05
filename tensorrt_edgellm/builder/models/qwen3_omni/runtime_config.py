@@ -29,11 +29,10 @@ def update_talker_config(config: Dict[str, Any], root: Dict[str, Any], cfg,
     """Patch runtime config for the Omni talker component."""
     talker = _talker(root)
     config["model"] = str(talker.get("model_type", "qwen3_omni_talker"))
-    for key in ("tts_pad_token_id", "tts_bos_token_id", "tts_eos_token_id",
-                "codec_nothink_id", "codec_think_bos_id", "codec_think_eos_id",
+    for key in ("codec_nothink_id", "codec_think_bos_id", "codec_think_eos_id",
                 "codec_pad_id", "codec_bos_id", "codec_eos_token_id",
-                "codec_think_id", "accept_hidden_layer", "num_code_groups",
-                "tts_model_type", "codec_language_id", "spk_is_dialect"):
+                "codec_think_id", "num_code_groups", "tts_model_type",
+                "codec_language_id", "spk_is_dialect"):
         if key in talker:
             config[key] = talker[key]
         elif key in root:

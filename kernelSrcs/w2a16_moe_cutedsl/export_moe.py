@@ -8,7 +8,7 @@ import cuda.bindings.driver as cuda
 import cutlass
 import cutlass.cute as cute
 from cutedsl_utils import aot_placeholders
-from w2a16_moe_cutedsl.moe_kernel import W2A16MoeKernel
+from w2a16_moe_cutedsl.moe_kernel import MAX_LOGICAL_SMS, W2A16MoeKernel
 from w2a16_moe_cutedsl.umma_kernel import W2A16UmmaKernel
 
 
@@ -29,7 +29,7 @@ class MoeLaunch:
                  output: cute.Pointer, scratch1: cute.Pointer,
                  scratch2: cute.Pointer, locks: cute.Pointer, m: cutlass.Int32,
                  e: cutlass.Int32, intermediate_size: cutlass.Int32,
-                 stream: cuda.CUstream):
+                 logical_sms: cutlass.Int32, stream: cuda.CUstream):
         rows = cutlass.Int64(m) * 9
         route_capacity = rows + cutlass.Int64(e) * (self.row_tile - 1)
         a = cute.make_tensor(
@@ -53,7 +53,8 @@ class MoeLaunch:
             intermediate_size) // 16
         self.kernel(x, w1, w2, elements, elements, slot, a, fc2, s1, s2, unit,
                     unit, r, b, count, route_weights, t1, t2, lk, lut, e, m,
-                    cutlass.Int32(self.grid), intermediate_size, stream)
+                    logical_sms * self.kernel.blocks_per_sm, intermediate_size,
+                    stream)
 
 
 def export(args):
@@ -89,6 +90,7 @@ def export(args):
         cutlass.Int32(8),
         cutlass.Int32(512),
         cutlass.Int32(2560),
+        *(() if umma else (cutlass.Int32(MAX_LOGICAL_SMS), )),
         cuda.CUstream(0),
         options=aot_placeholders.compile_options('--opt-level=2'))
     Path(args.output_dir).mkdir(parents=True, exist_ok=True)

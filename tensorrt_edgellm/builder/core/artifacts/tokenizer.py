@@ -22,6 +22,8 @@ import stat
 import tempfile
 from typing import Optional
 
+from tensorrt_edgellm.chat_template import provider_compat_dir
+
 logger = logging.getLogger(__name__)
 
 RUNTIME_TOKENIZER_FILENAMES = (
@@ -80,17 +82,30 @@ def write_tokenizer_json_if_missing(model_dir: str, engine_dir: str) -> None:
     logger.info("Generated tokenizer.json from vocab.json and merges.txt")
 
 
+def _copy_writable(source: str, output_dir: str, filename: str) -> None:
+    # HF shared blobs are read-only; runtime copies must remain writable.
+    with tempfile.TemporaryDirectory(dir=output_dir) as temporary_dir:
+        staged = os.path.join(temporary_dir, filename)
+        shutil.copy2(source, staged)
+        os.chmod(staged, stat.S_IMODE(os.stat(staged).st_mode) | stat.S_IWUSR)
+        os.replace(staged, os.path.join(output_dir, filename))
+
+
 def copy_tokenizer_artifacts(model_dir: str, output_dir: str) -> None:
-    """Copy tokenizer files needed by runtime if they exist."""
+    """Copy tokenizer files needed by runtime if they exist.
+
+    A checkpoint without a root tokenizer.json falls back to the one in its
+    provider compatibility directory.
+    """
     for filename in RUNTIME_TOKENIZER_FILENAMES:
         source = os.path.join(model_dir, filename)
         if os.path.exists(source):
-            # HF shared blobs are read-only; runtime copies must remain writable.
-            with tempfile.TemporaryDirectory(dir=output_dir) as temporary_dir:
-                staged = os.path.join(temporary_dir, filename)
-                shutil.copy2(source, staged)
-                os.chmod(staged,
-                         stat.S_IMODE(os.stat(staged).st_mode)
-                         | stat.S_IWUSR)
-                os.replace(staged, os.path.join(output_dir, filename))
+            _copy_writable(source, output_dir, filename)
             logger.info("Copied %s", filename)
+    if os.path.exists(os.path.join(model_dir, "tokenizer.json")):
+        return
+    compat_dir = provider_compat_dir(model_dir)
+    if compat_dir is not None and (compat_dir / "tokenizer.json").is_file():
+        _copy_writable(str(compat_dir / "tokenizer.json"), output_dir,
+                       "tokenizer.json")
+        logger.info("Copied tokenizer.json from %s", compat_dir)

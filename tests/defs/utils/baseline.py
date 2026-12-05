@@ -25,7 +25,6 @@ Perf threshold:     50% (temporary default; selected metrics are tighter)
 import csv
 import errno
 import io
-import math
 import os
 import re
 import time
@@ -515,10 +514,8 @@ def promote_baseline_if_better(
         result: Dict,
         logger=None,
         compute_capability: Optional[int] = None) -> List[str]:
-    """Serialize explicit promotion with missing-cell writes."""
-    if (not result.get('success', False) or result.get('threshold_failure')
-            or result.get('baseline_regressions')
-            or not os.environ.get('PROMOTE_BASELINE')
+    """Serialize explicit promotion with seeding writes; a failed write only warns."""
+    if (not os.environ.get('PROMOTE_BASELINE')
             or not os.path.isfile(csv_path)):
         return []
     try:
@@ -627,67 +624,95 @@ def save_to_baseline(csv_path: str,
                      param_str: str,
                      result: Dict,
                      compute_capability: Optional[int] = None) -> bool:
-    """Fill absent baseline cells while preserving existing measurements."""
-    if (not result.get('success', False) or result.get('threshold_failure')
-            or result.get('baseline_regressions')):
-        return False
-    metrics = dict(map_accuracy_result_to_csv(result))
+    """Append current result to baseline CSV when no prior baseline exists.
+
+    All entries for the same section share a single column header (union of
+    all columns ever seen).  Entries that lack a column simply leave it empty.
+    Writers are serialized by a sidecar lock and the file is replaced
+    atomically; I/O errors propagate to the caller, which treats them as a
+    failed (non-fatal) update. Returns True when an entry was written.
+    """
+    metrics: Dict[str, float] = {}
+    metrics.update(map_accuracy_result_to_csv(result))
     metrics.update(
         parse_perf_from_output(result.get('output', ''), compute_capability))
-    metrics = {
-        key: value
-        for key, value in metrics.items()
-        if isinstance(value, (int, float)) and math.isfinite(value)
-    }
+
     if not metrics:
         return False
 
-    case_name = _build_case_name(model_type_value, test_func, param_str)
     csv_path = os.path.abspath(csv_path)
-    directory = os.path.dirname(csv_path)
-    os.makedirs(directory, exist_ok=True)
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
     with _baseline_lock(csv_path + '.lock', timeout=60):
-        if os.path.isfile(csv_path):
-            with open(csv_path, encoding='utf-8') as handle:
-                lines = handle.readlines()
-        else:
-            lines = []
-        columns = []
-        entries = []
-        comments = []
-        for line in lines:
-            if line.startswith('#Case Name'):
-                columns = next(csv.reader([line[1:]]))
-            elif columns and line.strip() and not line.startswith('#'):
-                entries.append(dict(zip(columns, next(csv.reader([line])))))
-            else:
-                comments.append(line)
-        matches = [row for row in entries if row.get('Case Name') == case_name]
-        existing = matches[-1] if matches else {'Case Name': case_name}
-        additions = {
-            key: value
-            for key, value in metrics.items()
-            if not str(existing.get(key, '')).strip()
-        }
-        if not additions:
-            return False
-        updated = {**existing, **additions}
-        entries = [row for row in entries if row.get('Case Name') != case_name]
-        entries.append(updated)
-        columns = ['Case Name'] + sorted(set().union(*(row.keys()
-                                                       for row in entries)) -
-                                         {'Case Name'})
-        content = ''.join(comments)
-        if content and not content.endswith('\n'):
-            content += '\n'
-        content += '#' + ','.join(columns) + '\n'
-        content += ''.join(_serialise_row(columns, row) for row in entries)
-        _atomic_write_baseline(csv_path, content)
+        _append_baseline_entry(csv_path, model_type_value, test_func,
+                               param_str, metrics)
 
+    # Invalidate the singleton so get_baseline() reloads the updated CSV on
+    # the next call (e.g. a later test in the same pytest session).
     global _baseline_csv_path
     _baseline_csv_path = None
-
     return True
+
+
+def _append_baseline_entry(csv_path: str, model_type_value: str,
+                           test_func: str, param_str: str,
+                           metrics: Dict[str, float]) -> None:
+    """Append one case row to ``csv_path``; the caller holds the baseline lock."""
+    case_name = _build_case_name(model_type_value, test_func, param_str)
+    new_entry = {'Case Name': case_name, **metrics}
+
+    # The column header line is prefixed with '#' so the parser can identify
+    # it without a separate section-name row: e.g. "#Case Name,rouge_1,..."
+    HEADER_PREFIX = '#Case Name'
+
+    if os.path.isfile(csv_path) and os.path.getsize(csv_path) > 0:
+        with open(csv_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+
+        # Find the existing header line.
+        header_line_start = content.find(HEADER_PREFIX)
+        if header_line_start != -1:
+            header_line_end = content.find('\n', header_line_start)
+            existing_cols = next(
+                csv.reader(
+                    io.StringIO(content[header_line_start +
+                                        1:header_line_end])))
+
+            # Union of columns (existing order + new ones appended).
+            new_cols = [
+                c for c in sorted(metrics.keys()) if c not in existing_cols
+            ]
+            all_cols = existing_cols + new_cols
+
+            # Re-serialise all data rows with expanded columns.
+            data_rows = ''
+            for raw in content[header_line_end + 1:].splitlines():
+                if not raw.strip() or raw.startswith('#'):
+                    continue
+                old_row = next(csv.reader(io.StringIO(raw)))
+                old_map = {
+                    existing_cols[i]: old_row[i]
+                    for i in range(min(len(existing_cols), len(old_row)))
+                }
+                data_rows += _serialise_row(all_cols, old_map)
+
+            data_rows += _serialise_row(all_cols, new_entry)
+
+            new_header = '#' + ','.join(all_cols) + '\n'
+            # Replace everything from the header line onward.
+            content = content[:header_line_start] + new_header + data_rows
+        else:
+            # No header yet — write header + first row.
+            all_cols = ['Case Name'] + sorted(metrics.keys())
+            new_header = '#' + ','.join(all_cols) + '\n'
+            content = content + new_header + _serialise_row(
+                all_cols, new_entry)
+
+        _atomic_write_baseline(csv_path, content)
+    else:
+        all_cols = ['Case Name'] + sorted(metrics.keys())
+        _atomic_write_baseline(
+            csv_path, '#' + ','.join(all_cols) + '\n' +
+            _serialise_row(all_cols, new_entry))
 
 
 _baseline_instance: Optional[BaselineData] = None

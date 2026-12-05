@@ -17,11 +17,13 @@
 
 // DFlash speculative decoding assembled around two substitute engines.
 
+#include "penaltyReference.h"
 #include "specSessionSupport.h"
 #include "substituteEngine.h"
 
 #include "common/executionPhase.h"
 #include "common/logger.h"
+#include "runtime/decoding/dflashDecodeUtils.h"
 
 #include <deque>
 #include <functional>
@@ -238,6 +240,35 @@ TEST_F(DFlashAssemblyTest, AcceptsTheWholeBlockInOneRoundWhenTheBaseGenuinelyAgr
     EXPECT_EQ(response.specVerifyCounts[0], 1) << "the whole block should be accepted in a single verify round";
     ASSERT_EQ(response.specAcceptanceLengths.size(), 1U);
     EXPECT_FLOAT_EQ(response.specAcceptanceLengths[0], static_cast<float>(kDFlashBlockSize));
+}
+
+// Given a base that peaks at one token on every row, a request with presence 2 and frequency 2, and a draft block
+//       proposing exactly the continuation those penalties give, so every draft repeats none of the tokens before it
+// When one round runs
+// Then the whole block is accepted in that round -- each verify row counted the drafts on its path, not only the
+//      committed output -- and the output is the host's penalized greedy decode
+TEST_F(DFlashAssemblyTest, PenalizesEachVerifyRowAlongItsDraftPath)
+{
+    PenaltyParams const params{2.0F, 2.0F, 1.0F};
+    auto const expected = penalizedGreedy(
+        promptTokenIds("a"), kDFlashBlockSize + 1, params, [](int32_t, int32_t) { return fakeLogitRow(kAgreedToken); });
+    auto baseEngine = makeEngine();
+    auto draftEngine = makeEngine();
+    ON_CALL(*baseEngine, execute(::testing::_)).WillByDefault(emit(agreedLogitsRows(kAgreedToken)));
+    // Draft position 0 restates the anchor; the proposals are positions 1 onwards.
+    ON_CALL(*draftEngine, execute(::testing::_))
+        .WillByDefault(emit({kAgreedToken, expected[1], expected[2], expected[3]}));
+    auto runtime = makeRuntime(makeArtifacts(std::move(baseEngine), std::move(draftEngine)));
+
+    auto request = makeGreedyRequest("a", kDFlashBlockSize + 1);
+    request.requests[0].presencePenalty = params.presence;
+    request.requests[0].frequencyPenalty = params.frequency;
+    rt::LLMGenerationResponse response;
+    ASSERT_TRUE(runtime.handleRequest(request, response, mStream));
+    ASSERT_EQ(response.outputIds.size(), 1U);
+    EXPECT_EQ(response.outputIds[0], expected);
+    ASSERT_EQ(response.specVerifyCounts.size(), 1U);
+    EXPECT_EQ(response.specVerifyCounts[0], 1) << "the penalized block must be accepted in one round";
 }
 
 // Given a DFlash V1 deployment whose draft and base agree on every token, and whose base verification writes a
@@ -2041,4 +2072,64 @@ TEST_F(DFlash2JumpForwardTest, ASamplingRequestWithoutJumpForwardKeepsRejectionS
 TEST_F(DFlashAssemblyTest, Seating)
 {
     expectSeating();
+}
+
+// Given a DFlash V2 deployment with is_causal=true (chain and DDTree) and one with is_causal=false
+// When makeCachedBlockDraftRuntimeConfig resolves the proposal attention policy
+// Then causal DFlash V2 resolves ProposalAttentionPolicy::kCausal and non-causal resolves kBidirectional
+TEST(DFlash2CausalPolicyTest, ResolvesProposalAttentionFromIsCausal)
+{
+    rt::DeploymentConfig deployment{};
+    deployment.base.specDecodeType = rt::SpecDecodeMode::kDFlash;
+    deployment.base.dflashVersion = rt::DFlashVersion::kV2;
+    deployment.base.vocabSize = 248320;
+    deployment.base.specDraftBlockSize = 8;
+    deployment.base.specDraftMaskTokenId = 248077;
+    deployment.base.specDraftCausalHead = true;
+
+    rt::LLMEngineConfig draft{};
+    draft.specDecodeType = rt::SpecDecodeMode::kDFlash;
+    draft.dflashVersion = rt::DFlashVersion::kV2;
+    draft.vocabSize = 248320;
+    draft.specDraftBlockSize = 8;
+    draft.specDraftMaskTokenId = 248077;
+    draft.specSelectorTopK = 16;
+    draft.outputVocabSize = 248320;
+    draft.specDraftCausalHead = true;
+    deployment.draft = draft;
+
+    rt::SpecDecodeConfig spec{};
+    spec.draftSteps = 1;
+    spec.draftTopK = 1;
+    spec.draftBlockSize = 8;
+    spec.verifyTokenCount = 8;
+    spec.draftHiddenSize = 128;
+    spec.baseOutputHiddenDim = 640;
+    deployment.specConfig = spec;
+
+    auto const causalChain = rt::dflash_utils::makeCachedBlockDraftRuntimeConfig(deployment);
+    EXPECT_EQ(causalChain.proposalAttention, rt::dflash_utils::ProposalAttentionPolicy::kCausal);
+    EXPECT_EQ(causalChain.treePolicy, rt::dflash_utils::BlockDraftTreePolicy::kLinear);
+
+    deployment.specConfig->draftTopK = 4;
+    deployment.specConfig->verifyTokenCount = 16;
+    auto const causalTree = rt::dflash_utils::makeCachedBlockDraftRuntimeConfig(deployment);
+    EXPECT_EQ(causalTree.proposalAttention, rt::dflash_utils::ProposalAttentionPolicy::kCausal);
+    EXPECT_EQ(causalTree.treePolicy, rt::dflash_utils::BlockDraftTreePolicy::kDDTree);
+
+    deployment.base.specDraftCausalHead = false;
+    deployment.draft->specDraftCausalHead = false;
+    auto const bidirectional = rt::dflash_utils::makeCachedBlockDraftRuntimeConfig(deployment);
+    EXPECT_EQ(bidirectional.proposalAttention, rt::dflash_utils::ProposalAttentionPolicy::kBidirectional);
+
+    deployment.base.specDraftCausalHead = true;
+    try
+    {
+        (void) rt::dflash_utils::makeCachedBlockDraftRuntimeConfig(deployment);
+        FAIL() << "Expected mismatched DFlash2 is_causal to throw";
+    }
+    catch (std::runtime_error const& err)
+    {
+        EXPECT_NE(std::string(err.what()).find("is_causal"), std::string::npos) << err.what();
+    }
 }

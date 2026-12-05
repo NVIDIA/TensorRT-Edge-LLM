@@ -40,6 +40,7 @@
 #include "runtime/decoding/dflashDecodeUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/decoding/requestStableRng.h"
 #include "runtime/decoding/specDecodeUtils.h"
 #include "sampler/sampling.h"
@@ -150,9 +151,9 @@ DFlashDecoder::DFlashDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
     // model and EAGLE/MTP drafts.
     auto& kvMgr = mDraftCacheManager.getKVCacheManager();
     int32_t localAttnIdx = 0;
-    for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(draftCfg.layerTypes.size()); ++absIdx)
+    for (LayerSpec const& spec : draftCfg.layers)
     {
-        if (draftCfg.layerTypes[absIdx] != HybridCacheManager::LayerType::kAttention)
+        if (!spec.isAttention())
         {
             continue;
         }
@@ -181,6 +182,7 @@ DFlashDecoder::DFlashDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
     mTreeNodeScores = Tensor({maxBatch, mBlockDraft.verifyTokenCount}, DeviceType::kGPU, trt_edgellm::DataType::kFLOAT,
         "DFlash::treeNodeScores");
     mValidCounts = Tensor({maxBatch}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "DFlash::validCounts");
+    mHostValidCounts = Tensor({maxBatch}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "DFlash::hostValidCounts");
     mVerifyTokenIds = Tensor({maxBatch, specConfig.jumpVerifyTokenCount}, DeviceType::kGPU,
         trt_edgellm::DataType::kINT32, "DFlash::verifyTokenIds");
     int32_t const maxAcceptBufferSize
@@ -889,6 +891,17 @@ bool DFlashDecoder::runBaseVerification(DecodingInferenceContext& context)
             mRuntime.logitBias, mRuntime.base.pipelineIO.outputLogits, context, verifyTokenCount, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        bool const tree = useTreeVerification();
+        SpecVerifyInputs const verified{tree ? mTreeTokenIds : mVerifyTokenIds,
+            mJump.validCounts(tree ? &mValidCounts : nullptr),
+            tree ? &mRuntime.base.pipelineIO.specTreeParentIds : nullptr,
+            tree ? &mRuntime.base.pipelineIO.specTreeDepths : nullptr, activeBatchSize, verifyTokenCount,
+            mRuntime.deployment.specConfig->maxPathLength, mRuntime.deployment.specConfig->verifyLayout, tree};
+        applyPenaltiesVerify(
+            mRuntime.penalty, mRuntime.base.pipelineIO.outputLogits, context, verified, context.stream);
+    }
 
     if (context.hasGuidedDecoding)
     {
@@ -952,12 +965,13 @@ bool DFlashDecoder::runBaseVerification(DecodingInferenceContext& context)
     }
 
     std::optional<decoder_utils::ForcedPathInfo> forcedPath = mJump.forcedPath(mAcceptedTokenIndices);
+    decoder_utils::ValidTreeCounts const treeCounts{&mValidCounts, &mHostValidCounts};
     // Step 8: Append accepted tokens to context (includes the round's D2H sync). A grafting round proposes the plain
     // round's drafts; its forced tokens are neither drafts nor bonus.
     decoder_utils::appendAcceptedTokens(context, mHostAcceptLengths, mHostAcceptedTokenIds, mAcceptLength,
         mAcceptedTokenIds, maxAcceptLength, mRuntime.tokenizer, context.stream, mBlockDraft.verifyTokenCount - 1,
-        nullptr, decoder_utils::forcedAcceptanceLength(mRuntime, context), !useTreeVerification(),
-        forcedPath ? &*forcedPath : nullptr);
+        nullptr, decoder_utils::forcedAcceptanceLength(mRuntime, context),
+        useTreeVerification() ? &treeCounts : nullptr, forcedPath ? &*forcedPath : nullptr);
 
     if (context.hasGuidedDecoding)
     {
@@ -1048,22 +1062,22 @@ void DFlashDecoder::bindTargetHiddenDelta(Tensor& source, int32_t activeBatchSiz
         return;
     }
 
-    int32_t const reserveBatchSize = mRuntime.maxRuntimeBatchSize;
-    int64_t const requiredBytes = static_cast<int64_t>(reserveBatchSize) * maxDeltaLen * mBlockDraft.baseOutputHiddenDim
-        * static_cast<int64_t>(utils::getTypeSize(trt_edgellm::DataType::kHALF));
-    if (mDraftPrefillTargetHidden.getMemoryCapacity() < requiredBytes)
-    {
-        mDraftPrefillTargetHidden = Tensor{};
-        mDraftPrefillTargetHidden = Tensor({reserveBatchSize, maxDeltaLen, mBlockDraft.baseOutputHiddenDim},
-            DeviceType::kGPU, trt_edgellm::DataType::kHALF, "DFlashDraft::prefillTargetHiddenScratch");
-    }
-    compactTargetHidden(mDraftPrefillTargetHidden);
+    // Only a request admitted mid-flight (in-flight batching) gets here: its prompt prefills alone and leaves the
+    // last position to decode. Batch 1, so the delta is the source's leading rows; bind the source directly, no copy.
+    check::check(
+        activeBatchSize == 1, "DFlash target-hidden delta wider than the block needs a single-sequence prefill");
+    check::check(
+        source.reshape({activeBatchSize, maxDeltaLen, mBlockDraft.baseOutputHiddenDim}), "Tensor reshape failed");
+    mDraftTensorMap.set(binding_names::kDFlashTargetHiddenConcat, source);
 }
 
 void DFlashDecoder::initializeDraftRaggedBindings(LLMEngineConfig const& draftCfg)
 {
     int32_t const maxBatch = mRuntime.deployment.maxRuntimeBatchSize();
-    int64_t const maxDeltaTokens = static_cast<int64_t>(maxBatch) * draftCfg.maxKVCacheCapacity;
+    // Widest delta: a prefill suffix, bounded by the input length, or a decode delta within the block.
+    int32_t const maxDeltaLen = std::max({mRuntime.deployment.base.maxSupportedInputLength,
+        draftCfg.maxSupportedInputLength, mBlockDraft.blockSize, mRuntime.deployment.specConfig->jumpMaxPathLength});
+    int64_t const maxDeltaTokens = static_cast<int64_t>(maxBatch) * maxDeltaLen;
     mDraftDeltaRopeCosSin = Tensor({maxDeltaTokens, draftCfg.rotaryDim}, DeviceType::kGPU,
         trt_edgellm::DataType::kFLOAT, "DFlashDraft::deltaRopeCosSin");
     mDraftDeltaPositions
@@ -1212,6 +1226,15 @@ bool DFlashDecoder::captureCudaGraphs(cudaStream_t stream)
                 kDecodeProfile, mRuntime.deployment.base.resetDims(), mRuntime.base.tensorMap, stream))
         {
             LOG_ERROR("failed to reset base executor context during graph-capture teardown");
+        }
+        // The capture warmups ran both engines on the simulated cache and left their K/V (possibly non-finite)
+        // behind; resetting the lengths does not discard it, and later requests read it past their committed length.
+        mRuntime.base.cacheManager.getKVCacheManager().clear(stream);
+        mDraftCacheManager.getKVCacheManager().clear(stream);
+        // The clears are queued asynchronously; wait here so a request issued on another stream cannot overlap them.
+        if (cudaStreamSynchronize(stream) != cudaSuccess)
+        {
+            LOG_ERROR("failed to synchronize after clearing the KV pools during graph-capture teardown");
         }
     }};
 

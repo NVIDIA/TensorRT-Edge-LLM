@@ -304,23 +304,33 @@ cmake -S . -B build-safety -DENABLE_SAFETY_RUNTIME=ON \
 cmake --build build-safety --target edgellmSafetyRuntime
 ```
 
-Standard TensorRT, the ONNX parser, Standard Edge-LLM targets, and examples are
-not configured in this mode. A matching platform CUDA compiler is required by
-the attention kernels. D7QS additionally requires the licensed QNX toolchain and
-`QNX_SAFE_PDK_ROOT` pointing to the matching DRIVE Safety PDK.
+This package contains only the Safety Runtime, so this mode configures only the
+targets that depend solely on it: the Safety Runtime, its plugin, and
+`examples/safety`. Targets that need Standard TensorRT or the ONNX parser,
+including the `examples/cpp` applications and engine builders, are not
+configured. A matching platform CUDA compiler is
+required by the attention kernels. D7QS additionally requires `IS_QNX_SAFE=ON`,
+the licensed QNX toolchain, and `QNX_SAFE_PDK_ROOT` pointing to the matching
+DRIVE Safety PDK.
+
+> **Note:** With `EDGELLM_SAFETY_ONLY_PACKAGE=OFF` (the default), the Standard
+> targets and the `examples/cpp` applications are configured as well. This
+> combined build also requires the Standard dependencies; see
+> [Installation](../../docs/source/user_guide/getting_started/installation.md).
 
 For functional validation on standard QNX, keep the runtime-only package scope
-and set `QNX_SAFE_CUDA=OFF`, with standard QNX CUDA target paths and a matching
+and set `IS_QNX_SAFE=OFF`, with standard QNX CUDA target paths and a matching
 standard-QNX `libnvinfer_safe` package:
 
 ```bash
 cmake -S . -B build-safety-qnx-standard \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/aarch64_qnx_toolchain.cmake" \
   -DENABLE_SAFETY_RUNTIME=ON -DEDGELLM_SAFETY_ONLY_PACKAGE=ON \
-  -DQNX_SAFE_CUDA=OFF -DQNX_SAFE_PDK_ROOT= \
+  -DIS_QNX_SAFE=OFF -DQNX_SAFE_PDK_ROOT= \
   -DCUDA_CTK_VERSION="$CUDA_CTK_VERSION" \
   -DQNX_CUDA_TARGET_ROOT="$QNX_CUDA_TARGET_ROOT" \
   -DCUDA_DIR="$CUDA_DIR" -DCUDA_TARGET_DIR="$CUDA_TARGET_DIR" \
+  -DTRT_PACKAGE_DIR="$TENSORRT_SAFE_ROOT" \
   -DTENSORRT_SAFE_ROOT="$TENSORRT_SAFE_ROOT" \
   -DCMAKE_CUDA_ARCHITECTURES=110a \
   -DEDGELLM_SAFETY_FMHA_ARTIFACT_DIR="$EDGELLM_SAFETY_FMHA_ARTIFACT_DIR" \
@@ -329,11 +339,16 @@ cmake --build build-safety-qnx-standard \
   --target edgellmSafetyRuntime safetyPluginLinkCheck safetyEngineSmoke safetyRunnerSmoke
 ```
 
+For QNX cross builds, `TRT_PACKAGE_DIR` must also point to the Safety Runtime
+package: the toolchain adds only that variable to the CMake find root path, so
+`TENSORRT_SAFE_ROOT` alone is not found.
+
 Ordinary QNX CUDA is used by the probes without NvDVMS gates. Deploy their matching
 standard-QNX engine companion and runtime libraries; driver stubs are link-only.
-`QNX_SAFE_CUDA` defaults to `EDGELLM_SAFETY_ONLY_PACKAGE` when first configuring,
-so Safe CUDA is selected for the D7QS runtime-only build. Use a fresh build
-directory when changing this platform selection.
+`IS_QNX_SAFE` selects the QNX target platform and defaults to `OFF`. Set it to
+`ON` for QNX Safety; the toolchain selects Safe CUDA and the DRIVE lifecycle
+libraries. `EDGELLM_SAFETY_ONLY_PACKAGE` controls the build's dependency scope
+independently. Use a fresh build directory when changing the target platform.
 
 QNX builds default to SDK cross-GCC/G++ with a warning when `QNX_USE_QCC`
 is unset. Set it to `0` to select GCC explicitly or `1` for licensed `qcc/q++`.
@@ -397,6 +412,10 @@ after GPU completion and destruction of every borrowing graph/plugin. Implicit
 CUDA cleanup is not performed by owners, and they cannot be reinitialized after
 failure or release.
 
+> **Note:** On D7QS (`IS_QNX_SAFE=ON`), `llm_inference_safe` participates in the
+> NvDVMS VM state management. Refer to the DriveOS NvDVMS state management
+> documentation for details.
+
 ## Verification
 
 Configure `tests/safety` separately with the TensorRT Standard and Safety headers,
@@ -446,8 +465,9 @@ Native attention operations are used by the Safety InternVL visual exporter.
 is validated separately by the synthetic probe.
 
 For QNX Safety, configure the standalone tests with
-`EDGELLM_TEST_QNX_SAFE=ON`, `EDGELLM_SAFETY_ONLY_PACKAGE=ON`, Safe CUDA paths and
-`QNX_SAFE_PDK_ROOT`. `safetyKernelSmoke` is built instead of the Standard
+`IS_QNX_SAFE=ON`, `EDGELLM_TEST_QNX_SAFE=ON`,
+`EDGELLM_SAFETY_ONLY_PACKAGE=ON`, Safe CUDA paths, and `QNX_SAFE_PDK_ROOT`.
+`safetyKernelSmoke` is built instead of the Standard
 negative-test suite. D64/D128 visual ragged and causal contiguous attention are
 checked against uniform attention references, including KV cache writes.
 Nonzero-Q/K RoPE arithmetic and failure injection are covered by the Standard tests.

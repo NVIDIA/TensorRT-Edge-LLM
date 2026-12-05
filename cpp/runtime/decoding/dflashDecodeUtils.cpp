@@ -82,14 +82,16 @@ CachedBlockDraftRuntimeConfig makeCachedBlockDraftRuntimeConfig(DeploymentConfig
         std::string(specDecodeModeName(userMode)) + " does not support reduced-vocabulary base engines.");
 
     auto const& spec = *deployment.specConfig;
+    bool const isDFlash2 = userMode == SpecDecodeMode::kDFlash && deployment.base.dflashVersion == DFlashVersion::kV2;
     CachedBlockDraftRuntimeConfig cfg;
     cfg.userMode = userMode;
-    cfg.proposalAttention = userMode == SpecDecodeMode::kJetSpec ? ProposalAttentionPolicy::kCausal
-                                                                 : ProposalAttentionPolicy::kBidirectional;
+    cfg.proposalAttention
+        = (userMode == SpecDecodeMode::kJetSpec || (isDFlash2 && deployment.draft->specDraftCausalHead))
+        ? ProposalAttentionPolicy::kCausal
+        : ProposalAttentionPolicy::kBidirectional;
     cfg.treePolicy = spec.draftTopK > 1 ? BlockDraftTreePolicy::kDDTree : BlockDraftTreePolicy::kLinear;
     cfg.blockSize = runtimeBlockSize(deployment);
     cfg.verifyTokenCount = spec.verifyTokenCount;
-    bool const isDFlash2 = userMode == SpecDecodeMode::kDFlash && deployment.base.dflashVersion == DFlashVersion::kV2;
     // DFlash V1/JetSpec/Domino DDTree reads logits rows [anchor, proposals...] of the full block; a DFlash2 draft
     // emits only the blockSize - 1 proposal rows.
     cfg.proposalLen = cfg.treePolicy == BlockDraftTreePolicy::kDDTree && !isDFlash2 ? cfg.blockSize : cfg.blockSize - 1;
@@ -126,6 +128,11 @@ CachedBlockDraftRuntimeConfig makeCachedBlockDraftRuntimeConfig(DeploymentConfig
         ELLM_CHECK(cfg.candidateTopK <= maxCandidateTopK,
             "cached block draft DDTree candidateTopK=" + std::to_string(cfg.candidateTopK) + " exceeds the limit of "
                 + std::to_string(maxCandidateTopK) + ".");
+    }
+    if (isDFlash2)
+    {
+        ELLM_CHECK(deployment.base.specDraftCausalHead == deployment.draft->specDraftCausalHead,
+            "DFlash2 base and draft must declare the same dflash_config.is_causal.");
     }
     if (userMode == SpecDecodeMode::kJetSpec)
     {

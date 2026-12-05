@@ -173,14 +173,6 @@ class OpenAIServingChat:
             )
         except PermissionError as exc:
             raise ServerError(str(exc), status_code=403) from exc
-        if request.frequency_penalty != 0:
-            raise UnsupportedFeatureError(
-                "frequency_penalty is not supported by the Edge-LLM runtime",
-                param="frequency_penalty")
-        if request.presence_penalty != 0:
-            raise UnsupportedFeatureError(
-                "presence_penalty is not supported by the Edge-LLM runtime",
-                param="presence_penalty")
         try:
             tool_config = validate_tool_request(request.messages,
                                                 request.tools,
@@ -266,6 +258,9 @@ class OpenAIServingChat:
             num_logprobs=num_logprobs,
             stop=request.stop_strings,
             logit_bias=logit_bias,
+            presence_penalty=request.presence_penalty,
+            frequency_penalty=request.frequency_penalty,
+            repetition_penalty=request.repetition_penalty,
             guided_decoding=guided_decoding,
             jump_forward=jump_forward,
             skip_special_tokens=(parser is None

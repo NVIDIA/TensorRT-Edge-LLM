@@ -62,6 +62,7 @@ class CMakeSnapshot:
     targets: typing.Tuple[CMakeTarget, ...]
     compile_outputs: typing.Mapping[typing.Tuple[str, pathlib.Path], pathlib.Path]
     tool_paths: typing.Mapping[str, pathlib.Path]
+    compile_directories: typing.Mapping[pathlib.Path, pathlib.Path] = dataclasses.field(default_factory=dict)
 
 
 def load_snapshot(repo_root: pathlib.Path, build_root: pathlib.Path, configuration: str,
@@ -72,13 +73,14 @@ def load_snapshot(repo_root: pathlib.Path, build_root: pathlib.Path, configurati
         raise common.BoundaryError("CMake source root does not match repo-root")
     targets = load_targets(build_root, model.source_root, model.target_references)
     compile_targets = tuple(target for target in targets if target.name in compile_target_names)
-    compile_outputs = load_compile_outputs(build_root, compile_targets)
+    compile_directories = {}
+    compile_outputs = load_compile_outputs(build_root, compile_targets, compile_directories)
     tools = load_tool_paths(build_root)
     known_ids = {target.id for target in targets}
     for target in targets:
         if any(dependency not in known_ids for dependency in target.dependency_ids):
             raise common.BoundaryError(f"target dependency ID is absent: {target.name}")
-    return CMakeSnapshot(configuration, model.generator, targets, compile_outputs, tools)
+    return CMakeSnapshot(configuration, model.generator, targets, compile_outputs, tools, compile_directories)
 
 
 def select_codemodel(build_root: pathlib.Path, configuration: str) -> CodemodelSelection:
@@ -181,11 +183,29 @@ def load_sources(document: typing.Mapping[str, typing.Any], build_root: pathlib.
         if group is not None and (type(group) is not int or group < 0 or group >= len(groups)):
             raise common.BoundaryError(
                 f"source compileGroupIndex is invalid: {row['path']}")
+        # File API lists a custom target's phony Make rule as a generated
+        # source. It is build-system metadata, not a file to hash or compile.
+        source_groups = document.get("sourceGroups", [])
+        source_group = row.get("sourceGroupIndex")
+        rule_names = {("", document.get("name")), ("CMake Rules", f"{document.get('name')}.rule")}
+        path = pathlib.Path(row["path"])
+        if (document.get("type") == "UTILITY" and group is None
+                and row.get("isGenerated") is True
+                and type(source_group) is int
+                and 0 <= source_group < len(source_groups)
+                and path.parent.name == "CMakeFiles"
+                and (source_groups[source_group].get("name"), path.name) in rule_names):
+            candidates = (_resolve_from(source_root, row["path"]),
+                          _resolve_from(build_root, row["path"]))
+            if not any(common.is_below(candidate, build_root) for candidate in candidates):
+                raise common.BoundaryError("CMake rule escapes build root")
+            continue
         root = build_root if row.get("isGenerated", False) else source_root
         sources.append(SourceRecord(_rooted(root, row["path"]), group))
     return tuple(sorted(sources, key=lambda source: str(source.path)))
 
-def load_compile_outputs(build_root: pathlib.Path, targets: typing.Sequence[CMakeTarget]) \
+def load_compile_outputs(build_root: pathlib.Path, targets: typing.Sequence[CMakeTarget],
+                         directories: typing.Optional[typing.MutableMapping[pathlib.Path, pathlib.Path]] = None) \
         -> typing.Mapping[typing.Tuple[str, pathlib.Path], pathlib.Path]:
     """Args: build root/targets. Returns: object map. Raises: BoundaryError for ambiguous provenance."""
     rows = _read_json(pathlib.Path(build_root) / "compile_commands.json", build_root, 16777216)
@@ -218,6 +238,8 @@ def load_compile_outputs(build_root: pathlib.Path, targets: typing.Sequence[CMak
             raise common.BoundaryError(
                 f"invalid target-owned compile output: {object_path}")
         outputs[key] = object_path
+        if directories is not None:
+            directories[object_path] = directory
         observed_objects.add(object_path)
     for target in targets:
         for source in target.sources:
@@ -229,11 +251,15 @@ def load_compile_outputs(build_root: pathlib.Path, targets: typing.Sequence[CMak
 
 def load_dependency_paths(
         options: common.Options,
-        object_path: pathlib.Path) -> typing.Tuple[pathlib.Path, ...]:
+        object_path: pathlib.Path,
+        working_directory: typing.Optional[pathlib.Path] = None) -> typing.Tuple[pathlib.Path, ...]:
     """Return repository paths named by one compiler-generated object depfile."""
     depfile = pathlib.Path(f"{object_path}.d")
     tokens = _load_dependency_tokens(depfile, options.build_root)
-    paths = (_resolve_repository_dependency(token, options)
+    directory = working_directory if working_directory is not None else options.build_root
+    if not common.is_below(directory, options.build_root):
+        raise common.BoundaryError("compiler working directory escapes build root")
+    paths = (_resolve_repository_dependency(token, options, directory)
              for token in tokens)
     return tuple(sorted({path for path in paths if path is not None}, key=str))
 
@@ -259,11 +285,12 @@ def _load_dependency_tokens(depfile: pathlib.Path,
 
 
 def _resolve_repository_dependency(
-        token: str, options: common.Options) -> typing.Optional[pathlib.Path]:
+        token: str, options: common.Options,
+        working_directory: pathlib.Path) -> typing.Optional[pathlib.Path]:
     """Return one canonical repository dependency, or None for external paths."""
     candidate = pathlib.Path(token)
     if not candidate.is_absolute():
-        candidate = options.build_root / candidate
+        candidate = working_directory / candidate
     canonical = candidate.resolve(strict=False)
     return canonical if common.is_below(canonical, options.repo_root) else None
 
@@ -408,7 +435,9 @@ def _target_row(context: common.BoundaryContext, target: CMakeTarget) -> typing.
     """Return normalized plan evidence for one target."""
     objects = [{
         "source": source.relative_to(context.options.repo_root).as_posix(),
-        "object": path.relative_to(context.options.build_root).as_posix()
+        "object": path.relative_to(context.options.build_root).as_posix(),
+        "directory": context.cmake_snapshot.compile_directories.get(
+            path, context.options.build_root).relative_to(context.options.build_root).as_posix()
     } for (owner, source), path in context.cmake_snapshot.compile_outputs.items() if owner == target.name]
     return {
         "name": target.name,

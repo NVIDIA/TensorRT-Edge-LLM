@@ -62,6 +62,13 @@ It also accepts `--build-dir` and `--python` to point at a non-default build dir
 interpreter (handy when working across machines); they default to `<repo>/build` and
 `python3` and are omitted here to keep the common case simple.
 
+Use `--golden-python /path/to/reference-env/bin/python` (or
+`EDGE_LLM_GOLDEN_PYTHON`) when the HF reference requires a newer Transformers
+version than the exporter. Only golden generation uses that interpreter; export
+and comparison continue to use `--python`. Pin the reference version and use a
+fresh golden cache when validating a new implementation.
+
+
 Each round prints the minimum cosine and the worst norm ratio (each with the tensor that hit
 it), the maximum absolute difference, and an `allclose` flag at the given `--atol` / `--rtol`;
 the final line reports the worst of both over the whole run alongside the thresholds.
@@ -377,6 +384,8 @@ has tried, not that the model is unsupported.
 | `model_type` | Checkpoint (layers) | Flags beyond `--model` / `--num-layers` | Worst cosine | Gate |
 | --- | --- | --- | --- | --- |
 | dense decoder | Qwen3-0.6B (4) | — | 0.99998 | `0.99` |
+| lfm2 short-conv/attention hybrid | LiquidAI/LFM2.5-2.6B (3) | — | 0.99994-0.99996 | `0.99` |
+| lfm2 short-conv/attention hybrid | LiquidAI/LFM2.5-2.6B (3) | `--direct-builder` | 0.99995-0.99996 | `0.99` |
 | nemotron_h | NVIDIA-Nemotron-3-Nano-4B-NVFP4 (4) | — | — | `0.96` |
 | gated-deltanet hybrid | Qwen3.5-0.8B (4) | — | — | `0.99` |
 | gemma4_unified | gemma-4-12B-it (4) | `--direct-builder` | 0.99991 | `0.99` |

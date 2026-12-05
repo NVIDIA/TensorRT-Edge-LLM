@@ -36,7 +36,8 @@ CompactPhaseSupport mamba2SsdCompactSupport([[maybe_unused]] int32_t headDim, [[
     try
     {
         if (CuteDslSSDRunner::canImplementPacked(headDim, stateDim, smVersion)
-            || CuteDslSSDRunner::canImplementPackedStatePool(headDim, stateDim, smVersion))
+            || ((smVersion == 120 || smVersion == 121)
+                && CuteDslSSDRunner::canImplementPackedStatePool(headDim, stateDim, smVersion)))
         {
             return {true, nullptr};
         }

@@ -52,9 +52,9 @@ std::string refusalOf(Fold const& fold)
 
 // Given the runner table this library ships,
 // When its request vocabulary is collected,
-// Then it holds the sampling keys llm_inference and qwen3_tts_inference request files set, the style fields those
-// files set at their top level, the MiniMax-H3 seed and video size, and the subtalker_*, speaker and
-// prompt_speaker_codes spellings of qwen3_tts_inference files.
+// Then it holds the sampling keys llm_inference and TTS request files set, the style fields those files set at
+// their top level, the MiniMax-H3 seed and video size, and the subtalker_*, speaker and prompt_speaker_codes
+// spellings of TTS request files.
 TEST(RequestVocabularyTest, TheShippedRunnersReadWhatTheExistingRequestFilesSet)
 {
     auto const vocabulary = vocabularyOf(trt_edgellm::rt::multiStage::builtinRunners());

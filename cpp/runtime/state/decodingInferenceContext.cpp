@@ -50,7 +50,6 @@ void exchangeExecutionRows(DecodingInferenceContext& context, size_t a, size_t b
     swap(context.jumpForwardEnabled[a], context.jumpForwardEnabled[b]);
     swap(context.pendingTokens[a], context.pendingTokens[b]);
     swap(context.jumpForwardStats[a], context.jumpForwardStats[b]);
-    swap(context.callbackEmittedTokenCounts[a], context.callbackEmittedTokenCounts[b]);
     swap(context.slotStreams[a], context.slotStreams[b]);
     swap(context.stopStringsPerSlot[a], context.stopStringsPerSlot[b]);
     swap(context.samplingParams[a], context.samplingParams[b]);
@@ -63,6 +62,7 @@ void exchangeExecutionRows(DecodingInferenceContext& context, size_t a, size_t b
     swap(context.proposedDraftTokens[a], context.proposedDraftTokens[b]);
     swap(context.decodeRounds[a], context.decodeRounds[b]);
     swap(context.logitBiasPerSlot[a], context.logitBiasPerSlot[b]);
+    swap(context.penaltyParams[a], context.penaltyParams[b]);
     swap(context.stepLogprobs[a], context.stepLogprobs[b]);
     if (!context.prunedPrefillTokens.empty())
     {
@@ -158,10 +158,10 @@ int32_t DecodingInferenceContext::appendSlot(SlotSeed seed, SequenceIdentity ide
     jumpForwardEnabled.reserve(nextSize);
     pendingTokens.reserve(nextSize);
     jumpForwardStats.reserve(nextSize);
-    callbackEmittedTokenCounts.reserve(nextSize);
     slotStreams.reserve(nextSize);
     stopStringsPerSlot.reserve(nextSize);
     logitBiasPerSlot.reserve(nextSize);
+    penaltyParams.reserve(nextSize);
     stepLogprobs.reserve(nextSize);
     if (!prunedPrefillTokens.empty())
     {
@@ -202,9 +202,6 @@ int32_t DecodingInferenceContext::appendSlot(SlotSeed seed, SequenceIdentity ide
     pendingTokens.push_back(0);
     jumpForwardStats.push_back({});
 
-    // Seeded to the prompt length so streaming and callbacks emit only generated tokens, exactly as
-    // a slot set up at request start is seeded.
-    callbackEmittedTokenCounts.push_back(static_cast<int32_t>(promptLength));
     slotStreams.push_back(std::move(slotState));
 
     stopStringsPerSlot.push_back(std::move(seed.stopStrings));
@@ -214,6 +211,9 @@ int32_t DecodingInferenceContext::appendSlot(SlotSeed seed, SequenceIdentity ide
     // The GPU-side table is indexed by slot, so any bias anywhere means the grown table must go up
     // again -- mirroring what eviction does after it compacts.
     logitBiasGpuDirty = hasLogitBias;
+
+    penaltyParams.push_back(seed.penalty);
+    hasPenalty = hasPenalty || penaltyIsActive(seed.penalty);
 
     stepLogprobs.push_back(std::move(logprobs));
 
@@ -281,10 +281,10 @@ bool DecodingInferenceContext::perSlotSizesConsistent() const noexcept
         && committedLengths.size() == expected && requestIds.size() == expected && residentRefs.size() == expected
         && finishedStates.size() == expected && batchIndexMapping.size() == expected && thinkingDone.size() == expected
         && guidedReasoningEnded.size() == expected && jumpForwardEnabled.size() == expected
-        && pendingTokens.size() == expected && jumpForwardStats.size() == expected
-        && callbackEmittedTokenCounts.size() == expected && slotStreams.size() == expected
+        && pendingTokens.size() == expected && jumpForwardStats.size() == expected && slotStreams.size() == expected
         && stopStringsPerSlot.size() == expected && logitBiasPerSlot.size() == expected
-        && stepLogprobs.size() == expected && (prunedPrefillTokens.empty() || prunedPrefillTokens.size() == expected);
+        && penaltyParams.size() == expected && stepLogprobs.size() == expected
+        && (prunedPrefillTokens.empty() || prunedPrefillTokens.size() == expected);
 }
 
 void DecodingInferenceContext::initialize(int32_t batchSize, int32_t maxGenLength,
@@ -332,12 +332,12 @@ void DecodingInferenceContext::initialize(int32_t batchSize, int32_t maxGenLengt
     logitBiasPerSlot.resize(batchSize);
     hasLogitBias = false;
     logitBiasGpuDirty = false;
+    penaltyParams.assign(batchSize, PenaltyParams{});
+    hasPenalty = false;
     hasGuidedDecoding = false;
     guidedUnsatisfiableSlots.clear();
     guidedMaskSuppressedPerSlot.clear();
     enableThinking = false;
-    callbackEmittedTokenCounts.clear();
-    callbackEmittedTokenCounts.resize(batchSize, 0);
     shouldStopAfterAcceptedToken = {};
 
     batchIndexMapping.resize(batchSize);

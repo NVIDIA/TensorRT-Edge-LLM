@@ -32,7 +32,7 @@ namespace rt
 //! One runtime request facade over orthogonal execution paging and context-reuse clients.
 //!
 //! Context reuse owns cache-record references while bounded SWA owns sparse-table transitions. Either client may be
-//! active alone, or both may be composed for vanilla bounded-SWA context reuse.
+//! active alone, or both may be composed for bounded-SWA context reuse.
 class ManagedKVCacheRequest final
 {
 public:
@@ -118,6 +118,9 @@ private:
     std::vector<int32_t> mBaseExtraTokensScratch;
     std::vector<int32_t> mDraftExtraTokensScratch;
     std::optional<ContextCacheRequest> mContextRequest;
+    DecodingTokenStateContract mTokenStateContract{DecodingTokenStateContract::kCommittedPlusLookahead};
+    std::vector<int8_t> mFinishedBeforeDecode;
+    std::vector<SwaCommitFrontier> mSwaFrontiers;
     //! Declared last so SWA work is drained before context-cache leases release their page references.
     std::optional<BoundedSwaKVPageManager::RequestHandle> mSwaRequest;
 };

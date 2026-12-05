@@ -55,7 +55,7 @@ static_assert(!HasResidentSlotMovementApi<rt::HybridCacheManager>::value,
     "resident state must not expose execution-row slot compaction");
 
 // Fill every element of one batch slot with a given half value.
-void fillSlotHalf(rt::Tensor& tensor, int32_t batchIdx, float value)
+void fillSlotHalf(rt::Tensor& tensor, int32_t batchIdx, float value, cudaStream_t stream)
 {
     auto const& shape = tensor.getShape();
     int64_t batchStride = 1;
@@ -65,8 +65,10 @@ void fillSlotHalf(rt::Tensor& tensor, int32_t batchIdx, float value)
     }
     std::vector<half> host(static_cast<size_t>(batchStride), __float2half(value));
     int64_t const elemOffset = static_cast<int64_t>(batchIdx) * batchStride;
-    CUDA_CHECK(cudaMemcpy(static_cast<half*>(tensor.rawPointer()) + elemOffset, host.data(),
-        static_cast<size_t>(batchStride) * sizeof(half), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpyAsync(static_cast<half*>(tensor.rawPointer()) + elemOffset, host.data(),
+        static_cast<size_t>(batchStride) * sizeof(half), cudaMemcpyHostToDevice, stream));
+    // Complete the upload before releasing the temporary host buffer.
+    CUDA_CHECK(cudaStreamSynchronize(stream));
 }
 
 // Read one batch slot back into a host vector of half.
@@ -105,11 +107,11 @@ void expectSlotEqHalf(rt::Tensor const& tensor, int32_t batchIdx, float expected
 // dim 0 IS batch, so the plain fill/read/expect helpers above work directly on each view.
 
 // Fill row `b` (both K and V halves) of an attention layer with `value`.
-void fillSlotNhd(rt::HybridCacheManager& mgr, int32_t absLayer, int32_t b, float value)
+void fillSlotNhd(rt::HybridCacheManager& mgr, int32_t absLayer, int32_t b, float value, cudaStream_t stream)
 {
     auto [k, v] = mgr.getSeparateKVCache(absLayer);
-    fillSlotHalf(k, b, value);
-    fillSlotHalf(v, b, value);
+    fillSlotHalf(k, b, value, stream);
+    fillSlotHalf(v, b, value, stream);
 }
 
 // Fill tokens [startTok, endTok) of row `b` within a K-or-V half view [maxBatch, capPadded, H, D],
@@ -182,9 +184,9 @@ rt::KVCacheManager::Config makeUniformKVConfig(
     return rt::KVCacheManager::Config{numLayers, maxBatch, maxSeq, layers, DataType::kHALF};
 }
 
-rt::MambaCacheManager::Config makeMambaConfig(int32_t numLayers, int32_t maxBatch)
+rt::RecurrentCommitPolicy::Config makeMambaConfig(int32_t numLayers, int32_t maxBatch)
 {
-    rt::MambaCacheManager::Config cfg{};
+    rt::RecurrentCommitPolicy::Config cfg{};
     cfg.numRecurrentLayers = numLayers;
     cfg.maxBatchSize = maxBatch;
     cfg.recurrentStateNumHeads = 4;
@@ -195,6 +197,20 @@ rt::MambaCacheManager::Config makeMambaConfig(int32_t numLayers, int32_t maxBatc
     cfg.recurrentStateType = DataType::kHALF;
     cfg.convStateType = DataType::kHALF;
     return cfg;
+}
+
+// The per-slot states the recurrent store holds for a `makeMambaConfig`-shaped stack: one mixer
+// state and one convolution state per layer, in the (mixer, conv) pool order the store addresses
+// them by. Geometry mirrors makeMambaConfig so the store slabs match what the coordinator builds.
+std::vector<rt::StateSpec> makeRecurrentSpecs(int32_t numLayers)
+{
+    std::vector<rt::StateSpec> specs;
+    for (int32_t layer = 0; layer < numLayers; ++layer)
+    {
+        specs.push_back(rt::StateSpec{rt::StateKind::kGdn, layer, rt::Coords{4, 16, 8}, DataType::kHALF});
+        specs.push_back(rt::StateSpec{rt::StateKind::kConv, layer, rt::Coords{32, 3}, DataType::kHALF});
+    }
+    return specs;
 }
 
 } // namespace
@@ -208,9 +224,9 @@ TEST(HybridCacheManagerTests, RoutingUniformKV)
     int32_t const numLayers = 4;
     int32_t const maxBatch = 2;
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(numLayers, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(numLayers, true);
     cfg.kvConfig = makeUniformKVConfig(numLayers, maxBatch, 128, 4, 64);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -242,10 +258,9 @@ TEST(HybridCacheManagerTests, RoutingHybridKVAndMamba)
     int32_t const maxBatch = 2;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes = {rt::HybridCacheManager::LayerType::kAttention, rt::HybridCacheManager::LayerType::kMamba,
-        rt::HybridCacheManager::LayerType::kAttention, rt::HybridCacheManager::LayerType::kMamba};
+    cfg.layerIsAttention = {true, false, true, false};
     cfg.kvConfig = makeUniformKVConfig(numAttn, maxBatch, 64, 2, 32);
-    cfg.mambaConfig = makeMambaConfig(numMamba, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(numMamba, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -267,16 +282,108 @@ TEST(HybridCacheManagerTests, RoutingHybridKVAndMamba)
     EXPECT_THROW((void) mgr.getRecurrentState(totalLayers), std::runtime_error);
 }
 
+// Ternary stacks (nemotron_h) interleave standalone MLP/MoE layers that carry no cache among the
+// attention and recurrent layers. Routing must key recurrent state by the TRUE absolute layer index,
+// not the compact attention+recurrent position, or a recurrent layer sitting past an empty layer is
+// looked up at the wrong index and reported "not a Mamba layer".
+TEST(HybridCacheManagerTests, RoutingTernaryWithStandaloneLayersByAbsoluteIndex)
+{
+    cudaStream_t stream{nullptr};
+
+    // Given a stack [Attn, MLP, MLP, Mamba]: one attention layer at absolute 0, two standalone
+    // MLP/MoE layers at 1 and 2 carrying no cache, one recurrent layer at absolute 3. The recurrent
+    // layer's compact position (dropping empties) is 1, but its absolute index is 3.
+    int32_t const totalLayers = 4;
+    int32_t const numAttn = 1;
+    int32_t const numMamba = 1;
+    int32_t const maxBatch = 2;
+
+    rt::HybridCacheManager::Config cfg{};
+    cfg.layerIsAttention = {true, false, false, false};
+    cfg.layerIsRecurrent = {false, false, false, true};
+    cfg.kvConfig = makeUniformKVConfig(numAttn, maxBatch, 64, 2, 32);
+    cfg.recurrentConfig = makeMambaConfig(numMamba, maxBatch);
+    cfg.maxBatchSize = maxBatch;
+
+    // When the manager is constructed and routed by absolute layer index.
+    rt::HybridCacheManager mgr(cfg, stream);
+
+    // Then the stack is dense over every decoder layer, not just the cache-bearing ones.
+    EXPECT_EQ(mgr.numLayers(), totalLayers);
+
+    // Then each absolute index classifies into exactly one of the three kinds.
+    EXPECT_TRUE(mgr.isAttentionLayer(0));
+    EXPECT_FALSE(mgr.isRecurrentLayer(0));
+    EXPECT_FALSE(mgr.isAttentionLayer(1));
+    EXPECT_FALSE(mgr.isRecurrentLayer(1));
+    EXPECT_FALSE(mgr.isAttentionLayer(2));
+    EXPECT_FALSE(mgr.isRecurrentLayer(2));
+    EXPECT_FALSE(mgr.isAttentionLayer(3));
+    EXPECT_TRUE(mgr.isRecurrentLayer(3));
+
+    // Then the recurrent state resolves at its absolute index 3, not its compact position 1.
+    EXPECT_NO_THROW((void) mgr.getRecurrentState(3));
+    EXPECT_NO_THROW((void) mgr.getConvState(3));
+    EXPECT_THROW((void) mgr.getRecurrentState(1), std::runtime_error); // absolute 1 is a standalone MLP
+    EXPECT_THROW((void) mgr.getConvState(2), std::runtime_error);      // absolute 2 is a standalone MLP
+
+    // Then attention KV resolves only at absolute 0; every other absolute index is not attention.
+    EXPECT_NO_THROW((void) mgr.getCombinedKVCache(0));
+    EXPECT_THROW((void) mgr.getCombinedKVCache(1), std::runtime_error);
+    EXPECT_THROW((void) mgr.getCombinedKVCache(3), std::runtime_error); // absolute 3 is recurrent
+
+    // Then a standalone layer carries no recurrent state either, even though it is non-attention.
+    EXPECT_THROW((void) mgr.getRecurrentState(0), std::runtime_error); // absolute 0 is attention
+}
+
+// An empty layerIsRecurrent keeps a binary attention/recurrent stack valid: every non-attention
+// layer is treated as recurrent, matching the pre-ternary configuration shape.
+TEST(HybridCacheManagerTests, RoutingBinaryRecurrentDefaultsWhenRecurrentMaskOmitted)
+{
+    cudaStream_t stream{nullptr};
+
+    int32_t const maxBatch = 2;
+    rt::HybridCacheManager::Config cfg{};
+    cfg.layerIsAttention = {true, false, true, false};
+    // Given no layerIsRecurrent companion.
+    cfg.kvConfig = makeUniformKVConfig(2, maxBatch, 64, 2, 32);
+    cfg.recurrentConfig = makeMambaConfig(2, maxBatch);
+    cfg.maxBatchSize = maxBatch;
+
+    rt::HybridCacheManager mgr(cfg, stream);
+
+    // Then both non-attention layers are recurrent.
+    EXPECT_TRUE(mgr.isRecurrentLayer(1));
+    EXPECT_TRUE(mgr.isRecurrentLayer(3));
+    EXPECT_NO_THROW((void) mgr.getRecurrentState(1));
+    EXPECT_NO_THROW((void) mgr.getRecurrentState(3));
+}
+
+// A layerIsRecurrent whose length disagrees with layerIsAttention is a construction-time error.
+TEST(HybridCacheManagerTests, ConstructionValidatesRecurrentMaskLength)
+{
+    cudaStream_t stream{nullptr};
+
+    rt::HybridCacheManager::Config cfg{};
+    cfg.layerIsAttention = {true, false, false, false};
+    cfg.layerIsRecurrent = {false, false, true}; // one short
+    cfg.kvConfig = makeUniformKVConfig(1, 2, 64, 2, 32);
+    cfg.recurrentConfig = makeMambaConfig(1, 2);
+    cfg.maxBatchSize = 2;
+
+    EXPECT_THROW(rt::HybridCacheManager(cfg, stream), std::runtime_error);
+}
+
 // Construction rejects layerType/sub-manager count mismatches.
 TEST(HybridCacheManagerTests, ConstructionValidatesLayerCounts)
 {
     cudaStream_t stream{nullptr};
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes = {rt::HybridCacheManager::LayerType::kAttention, rt::HybridCacheManager::LayerType::kAttention};
-    // Mismatch: kvConfig declares 1 attention layer but layerTypes has 2.
+    cfg.layerIsAttention = {true, true};
+    // Mismatch: kvConfig declares 1 attention layer but layerIsAttention has 2.
     cfg.kvConfig = makeUniformKVConfig(1, 2, 64, 2, 32);
-    cfg.mambaConfig = makeMambaConfig(0, 2);
+    cfg.recurrentConfig = makeMambaConfig(0, 2);
     cfg.maxBatchSize = 2;
 
     EXPECT_THROW(rt::HybridCacheManager(cfg, stream), std::runtime_error);
@@ -290,9 +397,9 @@ TEST(HybridCacheManagerTests, ResetAndCommitTracksActiveBatchAndEmptyFlag)
 
     int32_t const maxBatch = 4;
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(1, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(1, true);
     cfg.kvConfig = makeUniformKVConfig(1, maxBatch, 16, 1, 8);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -343,9 +450,9 @@ TEST(HybridCacheManagerTests, AppendGrowsBatchByLastRow)
     CUDA_CHECK(cudaStreamCreate(&stream));
     constexpr int32_t maxBatch = 3;
     rt::HybridCacheManager::Config cfg;
-    cfg.layerTypes = {rt::HybridCacheManager::LayerType::kAttention};
+    cfg.layerIsAttention = {true};
     cfg.kvConfig = makeUniformKVConfig(1, maxBatch, 16, 1, 8);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
     rt::HybridCacheManager mgr(cfg, stream);
 
@@ -385,9 +492,9 @@ TEST(HybridCacheManagerTests, ClearingResidentStateDoesNotClearLogicalLengthRow)
     cudaStream_t stream{nullptr};
     int32_t const maxBatch = 3;
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(1, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(1, true);
     cfg.kvConfig = makeUniformKVConfig(1, maxBatch, 16, 1, 64);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -410,9 +517,9 @@ TEST(HybridCacheManagerTests, CompactingLogicalLengthsPreservesNonContiguousResi
     cudaStream_t stream{nullptr};
     int32_t const maxBatch = 3;
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(1, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(1, true);
     cfg.kvConfig = makeUniformKVConfig(1, maxBatch, 16, 1, 64);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -442,9 +549,9 @@ TEST(HybridCacheManagerTests, CompactExecutionLengthsCarriesPerSlotValues)
     int32_t const maxSeqLen = 32;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(1, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(1, true);
     cfg.kvConfig = makeUniformKVConfig(1, maxBatch, maxSeqLen, 2, 64);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -473,9 +580,9 @@ TEST(HybridCacheManagerTests, CompactExecutionLengthsLeavesResidentKVInPlace)
     int32_t const maxSeqLen = 32;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(1, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(1, true);
     cfg.kvConfig = makeUniformKVConfig(1, maxBatch, maxSeqLen, 2, 64);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
     rt::HybridCacheManager mgr(cfg, stream);
 
@@ -509,11 +616,10 @@ TEST(HybridCacheManagerTests, CompactingHybridExecutionLengthsDoesNotMoveResiden
     int32_t const numMamba = 2;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes = {rt::HybridCacheManager::LayerType::kAttention, rt::HybridCacheManager::LayerType::kMamba,
-        rt::HybridCacheManager::LayerType::kAttention, rt::HybridCacheManager::LayerType::kMamba};
+    cfg.layerIsAttention = {true, false, true, false};
     // headDim must be one of {64, 128, 256, 512} — the batched kernel is template-dispatched.
     cfg.kvConfig = makeUniformKVConfig(numAttn, maxBatch, 32, 2, 64);
-    cfg.mambaConfig = makeMambaConfig(numMamba, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(numMamba, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -537,8 +643,8 @@ TEST(HybridCacheManagerTests, CompactingHybridExecutionLengthsDoesNotMoveResiden
         rt::Tensor& conv = mgr.getConvState(L);
         for (int32_t b = 0; b < maxBatch; ++b)
         {
-            fillSlotHalf(rec, b, static_cast<float>(L * 100 + b + 1));
-            fillSlotHalf(conv, b, static_cast<float>(L * 1000 + b + 1));
+            fillSlotHalf(rec, b, static_cast<float>(L * 100 + b + 1), stream);
+            fillSlotHalf(conv, b, static_cast<float>(L * 1000 + b + 1), stream);
         }
     }
 
@@ -591,10 +697,10 @@ TEST(HybridCacheManagerTests, CaptureRestoreRoundTripUniform)
     int32_t const capturedSeq = 16;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(numLayers, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(numLayers, true);
     // headDim must be one of {64, 128, 256, 512} — the batched kernel is template-dispatched.
     cfg.kvConfig = makeUniformKVConfig(numLayers, maxBatch, 32, 2, 64);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -602,7 +708,7 @@ TEST(HybridCacheManagerTests, CaptureRestoreRoundTripUniform)
     int32_t const captureSlot = 1;
     for (int32_t L = 0; L < numLayers; ++L)
     {
-        fillSlotNhd(mgr, L, captureSlot, static_cast<float>(L + 7));
+        fillSlotNhd(mgr, L, captureSlot, static_cast<float>(L + 7), stream);
     }
 
     auto saved = mgr.captureKVCache(captureSlot, capturedSeq, stream);
@@ -618,7 +724,7 @@ TEST(HybridCacheManagerTests, CaptureRestoreRoundTripUniform)
     // Zero the slot (both halves), then restore.
     for (int32_t L = 0; L < numLayers; ++L)
     {
-        fillSlotNhd(mgr, L, captureSlot, 0.f);
+        fillSlotNhd(mgr, L, captureSlot, 0.f, stream);
     }
 
     mgr.restoreKVCache(saved, captureSlot, stream);
@@ -661,19 +767,19 @@ TEST(HybridCacheManagerTests, CaptureRestoreWithExtraRetainedPages)
     int32_t const minimumActivePages = static_cast<int32_t>(computedMinimumActivePages);
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(1, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(1, true);
     cfg.kvConfig = makeUniformKVConfig(/*numLayers=*/1, maxBatch, maxSeq, /*numKVHeads=*/2, /*headDim=*/64);
     cfg.kvConfig.numPages = minimumActivePages + 3;
-    cfg.mambaConfig = makeMambaConfig(/*numLayers=*/0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(/*numLayers=*/0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
     int32_t const captureSlot = 1;
-    fillSlotNhd(mgr, /*absLayer=*/0, captureSlot, 7.0F);
+    fillSlotNhd(mgr, /*absLayer=*/0, captureSlot, 7.0F, stream);
 
     auto const saved = mgr.captureKVCache(captureSlot, capturedSeq, stream);
     CUDA_CHECK(cudaStreamSynchronize(stream));
-    fillSlotNhd(mgr, /*absLayer=*/0, captureSlot, 0.0F);
+    fillSlotNhd(mgr, /*absLayer=*/0, captureSlot, 0.0F, stream);
     mgr.restoreKVCache(saved, captureSlot, stream);
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
@@ -700,9 +806,9 @@ TEST_P(HybridCacheManagerHeadDimTest, CaptureRestoreRoundTrip)
     int32_t const capturedSeq = 16;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(numLayers, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(numLayers, true);
     cfg.kvConfig = makeUniformKVConfig(numLayers, maxBatch, maxSeq, /*numKVHeads=*/2, headDim);
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -710,7 +816,7 @@ TEST_P(HybridCacheManagerHeadDimTest, CaptureRestoreRoundTrip)
     int32_t const captureSlot = 1;
     for (int32_t L = 0; L < numLayers; ++L)
     {
-        fillSlotNhd(mgr, L, captureSlot, static_cast<float>(L + 7));
+        fillSlotNhd(mgr, L, captureSlot, static_cast<float>(L + 7), stream);
     }
 
     auto saved = mgr.captureKVCache(captureSlot, capturedSeq, stream);
@@ -719,7 +825,7 @@ TEST_P(HybridCacheManagerHeadDimTest, CaptureRestoreRoundTrip)
 
     for (int32_t L = 0; L < numLayers; ++L)
     {
-        fillSlotNhd(mgr, L, captureSlot, 0.f);
+        fillSlotNhd(mgr, L, captureSlot, 0.f, stream);
     }
 
     mgr.restoreKVCache(saved, captureSlot, stream);
@@ -765,15 +871,15 @@ TEST(HybridCacheManagerTests, ConstructPureMambaNoAttentionLayers)
     int32_t const numMamba = 3;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(numMamba, rt::HybridCacheManager::LayerType::kMamba);
+    cfg.layerIsAttention.assign(numMamba, false);
     // Zero-attention KV config: empty layerConfigs, numAttentionLayers == 0.
     cfg.kvConfig = rt::KVCacheManager::Config{0, maxBatch, 32, {}, DataType::kHALF};
-    cfg.mambaConfig = makeMambaConfig(numMamba, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(numMamba, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
     EXPECT_EQ(mgr.getKVCacheManager().numLayers(), 0);
-    EXPECT_EQ(mgr.getMambaCacheManager().numLayers(), numMamba);
+    EXPECT_EQ(mgr.getRecurrentCommitPolicy().numLayers(), numMamba);
 }
 
 TEST(HybridCacheManagerTests, ClearResidentStateSlotDoesNotMoveOrModifySurvivors)
@@ -781,17 +887,16 @@ TEST(HybridCacheManagerTests, ClearResidentStateSlotDoesNotMoveOrModifySurvivors
     cudaStream_t stream{nullptr};
     int32_t constexpr maxSlots = 4;
     int32_t constexpr numLayers = 3;
-    auto config = makeMambaConfig(numLayers, maxSlots);
-    rt::MambaCacheManager manager(config, stream);
+    rt::FixedSizeStateManager manager(makeRecurrentSpecs(numLayers), maxSlots, "test", stream);
 
     for (int32_t layer = 0; layer < numLayers; ++layer)
     {
-        auto& recurrent = manager.getRecurrentState(layer);
-        auto& conv = manager.getConvState(layer);
+        auto& recurrent = manager.state(manager.findState(rt::StateKind::kGdn, layer));
+        auto& conv = manager.state(manager.findState(rt::StateKind::kConv, layer));
         for (int32_t slot = 0; slot < maxSlots; ++slot)
         {
-            fillSlotHalf(recurrent, slot, 10.0F * layer + slot + 1.0F);
-            fillSlotHalf(conv, slot, 10.0F * layer + slot + 5.0F);
+            fillSlotHalf(recurrent, slot, 10.0F * layer + slot + 1.0F, stream);
+            fillSlotHalf(conv, slot, 10.0F * layer + slot + 5.0F, stream);
         }
     }
 
@@ -800,8 +905,8 @@ TEST(HybridCacheManagerTests, ClearResidentStateSlotDoesNotMoveOrModifySurvivors
 
     for (int32_t layer = 0; layer < numLayers; ++layer)
     {
-        auto const& recurrent = manager.getRecurrentState(layer);
-        auto const& conv = manager.getConvState(layer);
+        auto const& recurrent = manager.state(manager.findState(rt::StateKind::kGdn, layer));
+        auto const& conv = manager.state(manager.findState(rt::StateKind::kConv, layer));
         for (int32_t slot = 0; slot < maxSlots; ++slot)
         {
             float const recurrentExpected = slot == 2 ? 0.0F : 10.0F * layer + slot + 1.0F;
@@ -811,14 +916,14 @@ TEST(HybridCacheManagerTests, ClearResidentStateSlotDoesNotMoveOrModifySurvivors
         }
     }
 
-    manager.clearStates(stream);
+    manager.clear(stream);
     CUDA_CHECK(cudaStreamSynchronize(stream));
     for (int32_t layer = 0; layer < numLayers; ++layer)
     {
         for (int32_t slot = 0; slot < maxSlots; ++slot)
         {
-            expectSlotEqHalf(manager.getRecurrentState(layer), slot, 0.0F, "recurrent");
-            expectSlotEqHalf(manager.getConvState(layer), slot, 0.0F, "convolution");
+            expectSlotEqHalf(manager.state(manager.findState(rt::StateKind::kGdn, layer)), slot, 0.0F, "recurrent");
+            expectSlotEqHalf(manager.state(manager.findState(rt::StateKind::kConv, layer)), slot, 0.0F, "convolution");
         }
     }
     EXPECT_THROW(manager.clearSlot(maxSlots, stream), std::runtime_error);
@@ -829,24 +934,22 @@ TEST(HybridCacheManagerTests, RestoreResidentStateTargetsTheSelectedNonIdentityS
     cudaStream_t stream{};
     ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
     int32_t constexpr maxSlots = 4;
-    auto config = makeMambaConfig(1, maxSlots);
-    rt::MambaCacheManager manager(config, stream);
+    rt::FixedSizeStateManager manager(makeRecurrentSpecs(1), maxSlots, "test", stream);
     ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
-    auto& recurrent = manager.getRecurrentState(0);
-    auto& conv = manager.getConvState(0);
+    auto& recurrent = manager.state(manager.findState(rt::StateKind::kGdn, 0));
+    auto& conv = manager.state(manager.findState(rt::StateKind::kConv, 0));
 
-    fillSlotHalf(recurrent, 1, 31.0F);
-    fillSlotHalf(conv, 1, 41.0F);
-    auto savedRecurrent = manager.captureRecurrentStates(1, stream);
-    auto savedConv = manager.captureConvStates(1, stream);
+    fillSlotHalf(recurrent, 1, 31.0F, stream);
+    fillSlotHalf(conv, 1, 41.0F, stream);
+    auto saved = manager.capture(1, stream);
     ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
 
     for (int32_t slot = 0; slot < maxSlots; ++slot)
     {
-        fillSlotHalf(recurrent, slot, slot + 1.0F);
-        fillSlotHalf(conv, slot, slot + 11.0F);
+        fillSlotHalf(recurrent, slot, slot + 1.0F, stream);
+        fillSlotHalf(conv, slot, slot + 11.0F, stream);
     }
-    manager.restoreSlot(3, savedRecurrent, savedConv, stream);
+    manager.restore(saved, 3, stream);
     ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
 
     for (int32_t slot = 0; slot < maxSlots; ++slot)
@@ -870,9 +973,9 @@ TEST(HybridCacheManagerTests, CaptureKVCacheRejectsFp8)
     int32_t const numLayers = 1;
 
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(numLayers, rt::HybridCacheManager::LayerType::kAttention);
+    cfg.layerIsAttention.assign(numLayers, true);
     cfg.kvConfig = rt::KVCacheManager::Config{numLayers, maxBatch, 32, {rt::KVLayerConfig{2, 64}}, DataType::kFP8};
-    cfg.mambaConfig = makeMambaConfig(0, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(0, maxBatch);
     cfg.maxBatchSize = maxBatch;
 
     rt::HybridCacheManager mgr(cfg, stream);
@@ -886,10 +989,10 @@ TEST(HybridCacheManagerTests, MaterializesExecutionLengthsWithoutMovingResidentS
     CUDA_CHECK(cudaStreamCreate(&stream));
     constexpr int32_t maxBatch = 3;
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(2, rt::HybridCacheManager::LayerType::kAttention);
-    cfg.layerTypes.push_back(rt::HybridCacheManager::LayerType::kMamba);
+    cfg.layerIsAttention.assign(2, true);
+    cfg.layerIsAttention.push_back(false);
     cfg.kvConfig = makeUniformKVConfig(/*numLayers=*/2, maxBatch, /*maxSeq=*/128, /*numKVHeads=*/4, /*headDim=*/64);
-    cfg.mambaConfig = makeMambaConfig(/*numLayers=*/1, maxBatch);
+    cfg.recurrentConfig = makeMambaConfig(/*numLayers=*/1, maxBatch);
     cfg.maxBatchSize = maxBatch;
     rt::HybridCacheManager mgr(cfg, stream);
 
@@ -898,9 +1001,9 @@ TEST(HybridCacheManagerTests, MaterializesExecutionLengthsWithoutMovingResidentS
     std::memcpy(reuseT.rawPointer(), reuse.data(), reuse.size() * sizeof(int32_t));
     mgr.resetForNewSequences(reuseT, stream);
 
-    fillSlotHalf(mgr.getRecurrentState(2), 0, 4.0F);
-    fillSlotHalf(mgr.getRecurrentState(2), 1, 5.0F);
-    fillSlotHalf(mgr.getRecurrentState(2), 2, 6.0F);
+    fillSlotHalf(mgr.getRecurrentState(2), 0, 4.0F, stream);
+    fillSlotHalf(mgr.getRecurrentState(2), 1, 5.0F, stream);
+    fillSlotHalf(mgr.getRecurrentState(2), 2, 6.0F, stream);
 
     std::vector<int32_t> const pastLengths{7, 11};
     rt::Tensor devicePastLengths({2}, rt::DeviceType::kGPU, DataType::kINT32);
@@ -924,10 +1027,10 @@ namespace
 rt::HybridCacheManager::Config makeAuxConfig(int32_t maxBatch, int32_t intermediateSeqLen)
 {
     rt::HybridCacheManager::Config cfg{};
-    cfg.layerTypes.assign(2, rt::HybridCacheManager::LayerType::kMamba);
+    cfg.layerIsAttention.assign(2, false);
     cfg.kvConfig = makeUniformKVConfig(/*numLayers=*/0, maxBatch, /*maxSeq=*/128, /*numKVHeads=*/4, /*headDim=*/64);
-    cfg.mambaConfig = makeMambaConfig(/*numLayers=*/2, maxBatch);
-    cfg.mambaConfig.maxIntermediateSeqLen = intermediateSeqLen;
+    cfg.recurrentConfig = makeMambaConfig(/*numLayers=*/2, maxBatch);
+    cfg.recurrentConfig.maxIntermediateSeqLen = intermediateSeqLen;
     cfg.maxBatchSize = maxBatch;
     // stateElements = convDim * convWidth must be a multiple of the scatter kernel's vector width.
     cfg.auxConvStateConfigs.push_back(
@@ -988,8 +1091,8 @@ TEST(HybridCacheManagerTests, AuxConvStateScatterCommitsTheAcceptedEndpoint)
         }
     }
     auto& resident = mgr.getAuxConvState(0);
-    fillSlotHalf(resident, 0, -1.0F);
-    fillSlotHalf(resident, 1, -2.0F);
+    fillSlotHalf(resident, 0, -1.0F, stream);
+    fillSlotHalf(resident, 1, -2.0F, stream);
 
     // Execution row 0 owns resident slot 1 and accepts three tokens; row 1 owns slot 0 and accepts none.
     auto acceptLengths = uploadInt32({3, 0}, "acceptLengths");
@@ -1023,8 +1126,8 @@ TEST(HybridCacheManagerTests, AuxConvStateTreeScatterCommitsTheLastAcceptedNode)
         }
     }
     auto& resident = mgr.getAuxConvState(0);
-    fillSlotHalf(resident, 0, -1.0F);
-    fillSlotHalf(resident, 1, -2.0F);
+    fillSlotHalf(resident, 0, -1.0F, stream);
+    fillSlotHalf(resident, 1, -2.0F, stream);
 
     // Execution row 0 owns resident slot 1 and accepts the root then node 3; row 1 owns slot 0 and
     // accepts none.
@@ -1038,4 +1141,109 @@ TEST(HybridCacheManagerTests, AuxConvStateTreeScatterCommitsTheLastAcceptedNode)
     expectSlotEqHalf(resident, 1, 13.0F, "last accepted node");
     expectSlotEqHalf(resident, 0, -1.0F, "untouched slot");
     CUDA_CHECK(cudaStreamDestroy(stream));
+}
+
+// Given a hybrid manager carrying recurrent-mixer, convolution, and n-gram auxiliary conv state, with
+// distinct values in one resident slot's states, when that slot is captured, every slot is overwritten,
+// and the capture is restored into a different slot, then the target slot's mixer, conv, and auxiliary
+// states each come back byte for byte in canonical spec order while the untouched slots keep their
+// overwritten values -- the single ordered capture must bind each state to the right live slab and
+// per-slot offset across all three kinds.
+TEST(HybridCacheManagerTests, CaptureAndRestoreResidentStatesRoundTripAcrossSlots)
+{
+    cudaStream_t stream{};
+    ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+
+    int32_t constexpr maxBatch = 4;
+    int32_t constexpr sourceSlot = 1;
+    int32_t constexpr targetSlot = 3;
+
+    rt::HybridCacheManager::Config cfg{};
+    cfg.layerIsAttention = {true, false, true, false};
+    cfg.kvConfig = makeUniformKVConfig(/*numLayers=*/2, maxBatch, /*maxSeq=*/64, /*numKVHeads=*/2, /*headDim=*/32);
+    cfg.recurrentConfig = makeMambaConfig(/*numLayers=*/2, maxBatch);
+    cfg.auxConvStateConfigs = {rt::HybridCacheManager::AuxConvStateConfig{
+        /*.absLayerIdx=*/1, /*.stateIdx=*/1, /*.convDim=*/7, /*.convWidth=*/9, /*.dataType=*/DataType::kHALF}};
+    cfg.maxBatchSize = maxBatch;
+
+    rt::HybridCacheManager mgr(cfg, stream);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    ASSERT_EQ(mgr.numAuxConvStates(), 1);
+
+    // The five per-slot states in canonical fixedStateSpecs order: (mixer, conv) for Mamba layer 1,
+    // (mixer, conv) for Mamba layer 3, then the auxiliary conv state on layer 1.
+    std::vector<rt::Tensor*> const states{&mgr.getRecurrentState(1), &mgr.getConvState(1), &mgr.getRecurrentState(3),
+        &mgr.getConvState(3), &mgr.getAuxConvState(0)};
+
+    auto const sourceValue = [](size_t i) { return 20.0F + static_cast<float>(i); };
+    auto const scrambleValue = [](int32_t slot, size_t i) { return 40.0F + 5.0F * slot + static_cast<float>(i); };
+
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+        fillSlotHalf(*states[i], sourceSlot, sourceValue(i), stream);
+    }
+    auto const saved = mgr.captureResidentStates(sourceSlot, stream);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    ASSERT_EQ(saved.size(), states.size());
+
+    for (int32_t slot = 0; slot < maxBatch; ++slot)
+    {
+        for (size_t i = 0; i < states.size(); ++i)
+        {
+            fillSlotHalf(*states[i], slot, scrambleValue(slot, i), stream);
+        }
+    }
+
+    mgr.restoreResidentStates(saved, targetSlot, stream);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+    for (int32_t slot = 0; slot < maxBatch; ++slot)
+    {
+        for (size_t i = 0; i < states.size(); ++i)
+        {
+            float const expected = slot == targetSlot ? sourceValue(i) : scrambleValue(slot, i);
+            expectSlotEqHalf(*states[i], slot, expected,
+                "state " + std::to_string(i) + (slot == targetSlot ? " restored" : " untouched"));
+        }
+    }
+    ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// Given a slot whose per-slot states hold nonzero data, when restoreResidentStates is called with an
+// empty capture (a checkpoint taken before any per-slot state existed), then every per-slot state in
+// that slot is zeroed -- a pre-state checkpoint must resume from zero rather than stale data.
+TEST(HybridCacheManagerTests, RestoreResidentStatesWithEmptyCaptureZeroesTheSlot)
+{
+    cudaStream_t stream{};
+    ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+
+    int32_t constexpr maxBatch = 2;
+    int32_t constexpr targetSlot = 1;
+
+    rt::HybridCacheManager::Config cfg{};
+    cfg.layerIsAttention = {true, false, true, false};
+    cfg.kvConfig = makeUniformKVConfig(/*numLayers=*/2, maxBatch, /*maxSeq=*/64, /*numKVHeads=*/2, /*headDim=*/32);
+    cfg.recurrentConfig = makeMambaConfig(/*numLayers=*/2, maxBatch);
+    cfg.auxConvStateConfigs = {rt::HybridCacheManager::AuxConvStateConfig{
+        /*.absLayerIdx=*/1, /*.stateIdx=*/1, /*.convDim=*/7, /*.convWidth=*/9, /*.dataType=*/DataType::kHALF}};
+    cfg.maxBatchSize = maxBatch;
+
+    rt::HybridCacheManager mgr(cfg, stream);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+    std::vector<rt::Tensor*> const states{&mgr.getRecurrentState(1), &mgr.getConvState(1), &mgr.getRecurrentState(3),
+        &mgr.getConvState(3), &mgr.getAuxConvState(0)};
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+        fillSlotHalf(*states[i], targetSlot, 7.0F + static_cast<float>(i), stream);
+    }
+
+    mgr.restoreResidentStates({}, targetSlot, stream);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+        expectSlotEqHalf(*states[i], targetSlot, 0.0F, "state " + std::to_string(i) + " zeroed");
+    }
+    ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 }

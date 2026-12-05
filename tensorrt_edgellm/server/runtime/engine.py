@@ -49,6 +49,7 @@ from typing import (TYPE_CHECKING, Any, Callable, Dict, Iterator, List,
 from ..config import (DEFAULT_MAX_QUEUED_REQUESTS, IFB_SCHEDULING_DEFAULTS,
                       ContextCacheConfig, PleRuntimeConfig, ServerConfigError,
                       validate_ifb_scheduling_options)
+from ..parsing import tool_calling
 from ..parsing.tool_calling import (ToolConfig, parse_assistant_output,
                                     validate_tool_request)
 from .engine_layout import BundleLayout, EngineType, inspect_bundle
@@ -88,6 +89,8 @@ def _visual_model_family(model_type: str) -> Optional[str]:
     # encoder, so exclude them before matching the Qwen visual prefixes.
     if any(tag in model_type for tag in ("audio", "code2wav", "asr")):
         return None
+    if model_type in ("lfm3_vl", "lfm3_vl_vision"):
+        return "lfm3"
     if "internvl" in model_type:
         return "internvl"
     if model_type == "muse_glimmer_vision":
@@ -123,6 +126,11 @@ class SamplingParams:
     priority: int = 0
     stop: List[str] = field(default_factory=list)
     logit_bias: Dict[int, float] = field(default_factory=dict)
+    # Presence and frequency penalize tokens already generated, repetition
+    # tokens in the prompt or generated; the defaults leave logits unchanged.
+    presence_penalty: float = 0.0
+    frequency_penalty: float = 0.0
+    repetition_penalty: float = 1.0
     # Low-level grammar constraint as (guide_type, guide_text); see
     # _normalize_guided_decoding. None means unconstrained.
     guided_decoding: Optional[Tuple[str, str]] = None
@@ -241,14 +249,29 @@ class AudioParams:
 #: Sample rate of Omni Code2Wav PCM output.
 OMNI_AUDIO_SAMPLE_RATE = 24000
 
+#: AudioParams fields the stage graph fixes for every request: its vocoder
+#: window and the reply length its talker starts on.
+_GRAPH_AUDIO_PARAMS = ("codec_chunk_frames", "talker_prefill_threshold")
+_warned_graph_audio_params = set()
+
 
 def _native_audio_params(rt, audio: "AudioParams"):
     """Convert the AudioParams dataclass to the nanobind OmniAudioParams."""
     omni_params = rt.OmniAudioParams()
     omni_params.speaker_name = audio.voice
+    defaults = AudioParams()
     for name, value in asdict(audio).items():
-        if name != "voice":
-            setattr(omni_params, name, value)
+        if name == "voice":
+            continue
+        if name in _GRAPH_AUDIO_PARAMS:
+            if (value != getattr(defaults, name)
+                    and name not in _warned_graph_audio_params):
+                _warned_graph_audio_params.add(name)
+                logger.warning(
+                    "%s is ignored: the stage graph sets it for every "
+                    "request", name)
+            continue
+        setattr(omni_params, name, value)
     return omni_params
 
 
@@ -402,14 +425,11 @@ def _stream_tts(rt,
                 text: str,
                 audio: "AudioParams",
                 sem,
-                infer_guard=None,
                 ensure_open=None) -> Iterator["StreamDelta"]:
     """Run one standalone TTS request; yields audio-only StreamDeltas.
 
-    ``runtime`` is any nanobind object exposing ``handle_request_tts``
-    (LLMRuntime with the Omni stack loaded, or the TTS-only TTSRuntime).
-    ``infer_guard`` serializes against text inference sharing the same CUDA
-    stream (unused by the TTS-only runtime, which serves no text).
+    ``runtime`` is the nanobind TTSRuntime, or an LLMRuntime with its speech
+    graph loaded.
     """
     state = {}
 
@@ -431,11 +451,7 @@ def _stream_tts(rt,
                 raise
 
         def _run():
-            if infer_guard is None:
-                runtime.handle_request_tts(text, omni_params, audio_channel)
-                return
-            with infer_guard:
-                runtime.handle_request_tts(text, omni_params, audio_channel)
+            runtime.handle_request_tts(text, omni_params, audio_channel)
 
         stream = _pump_channels(rt, _run, None, audio_channel, sem=sem)
         state["stream"] = stream
@@ -613,15 +629,14 @@ def ifb_unsupported_reason(layout,
 
     The deployment-level half of the IFB support matrix, decided in one place
     and once, at load time: the request engine drives one text runtime, so a
-    deployment whose runtime is reached beyond ``handleRequest`` (standalone
-    TTS) cannot honour the flag. A speculative deployment is served: its
+    deployment without one (standalone TTS) cannot honour the flag. A speculative deployment is served: its
     draft engine travels into the request engine, and what the runtime
     cannot seat into a running batch (bounded-SWA KV storage) the engine
     refuses at construction with its own reason. A Qwen3-Omni
     bundle is not refused: its Thinker is a text runtime the engine serves,
     so the deployment runs text-only and the speech endpoints refuse per
     request (``speech_available``). Request-level refusals (per-request LoRA,
-    speech output, trajectories) live in the engine's ``submit()``.
+    trajectories) live in the engine's ``submit()``.
     """
     if model_type == "qwen3_tts":
         return ("standalone TTS models are not supported under in-flight "
@@ -1249,23 +1264,20 @@ class LLM:
                     and getattr(self, "_engine", None) is None)
 
     def _load_omni_runtime(self) -> None:
-        """Load the Qwen3-Omni audio-output stack when its engines exist."""
+        """Load the bundle's speech stage graph when its engines exist."""
         if not self._layout.has_speech:
             return
         if getattr(self, "_engine", None) is not None:
-            # Text-only mode: the Talker pipeline drives the runtime outside
-            # handleRequest, which the engine's actor does not mediate, so the
-            # speech engines stay unloaded and the speech endpoints refuse.
+            # Text-only mode: the speech graph's llm.backbone stage drives the
+            # runtime directly, which the engine's actor does not mediate, so
+            # the speech engines stay unloaded and the speech endpoints refuse.
             logger.warning("Omni speech-output engines not loaded: %s",
                            _IFB_TEXT_ONLY_MESSAGE)
             return
         logger.info("Auto-detected Omni engines: talker=%s",
                     self._layout.talker_dir)
 
-        self._runtime.load_omni(self._layout.talker_dir,
-                                self._layout.code_predictor_dir,
-                                self._layout.code2wav_dir, self._bundle_dir,
-                                self._model_dir)
+        self._runtime.load_omni(self._bundle_dir)
         logger.info("Omni audio output ready.")
 
     def _visual_config(self) -> dict:
@@ -1286,7 +1298,7 @@ class LLM:
         return cfg
 
     def _video_model_family(self) -> str:
-        """Frame-sampling family ("qwen" / "internvl" / "muse" / "nemotron")
+        """Frame-sampling family ("qwen" / "internvl" / "muse" / "nemotron" / "lfm3")
         from the visual engine's model_type. Types without a video path (phi4mm,
         gemma, ...) are rejected: their runners read only the first frame."""
         cached = getattr(self, "_video_family_cache", None)
@@ -1308,7 +1320,7 @@ class LLM:
                 " in this runtime bundle; supported families: Qwen-VL "
                 "(qwen2_vl/qwen2_5_vl/qwen3_vl/qwen3_5/qwen3_omni), "
                 "Cosmos3-Edge, InternVL, "
-                "Nemotron-Omni, and Muse-Glimmer")
+                "Nemotron-Omni, Muse-Glimmer, and LFM3-VL")
         self._video_family_cache = family
         return family
 
@@ -1385,6 +1397,9 @@ class LLM:
                 "internvl_patch_size":
                 _internvl_geometry(cfg, "patch_size"),
             }
+        if limits.get("model_type") in ("lfm3_vl", "lfm3_vl_vision"):
+            limits["image_processor"] = pre
+            limits["video_processor"] = video_processor
         self._video_limits_cache = limits
         return limits
 
@@ -1396,6 +1411,8 @@ class LLM:
         image_buffers = _load_image_buffers(self._rt, messages,
                                             self._video_model_family,
                                             self._video_frame_limits)
+        messages = tool_calling.normalize_tool_history(messages,
+                                                       self._model_dir)
         return _convert_messages_to_cpp(self._rt, messages), image_buffers
 
     def _make_generation_request(
@@ -1437,6 +1454,9 @@ class LLM:
         req.stop_strings = params.stop
         req.sampling_seed = params.seed
         req.logit_bias = normalized_logit_bias
+        req.presence_penalty = params.presence_penalty
+        req.frequency_penalty = params.frequency_penalty
+        req.repetition_penalty = params.repetition_penalty
         if params.guided_decoding is not None:
             guide_type, guide = params.guided_decoding
             req.guided_decoding = self._rt.GuidedDecodingParams(
@@ -2136,10 +2156,9 @@ class LLM:
         text: str,
         audio_params: Optional[AudioParams] = None,
     ) -> Iterator[StreamDelta]:
-        """Standalone TTS on the Omni stack: synthesize ``text`` directly.
+        """Say ``text`` with the Omni talker, without a thinker pass.
 
-        No Thinker generation pass — the input text goes straight to the
-        Talker. Yields audio-only StreamDeltas.
+        Yields audio-only StreamDeltas.
         """
         if not self._layout.has_speech:
             raise ValueError("TTS not available: Omni audio components "
@@ -2153,7 +2172,6 @@ class LLM:
                            text,
                            audio_params or AudioParams(),
                            sem,
-                           infer_guard=self._infer_guard(),
                            ensure_open=self._ensure_open)
 
     def list_voices(self) -> List[str]:
@@ -2399,6 +2417,12 @@ class TTS:
         max_batch_size: int = _DEFAULT_MAX_BATCH_SIZE,
         max_kv_cache_capacity: int = _DEFAULT_MAX_KV_CACHE_CAPACITY,
         build_options: Optional["BuildOptions"] = None,
+        # ServerConfig.llm_kwargs() is shared across every runtime_kind and
+        # always includes the LLM-only options below (speculative decoding,
+        # image tokens, IFB scheduling); TTS supports none of them, so they
+        # are accepted and discarded here rather than raising a TypeError
+        # on every TTS server launch.
+        **_unused_llm_only_kwargs: Any,
     ) -> None:
         if not model:
             raise ValueError("'model' must be provided")
@@ -2433,13 +2457,7 @@ class TTS:
         self._bundle_dir = prepared.bundle_dir
         self._rt = _import_runtime()
         logger.info("Loading TTS runtime from %s", prepared.bundle_dir)
-        self._runtime = self._rt.TTSRuntime(
-            talker_engine_dir=self._layout.talker_dir,
-            code_predictor_engine_dir=self._layout.code_predictor_dir,
-            code2wav_engine_dir=self._layout.code2wav_dir,
-            tokenizer_dir=self._layout.talker_dir,
-            checkpoint_dir=prepared.model_dir,
-        )
+        self._runtime = self._rt.TTSRuntime(config_dir=prepared.bundle_dir)
         logger.info("TTS runtime ready")
         self._admission_sem = threading.Semaphore(1)
         self._close_lock = threading.Lock()
@@ -2530,7 +2548,9 @@ def load_model(**kwargs):
     if model_type == "qwen3_tts":
         runtime_class = TTS
         for name in ("draft_top_k", "draft_step", "proposal_tokens",
-                     "verify_tokens"):
+                     "verify_tokens", "max_spec_verify_tokens",
+                     "max_spec_draft_tokens", "max_image_tokens",
+                     "max_image_tokens_per_image"):
             if kwargs.pop(name, None) is not None:
                 raise ValueError(
                     f"standalone TTS models do not support {name}")
@@ -2759,7 +2779,7 @@ def _load_image_buffers(rt_module,
     else:
         model_type = limits.get("model_type", "")
         family = _visual_model_family(model_type)
-        if family not in ("internvl", "muse", "qwen"):
+        if family not in ("internvl", "muse", "qwen", "lfm3"):
             # Image-only runners with different resize rules retain their C++
             # validation until a matching server-side estimator is available.
             family = "qwen"

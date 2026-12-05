@@ -59,7 +59,8 @@ from tensorrt_edgellm.checkpoint.fused_weights import (
 from tensorrt_edgellm.config import _MTP_CONFIG_MODEL_TYPES
 
 from ..datasets import TextDataset, dataset_name, resolve_dataset
-from ..quantization_configs import (build_quant_config,
+from ..quantization_configs import (append_quant_cfg_entries,
+                                    build_quant_config,
                                     split_lm_head_calibration)
 from .attention_scale import resolve_attention_scale
 from .layers import RotaryEmbedding, SwiGLUMLP, apply_rotary_pos_emb, repeat_kv
@@ -717,7 +718,10 @@ def quantize_mtp_from_base(
             "*shared_expert_gate.weight_quantizer",
             "*shared_expert_gate.input_quantizer",
         ))
-    from ..quantize import _text_calib_dataloader
+    from ..quantize import _int4_awq_excludes, _text_calib_dataloader
+    if quantization == "int4_awq":
+        append_quant_cfg_entries(quant_cfg,
+                                 _int4_awq_excludes(mtp_draft, quant_cfg))
     text_ds = resolve_dataset(text_dataset, "text")
     print(f"MTP text calibration: {dataset_name(text_ds)}")
     loader = _text_calib_dataloader(

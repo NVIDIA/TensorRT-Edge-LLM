@@ -119,6 +119,14 @@ TEST_P(SpecSessionTest, Seating)
     expectSeating();
 }
 
+// Given a penalized prompt whose substitute continuation repeats a token
+// When it is decoded speculatively
+// Then it produces the host's penalized greedy decode (see expectPenalizedDecodeMatchesTheHostDecode)
+TEST_P(SpecSessionTest, PenalizedDecodeMatchesTheHostDecode)
+{
+    expectPenalizedDecodeMatchesTheHostDecode();
+}
+
 // Given a resident decoding speculatively
 // When a sequence whose first token ends it joins, and sequences that disabled speculative decoding arrive
 // Then the ended sequence leaves in its context step and the resident decodes as alone; an opt-out cannot join the

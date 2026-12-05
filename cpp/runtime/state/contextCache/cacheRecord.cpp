@@ -18,10 +18,10 @@
 #include "runtime/state/contextCache/cacheRecord.h"
 
 #include "common/checkMacros.h"
+#include "runtime/state/contextCache/blockTree.h"
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -174,10 +174,25 @@ std::optional<HybridCheckpointKey> CacheRecord::hybridKey() const
     return HybridCheckpointKey{key.terminalHash, *exactCheckpointLength};
 }
 
-CacheRecordStore::CacheRecordStore(int32_t maxRecords)
+CacheRecordStore::CacheRecordStore(int32_t maxRecords, BlockTree const* tree)
     : mMaxRecords(maxRecords)
+    , mTree(tree)
 {
     ELLM_CHECK(maxRecords >= 0, "Context cache maximum record count must be non-negative");
+}
+
+uint64_t CacheRecordStore::nextRecencyStamp() const
+{
+    return mTree != nullptr ? mTree->tick() : ++mFallbackClock;
+}
+
+uint64_t CacheRecordStore::effectiveRecency(CacheRecord const& record, uint64_t recencySeq) const
+{
+    if (mTree == nullptr || record.basePagePath.empty())
+    {
+        return recencySeq;
+    }
+    return std::max(recencySeq, mTree->nodeRecency(record.basePagePath.back()));
 }
 
 RecordInsertResult CacheRecordStore::insert(CacheRecord record)
@@ -208,16 +223,16 @@ RecordInsertResult CacheRecordStore::insert(CacheRecord record)
     CacheRecordKey const key = record.key;
     record.id = id;
 
-    mLru.push_back(id);
-    auto const lruPosition = std::prev(mLru.end());
+    uint64_t const recencySeq = nextRecencyStamp();
     auto insertedRecord = mRecords.end();
     bool exactInserted = false;
     bool hybridInserted = false;
-    // Record storage, exact-key lookup, and the LRU node form one metadata transaction. The catch removes every earlier
-    // insertion if a later container allocation fails.
+    // Record storage and the exact/hybrid lookup indexes form one metadata transaction. The catch removes every
+    // earlier insertion if a later container allocation fails. Recency is a stamp, not a list node, so there is no
+    // ordering structure to roll back.
     try
     {
-        auto const recordInsertion = mRecords.emplace(id, Entry{std::move(record), lruPosition});
+        auto const recordInsertion = mRecords.emplace(id, Entry{std::move(record), recencySeq});
         ELLM_CHECK(recordInsertion.second, "Context cache record ID is not unique");
         insertedRecord = recordInsertion.first;
         auto const exactInsertion = mExactIndex.emplace(key, id);
@@ -244,7 +259,6 @@ RecordInsertResult CacheRecordStore::insert(CacheRecord record)
         {
             mRecords.erase(insertedRecord);
         }
-        mLru.pop_back();
         throw;
     }
 
@@ -324,7 +338,7 @@ void CacheRecordStore::touch(RecordId id)
 {
     auto const record = mRecords.find(id);
     ELLM_CHECK(record != mRecords.end(), "Context cache record ID does not exist");
-    mLru.splice(mLru.end(), mLru, record->second.lruPosition);
+    record->second.recencySeq = nextRecencyStamp();
 }
 
 CacheRecord CacheRecordStore::erase(RecordId id)
@@ -345,14 +359,32 @@ CacheRecord CacheRecordStore::erase(RecordId id)
 
     CacheRecord erased = std::move(record->second.record);
     mExactIndex.erase(exact);
-    mLru.erase(record->second.lruPosition);
     mRecords.erase(record);
     return erased;
 }
 
 std::vector<RecordId> CacheRecordStore::lruToMru() const
 {
-    return std::vector<RecordId>(mLru.begin(), mLru.end());
+    std::vector<std::pair<uint64_t, RecordId>> ordered;
+    ordered.reserve(mRecords.size());
+    for (auto const& [id, entry] : mRecords)
+    {
+        ordered.emplace_back(effectiveRecency(entry.record, entry.recencySeq), id);
+    }
+    // Ascending by effective recency (LRU first). The record ID breaks ties deterministically so equal-recency
+    // records — e.g. records with no base path sharing a stamp, or an empty tree — keep a stable publication order.
+    std::sort(ordered.begin(), ordered.end(),
+        [](std::pair<uint64_t, RecordId> const& lhs, std::pair<uint64_t, RecordId> const& rhs) {
+            return lhs.first != rhs.first ? lhs.first < rhs.first : lhs.second < rhs.second;
+        });
+
+    std::vector<RecordId> result;
+    result.reserve(ordered.size());
+    for (auto const& entry : ordered)
+    {
+        result.push_back(entry.second);
+    }
+    return result;
 }
 
 size_t CacheRecordStore::size() const noexcept

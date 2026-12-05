@@ -138,12 +138,13 @@ function(edgellm_prepare_toolchain)
 endfunction()
 
 function(edgellm_configure_platform)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _sysproc_lc)
+  if(_sysproc_lc MATCHES "aarch64|arm64")
     set(_arch aarch64)
     set(AARCH64_BUILD
         TRUE
         CACHE INTERNAL "Build targets AArch64" FORCE)
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+  elseif(_sysproc_lc MATCHES "x86_64|amd64")
     set(_arch x86_64)
     set(AARCH64_BUILD
         FALSE
@@ -163,7 +164,13 @@ function(edgellm_configure_platform)
         CACHE INTERNAL "Build targets QNX" FORCE)
   endif()
 
-  if(AARCH64_BUILD AND NOT CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  if(IS_QNX_SAFE AND NOT QNX_BUILD)
+    message(FATAL_ERROR "IS_QNX_SAFE requires a QNX target")
+  endif()
+  add_compile_definitions(IS_QNX_SAFE=$<BOOL:${IS_QNX_SAFE}>)
+
+  string(TOLOWER "${CMAKE_HOST_SYSTEM_PROCESSOR}" _host_proc_lc)
+  if(AARCH64_BUILD AND NOT _host_proc_lc MATCHES "aarch64|arm64")
     set(EDGELLM_CROSS_AARCH64
         TRUE
         CACHE INTERNAL "Cross-compiling for AArch64" FORCE)

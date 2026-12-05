@@ -16,13 +16,15 @@
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from ...schema import InvalidMappingPlan
+from ...schema import InvalidMappingPlan, ShapeMismatch
 from ...variant import CheckpointVariant
+from . import tokenizer as tokenizer_module
 
 
 class AttentionType(str, enum.Enum):
@@ -77,6 +79,7 @@ class Gemma4VariantSpec(CheckpointVariant):
         ple: Optional per-layer embedding geometry.
         moe: Optional routed expert geometry.
         hf_fields: Stable scalar fields in the HF text configuration.
+        tokenizer: Resolved model tokenizer metadata, required for config generation.
     """
 
     name: str
@@ -86,6 +89,41 @@ class Gemma4VariantSpec(CheckpointVariant):
     ple: PleSpec | None
     moe: MoeSpec | None
     hf_fields: Mapping[str, Any]
+    tokenizer: tokenizer_module.ModelTokenizer | None = None
+
+    def with_tokenizer(self, tokenizer: tokenizer_module.ModelTokenizer,
+                       vocab_size: int) -> Gemma4VariantSpec:
+        """Bind source embedding capacity to the supplied model tokenizer."""
+        if self != VARIANTS.get(self.name):
+            raise InvalidMappingPlan(
+                f"unsupported Gemma4 variant: {self.name}")
+        if vocab_size != tokenizer.vocab_size:
+            raise ShapeMismatch(
+                f"checkpoint embedding vocabulary has {vocab_size} rows, "
+                f"but model tokenizer has {tokenizer.vocab_size} IDs")
+        return dataclasses.replace(self,
+                                   dimensions=MappingProxyType({
+                                       **self.dimensions, "vocab_size":
+                                       vocab_size
+                                   }),
+                                   tokenizer=tokenizer)
+
+    def validate_bound_variant(self) -> None:
+        """Allow tokenizer-derived vocabulary without relaxing model geometry."""
+        dimensions = {
+            key: value
+            for key, value in self.dimensions.items() if key != "vocab_size"
+        }
+        architecture = dataclasses.replace(self,
+                                           dimensions=dimensions,
+                                           tokenizer=None)
+        if architecture != VARIANTS.get(self.name):
+            raise InvalidMappingPlan(
+                f"unsupported Gemma4 variant: {self.name}")
+        if self.tokenizer is None or self.dimensions.get(
+                "vocab_size") != self.tokenizer.vocab_size:
+            raise InvalidMappingPlan(
+                "Gemma4 variant requires a matching model tokenizer")
 
     def num_kv_heads(self, layer_index: int) -> int:
         """Return the local or global KV-head count for one layer."""
@@ -219,27 +257,34 @@ class Gemma4VariantSpec(CheckpointVariant):
         Returns:
             JSON-compatible HF configuration accepted by current Edge loaders.
         """
+        self.validate_bound_variant()
+        token_ids = self.tokenizer.token_ids
         text_config = dict(self.hf_fields)
+        text_config.update({
+            f"{role}_token_id": token_ids[role]
+            for role in ("bos", "eos", "pad", "mask")
+        })
+        text_config["vocab_size"] = self.dimensions["vocab_size"]
         text_config.update(self.build_attention_config())
         text_config.update(self.build_ple_config())
         text_config.update(self.build_moe_config())
         text_config.update(self.build_ffn_config())
         config = {
             "architectures": ["Gemma4ForConditionalGeneration"],
-            "audio_token_id": 258881,
-            "boa_token_id": 256000,
-            "boi_token_id": 255999,
+            "audio_token_id": token_ids["audio"],
+            "boa_token_id": token_ids["boa"],
+            "boi_token_id": token_ids["boi"],
             "dtype": "bfloat16",
-            "eoa_token_id": 258883,
-            "eoa_token_index": 258883,
-            "eoi_token_id": 258882,
-            "eos_token_id": [1, 106],
-            "image_token_id": 258880,
+            "eoa_token_id": token_ids["eoa"],
+            "eoa_token_index": token_ids["eoa"],
+            "eoi_token_id": token_ids["eoi"],
+            "eos_token_id": list(self.tokenizer.eos_token_ids),
+            "image_token_id": token_ids["image"],
             "initializer_range": 0.02,
             "model_type": "gemma4",
             "text_config": text_config,
             "tie_word_embeddings": True,
-            "video_token_id": 258884,
+            "video_token_id": token_ids["video"],
             "vision_soft_tokens_per_image": 280,
         }
         validate_hf_config(config, self)
@@ -330,7 +375,6 @@ E2B_IT_VARIANT = Gemma4VariantSpec(
         "num_hidden_layers": 35,
         "num_key_value_heads": 1,
         "sliding_window": 512,
-        "vocab_size": 262144,
     }),
     attention_pattern=_E2B_ATTENTION_PATTERN,
     kv_sharing=KvSharingSpec(
@@ -345,21 +389,17 @@ E2B_IT_VARIANT = Gemma4VariantSpec(
         "attention_bias": False,
         "attention_dropout": 0.0,
         "attention_k_eq_v": False,
-        "bos_token_id": 2,
         "dtype": "bfloat16",
-        "eos_token_id": 1,
         "expert_intermediate_size": None,
         "final_logit_softcapping": 30.0,
         "hidden_size": 1536,
         "initializer_range": 0.02,
         "max_position_embeddings": 131072,
         "model_type": "gemma4_text",
-        "pad_token_id": 0,
         "tie_word_embeddings": True,
         "use_bidirectional_attention": None,
         "use_cache": True,
         "use_double_wide_mlp": True,
-        "vocab_size": 262144,
     }),
 )
 
@@ -385,7 +425,6 @@ A4B_26B_IT_VARIANT = Gemma4VariantSpec(
         "num_hidden_layers": 30,
         "num_key_value_heads": 8,
         "sliding_window": 1024,
-        "vocab_size": 262144,
     }),
     attention_pattern=_A4B_26B_ATTENTION_PATTERN,
     kv_sharing=KvSharingSpec(
@@ -400,20 +439,16 @@ A4B_26B_IT_VARIANT = Gemma4VariantSpec(
         "attention_bias": False,
         "attention_dropout": 0.0,
         "attention_k_eq_v": True,
-        "bos_token_id": 2,
         "dtype": "bfloat16",
-        "eos_token_id": 1,
         "final_logit_softcapping": 30.0,
         "hidden_size": 2816,
         "initializer_range": 0.02,
         "max_position_embeddings": 262144,
         "model_type": "gemma4_text",
-        "pad_token_id": 0,
         "tie_word_embeddings": True,
         "use_bidirectional_attention": "vision",
         "use_cache": True,
         "use_double_wide_mlp": False,
-        "vocab_size": 262144,
     }),
 )
 

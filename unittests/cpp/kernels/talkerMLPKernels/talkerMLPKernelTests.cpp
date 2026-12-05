@@ -24,6 +24,7 @@
 #include "testUtils.h"
 
 #include <cmath>
+#include <cstring>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 #include <gtest/gtest.h>
@@ -198,6 +199,9 @@ protected:
 
 // ===== invokeTalkerMLP =====
 
+// Given random inputs, weights and per-column biases
+// When invokeTalkerMLP projects 1, 2, 4 or 600 rows (600 rows takes the 2-CTA tile on GPUs with 32 or fewer SMs)
+// Then fewer than 1% of the outputs differ from the CPU reference FC2(SiLU(FC1(x) + b1)) + b2
 TEST_F(TalkerMLPTest, MLPAccuracy)
 {
     // (numTokens, inputDim, hiddenDim, outputDim)
@@ -205,6 +209,7 @@ TEST_F(TalkerMLPTest, MLPAccuracy)
         {1, 64, 64, 32},
         {2, 64, 64, 32},
         {4, 2048, 2048, 1024},
+        {600, 256, 512, 256},
     };
 
     for (auto const& [numTokens, inputDim, hiddenDim, outputDim] : testCases)
@@ -499,7 +504,7 @@ namespace
 {
 
 //! GPU tensors + a row-descriptor list driving invokePrefillRowAssemble directly
-//! (mirrors the runtime's inline prefill assembly in prepareTalkerInput).
+//! (mirrors the descriptor-driven branch of TalkerRunner::buildTtsPrefill).
 struct BuilderHarness
 {
     rt::Tensor gpuProjected;
@@ -840,4 +845,126 @@ TEST_F(TalkerKernelTest, TalkerLogitAdjust_RepetitionPenalty)
     // Unseen tokens in normal range unchanged
     EXPECT_FLOAT_EQ(result[0], 1.0f) << "Unseen token should be unchanged";
     EXPECT_FLOAT_EQ(result[20], 1.0f) << "Unseen token should be unchanged";
+}
+
+// ===== CodePredictor step prologue =====
+
+// Given a codec table at the plain and at the projected width, a RoPE cache, sentinel-filled outputs, and codes that
+//       include ones below and past the table
+// When the step prologue runs for every cohort width 1..4 at every step of a 15- and a 31-code frame
+// Then each cohort row's embedding and its codec-hidden copy equal its table row (zeros for a code outside the table),
+//      its position and past length equal the step, its attention length one more, its RoPE row the cache row at the
+//      step, the lm_head index is the step's, and no other codec-hidden row and no row past the cohort changes
+TEST_F(TalkerKernelTest, CodePredictorStepPrologueWritesEachRowsStepInputs)
+{
+    constexpr int32_t kMaxBatch = 4;
+    constexpr int32_t kCodebook = 64;
+    constexpr int32_t kRotaryDim = 128;
+    constexpr int32_t kRopePositions = 40;
+    constexpr int32_t kIntSentinel = -5;
+    half const halfSentinel = __float2half(7.0F);
+    float const floatSentinel = -3.0F;
+
+    std::vector<float> ropeHost(static_cast<size_t>(kRopePositions) * kRotaryDim);
+    for (size_t i = 0; i < ropeHost.size(); ++i)
+    {
+        ropeHost[i] = static_cast<float>(i) * 0.25F;
+    }
+    rt::Tensor rope({kRopePositions, kRotaryDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT);
+    copyHostToDevice(rope, ropeHost);
+
+    auto sameHalves = [](half const* a, half const* b, int64_t count) {
+        return std::memcmp(a, b, static_cast<size_t>(count) * sizeof(half)) == 0;
+    };
+
+    for (int32_t hiddenDim : {1024, 2048})
+    {
+        std::vector<half> tableHost(static_cast<size_t>(kCodebook) * hiddenDim);
+        uniformFloatInitialization(tableHost, -1.0F, 1.0F);
+        rt::Tensor table({kCodebook, hiddenDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+        copyHostToDevice(table, tableHost);
+        std::vector<half> const zeroRow(static_cast<size_t>(hiddenDim), __float2half(0.0F));
+
+        for (int32_t numCodes : {15, 31})
+        {
+            int32_t const codesPerFrame = numCodes + 1;
+            rt::Tensor codes({kMaxBatch}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
+            rt::Tensor embeds({kMaxBatch, hiddenDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+            rt::Tensor codecHiddens(
+                {kMaxBatch, codesPerFrame, hiddenDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+            rt::Tensor metadata({3, kMaxBatch}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
+            rt::Tensor ropeRows({kMaxBatch, kRotaryDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT);
+            rt::Tensor lmHeadIdx({1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
+
+            for (int32_t batch = 1; batch <= kMaxBatch; ++batch)
+            {
+                for (int32_t step = 2; step <= numCodes; ++step)
+                {
+                    std::vector<int32_t> codesHost(kMaxBatch);
+                    for (int32_t b = 0; b < kMaxBatch; ++b)
+                    {
+                        int32_t const pick = (step + b) % 5;
+                        codesHost[b] = pick == 0 ? -1 : pick == 1 ? kCodebook : (step * 7 + b * 13) % kCodebook;
+                    }
+                    copyHostToDevice(codes, codesHost);
+                    copyHostToDevice(
+                        embeds, std::vector<half>(static_cast<size_t>(kMaxBatch) * hiddenDim, halfSentinel));
+                    copyHostToDevice(codecHiddens,
+                        std::vector<half>(static_cast<size_t>(kMaxBatch) * codesPerFrame * hiddenDim, halfSentinel));
+                    copyHostToDevice(metadata, std::vector<int32_t>(3 * kMaxBatch, kIntSentinel));
+                    copyHostToDevice(
+                        ropeRows, std::vector<float>(static_cast<size_t>(kMaxBatch) * kRotaryDim, floatSentinel));
+                    copyHostToDevice(lmHeadIdx, std::vector<int32_t>{kIntSentinel});
+
+                    auto* const meta = metadata.dataPointer<int32_t>();
+                    kernel::CodePredictorStepOutputs const outputs{static_cast<half*>(embeds.rawPointer()),
+                        static_cast<half*>(codecHiddens.rawPointer()) + static_cast<int64_t>(step - 1) * hiddenDim,
+                        static_cast<int64_t>(codesPerFrame) * hiddenDim, meta, meta + kMaxBatch, meta + 2 * kMaxBatch,
+                        ropeRows.dataPointer<float>(), lmHeadIdx.dataPointer<int32_t>()};
+                    kernel::invokeCodePredictorStepPrologue(codes.dataPointer<int32_t>(), batch,
+                        static_cast<half const*>(table.rawPointer()), kCodebook, hiddenDim, step, step - 1,
+                        rope.dataPointer<float>(), kRotaryDim, outputs, stream);
+                    CUDA_CHECK(cudaStreamSynchronize(stream));
+
+                    auto const embedsHost = copyDeviceToHost<half>(embeds);
+                    auto const hiddensHost = copyDeviceToHost<half>(codecHiddens);
+                    auto const metaHost = copyDeviceToHost<int32_t>(metadata);
+                    auto const ropeRowsHost = copyDeviceToHost<float>(ropeRows);
+                    auto const lmHeadHost = copyDeviceToHost<int32_t>(lmHeadIdx);
+                    std::vector<half> const sentinelRow(static_cast<size_t>(hiddenDim), halfSentinel);
+
+                    int32_t mismatches = 0;
+                    for (int32_t b = 0; b < kMaxBatch; ++b)
+                    {
+                        bool const active = b < batch;
+                        int32_t const code = codesHost[b];
+                        half const* const expectedRow = !active ? sentinelRow.data()
+                            : code >= 0 && code < kCodebook ? tableHost.data() + static_cast<size_t>(code) * hiddenDim
+                                                            : zeroRow.data();
+                        mismatches += !sameHalves(
+                            embedsHost.data() + static_cast<size_t>(b) * hiddenDim, expectedRow, hiddenDim);
+                        for (int32_t slot = 0; slot < codesPerFrame; ++slot)
+                        {
+                            half const* const want = slot == step - 1 ? expectedRow : sentinelRow.data();
+                            mismatches += !sameHalves(
+                                hiddensHost.data() + (static_cast<size_t>(b) * codesPerFrame + slot) * hiddenDim, want,
+                                hiddenDim);
+                        }
+                        mismatches += metaHost[b] != (active ? step : kIntSentinel);
+                        mismatches += metaHost[kMaxBatch + b] != (active ? step : kIntSentinel);
+                        mismatches += metaHost[2 * kMaxBatch + b] != (active ? step + 1 : kIntSentinel);
+                        for (int32_t d = 0; d < kRotaryDim; ++d)
+                        {
+                            float const want
+                                = active ? ropeHost[static_cast<size_t>(step) * kRotaryDim + d] : floatSentinel;
+                            mismatches += ropeRowsHost[static_cast<size_t>(b) * kRotaryDim + d] != want;
+                        }
+                    }
+                    mismatches += lmHeadHost[0] != step - 1;
+                    EXPECT_EQ(mismatches, 0)
+                        << "hidden=" << hiddenDim << " codes=" << numCodes << " batch=" << batch << " step=" << step;
+                }
+            }
+        }
+    }
 }

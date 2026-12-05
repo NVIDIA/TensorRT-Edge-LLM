@@ -16,8 +16,11 @@
  */
 
 #include "common/cudaUtils.h"
+#include "common/tensor.h"
 #include <cuda_runtime.h>
 #include <gtest/gtest.h>
+#include <numeric>
+#include <vector>
 
 using namespace trt_edgellm;
 
@@ -36,4 +39,32 @@ TEST(CudaUtilsTest, MultiProcessorCountMatchesDeviceAttribute)
     EXPECT_EQ(cold, expected);
     EXPECT_GE(cold, 1);
     EXPECT_EQ(getDeviceMultiProcessorCount(), expected); // cached path
+}
+
+// Given ten device rows that hold their own indices and a three-row scratch
+// When eight rows move up by one row
+// Then every destination row holds its source row's original index and every other row keeps its own
+TEST(CudaUtilsTest, MoveRowsUpCopiesOverlappingRowsThroughASmallerScratch)
+{
+    constexpr int32_t kRows = 10;
+    constexpr int64_t kScratchRows = 3;
+    cudaStream_t stream{};
+    ASSERT_EQ(cudaStreamCreate(&stream), cudaSuccess);
+    rt::Tensor rows({kRows}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "rows");
+    rt::Tensor scratch({kScratchRows}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "scratch");
+    rt::Tensor host({kRows}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "host");
+    int32_t* const hostRows = host.dataPointer<int32_t>();
+    std::iota(hostRows, hostRows + kRows, 0);
+    ASSERT_EQ(cudaMemcpyAsync(rows.rawPointer(), hostRows, kRows * sizeof(int32_t), cudaMemcpyHostToDevice, stream),
+        cudaSuccess);
+
+    moveRowsUp(rows.dataPointer<int32_t>() + 1, rows.rawPointer(), 8, sizeof(int32_t), scratch.rawPointer(),
+        kScratchRows, stream);
+
+    ASSERT_EQ(cudaMemcpyAsync(hostRows, rows.rawPointer(), kRows * sizeof(int32_t), cudaMemcpyDeviceToHost, stream),
+        cudaSuccess);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    EXPECT_EQ(std::vector<int32_t>(hostRows, hostRows + kRows), (std::vector<int32_t>{0, 0, 1, 2, 3, 4, 5, 6, 7, 9}));
+
+    EXPECT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 }

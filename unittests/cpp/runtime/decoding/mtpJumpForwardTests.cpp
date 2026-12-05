@@ -525,8 +525,9 @@ TEST_F(MtpChainJumpForwardTest, CutsTheDraftAfterTheGraftPoint)
 //      and `z` over `e` at depth two, and a base that predicts `x` at every row
 // When eight tokens are generated
 // Then the first verify round is wide: `hi` is grafted under both `x` and `q`, the base verifies the grafting width
-//      with V + 4 valid rows, each at its depth past the committed length, and accepts x h i x; the draft accept step
-//      after it binds the wide accept width, and every later round verifies V rows and re-reads min(S + 1, V)
+//      with V + 4 valid rows, each at its depth past the committed length, and accepts x h i x, of which `x` is the one
+//      accepted draft of the V - 1 proposed; the draft accept step after it binds the wide accept width, and every
+//      later round verifies V rows and re-reads min(S + 1, V)
 TEST_F(MtpTreeJumpForwardTest, GraftsMidTreeChainsIntoAWideRoundThatTheDraftRereads)
 {
     using ::testing::_;
@@ -555,6 +556,7 @@ TEST_F(MtpTreeJumpForwardTest, GraftsMidTreeChainsIntoAWideRoundThatTheDraftRere
     EXPECT_EQ(rounds[0]->positions, (std::vector<int32_t>{1, 2, 2, 3, 3, 4, 3, 4, -1, -1, -1, -1}));
     EXPECT_EQ(draftAcceptWidths(draftLog),
         (std::vector<int64_t>{kTreeWideAcceptSize, kTreeNarrowAcceptSize, kTreeNarrowAcceptSize}));
+    EXPECT_NE(on.debugLog.find("generated=4, acceptedDrafts=1, proposedDrafts=3"), std::string::npos) << on.debugLog;
     EXPECT_NE(on.debugLog.find("jump-forward: jumps=1 forced=2"), std::string::npos) << on.debugLog;
 }
 

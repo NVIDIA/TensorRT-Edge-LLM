@@ -15,6 +15,8 @@
 """Typed OpenAI protocol models supported by the Edge-LLM server."""
 
 import logging
+import math
+import struct
 import time
 import uuid
 from typing import Any, Dict, List, Literal, Optional, Union
@@ -27,7 +29,6 @@ logger = logging.getLogger("edgellm.server.protocol")
 
 _UNSUPPORTED_SAMPLING_DEFAULTS = {
     "min_p": 0.0,
-    "repetition_penalty": 1.0,
 }
 
 
@@ -51,6 +52,19 @@ def _stop_strings(value: Stop) -> List[str]:
     if value is None:
         return []
     return [value] if isinstance(value, str) else value
+
+
+def _validate_repetition_penalty_value(value: float) -> float:
+    # The runtime reads this as a 32-bit float, so 1e300 (inf, or OverflowError
+    # on some CPython versions) and 1e-300 (0) must get a 400 here.
+    try:
+        as_float32 = struct.unpack("f", struct.pack("f", value))[0]
+    except OverflowError:
+        as_float32 = math.inf
+    if not 0.0 < as_float32 < math.inf:
+        raise ValueError("repetition_penalty must be positive and finite as "
+                         "a 32-bit float")
+    return value
 
 
 class StreamOptions(OpenAIBaseModel):
@@ -119,7 +133,12 @@ class ChatCompletionRequest(OpenAIBaseModel):
     def _validate_stop(cls, value):
         return _validate_stop_value(value)
 
-    @field_validator("min_p", "repetition_penalty")
+    @field_validator("repetition_penalty")
+    @classmethod
+    def _validate_repetition_penalty(cls, value):
+        return _validate_repetition_penalty_value(value)
+
+    @field_validator("min_p")
     @classmethod
     def _normalize_unsupported_sampling_fields(
             cls, value: Union[int, float],
@@ -191,6 +210,9 @@ class CompletionRequest(OpenAIBaseModel):
     temperature: float = Field(default=1.0, ge=0.0, le=2.0)
     top_p: float = Field(default=1.0, gt=0.0, le=1.0)
     top_k: int = Field(default=0, ge=0, le=1024)  # kMaxSamplingTopK
+    frequency_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
+    presence_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
+    repetition_penalty: float = Field(default=1.0, gt=0.0)
     disable_spec_decode: bool = False
     ignore_eos: bool = False
     reuse_context: StrictBool = True
@@ -215,6 +237,11 @@ class CompletionRequest(OpenAIBaseModel):
     @classmethod
     def _validate_stop(cls, value):
         return _validate_stop_value(value)
+
+    @field_validator("repetition_penalty")
+    @classmethod
+    def _validate_repetition_penalty(cls, value):
+        return _validate_repetition_penalty_value(value)
 
     @property
     def stop_strings(self) -> List[str]:

@@ -20,6 +20,7 @@
 #include "common/trtInterop.h"
 #include "common/trtUtils.h"
 #include "runtime/exec/engineExecutor.h"
+#include "runtime/exec/trtEngineExecutor.h"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -197,7 +198,7 @@ protected:
         }
         mExecutor = EngineExecutor::createWithRegistry(mEnginePath, std::move(registry));
         ASSERT_NE(mExecutor, nullptr);
-        auto const& engine = mExecutor->getEngine();
+        auto const& engine = tensorrtEngineOf(*mExecutor);
         ASSERT_EQ(fromTrt(engine.getTensorDataType(kPOOL_NAME)), mPoolType);
         ASSERT_EQ(engine.getTensorDataType(kMAP_NAME), nvinfer1::DataType::kINT32);
         ASSERT_EQ(fromTrt(engine.getTensorDataType(kOUTPUT_NAME)), mOutputType);

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -72,12 +72,7 @@ bool SafetyVisualBuilder::build() noexcept
             return false;
         }
 
-        ScopedTensorRTCpuOnlyMode cpuOnlyMode;
         bool const remoteAutoTuning = !mBuilderConfig.remoteAutoTuningConfig.empty();
-        if (remoteAutoTuning && !cpuOnlyMode.enable())
-        {
-            return false;
-        }
         std::unique_ptr<SafetyPluginRegistration> pluginRegistration;
         char const* const pluginEnvironment = std::getenv("EDGELLM_SAFETY_PLUGIN_PATH");
         if (!mBuilderConfig.safetyPluginLibrary.empty()
@@ -111,6 +106,10 @@ bool SafetyVisualBuilder::build() noexcept
             return false;
         }
         trtConfig->setEngineCapability(nvinfer1::EngineCapability::kSAFETY);
+        if (remoteAutoTuning)
+        {
+            trtConfig->setFlag(nvinfer1::BuilderFlag::kCPU_ONLY);
+        }
         if (remoteAutoTuning && !trtConfig->setRemoteAutoTuningConfig(mBuilderConfig.remoteAutoTuningConfig.c_str()))
         {
             LOG_ERROR("TensorRT rejected the Safety visual remote auto-tuning configuration.");

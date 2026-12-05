@@ -24,8 +24,8 @@ from ...adapter import CheckpointAdapter
 from ...schema import InvalidMappingPlan, ShapeMismatch, UnmappedSourceTensor
 from ...transforms import (MappingPlan, MappingRule, Shape, Transform,
                            TransformKind)
-from .variant import (E2B_IT_VARIANT, VARIANTS, Gemma4VariantSpec, MoeSpec,
-                      PleSpec)
+from . import tokenizer as tokenizer_module
+from .variant import E2B_IT_VARIANT, Gemma4VariantSpec, MoeSpec, PleSpec
 
 _TARGET_PREFIX = "model.language_model"
 _LAYER_PATTERN = re.compile(r"layer_(\d+)")
@@ -535,6 +535,22 @@ class Gemma4FlaxAdapter(CheckpointAdapter):
 
     variant: Gemma4VariantSpec = E2B_IT_VARIANT
 
+    @classmethod
+    def from_checkpoint(
+            cls, source_tree: Any, variant: Gemma4VariantSpec,
+            tokenizer: tokenizer_module.ModelTokenizer) -> Gemma4FlaxAdapter:
+        """Resolve vocabulary capacity from canonical JAX input embeddings."""
+        try:
+            embedding = source_tree["embedder"]["input_embedding"]
+        except (KeyError, TypeError) as error:
+            raise ShapeMismatch(
+                "checkpoint is missing embedder/input_embedding") from error
+        shape = _shape(embedding)
+        if len(shape) != 2 or shape[0] <= 0 or shape[1] != variant.dimensions[
+                "hidden_size"]:
+            raise ShapeMismatch(f"invalid input embedding shape: {shape}")
+        return cls(variant.with_tokenizer(tokenizer, shape[0]))
+
     def plan(self, source_tree: Any) -> MappingPlan:
         """Flatten the canonical tree and map every source leaf.
 
@@ -549,10 +565,7 @@ class Gemma4FlaxAdapter(CheckpointAdapter):
             ShapeMismatch: If any source leaf has unexpected geometry.
             InvalidMappingPlan: If target coverage is not exact.
         """
-        if self.variant.name not in VARIANTS or VARIANTS[
-                self.variant.name] != self.variant:
-            raise InvalidMappingPlan(
-                f"unsupported Gemma4 variant: {self.variant.name}")
+        self.variant.validate_bound_variant()
 
         from flax.traverse_util import flatten_dict
 
@@ -749,8 +762,5 @@ class Gemma4FlaxAdapter(CheckpointAdapter):
         Raises:
             InvalidMappingPlan: If declarative fields violate variant invariants.
         """
-        if self.variant.name not in VARIANTS or VARIANTS[
-                self.variant.name] != self.variant:
-            raise InvalidMappingPlan(
-                f"unsupported Gemma4 variant: {self.variant.name}")
+        self.variant.validate_bound_variant()
         return self.variant.build_hf_config()

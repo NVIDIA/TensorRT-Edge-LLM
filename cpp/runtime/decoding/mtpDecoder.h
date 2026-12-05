@@ -132,6 +132,7 @@ private:
     Tensor mTreeTokenIds;       //!< [maxBatch, verifyTokenCount] flattened tree token ids
     Tensor mTreeNodeScores;     //!< [maxBatch, verifyTokenCount] prefix log-prob scores
     Tensor mValidCounts;        //!< [maxBatch] valid node counts
+    Tensor mHostValidCounts;    //!< [maxBatch] valid node counts (CPU)
     Tensor mTreeBuildWorkspace; //!< ddtreeBuild temporary workspace
 
     SpecCommonStateTracker mCommonStateTracker;

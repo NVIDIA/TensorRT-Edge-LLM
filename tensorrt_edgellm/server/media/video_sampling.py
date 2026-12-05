@@ -48,6 +48,7 @@ import math
 import os
 from typing import List, Optional, Tuple, Union
 
+from . import lfm3_vl
 from .media_source import (decode_base64_data_url, fetch_remote_media,
                            resolve_file_url)
 
@@ -268,6 +269,8 @@ def _frame_timestamps(family: str, idxs, video_fps: float) -> List[float]:
     if family == "nemotron":
         per_ms = int(1000.0 / video_fps) if video_fps > 0 else 0
         return [int(i) * per_ms / 1000.0 for i in idxs]
+    if family == "lfm3":
+        video_fps = round(video_fps, 6)
     return [i / video_fps for i in idxs]
 
 
@@ -353,8 +356,8 @@ def _check_aspect_ratio(width: int, height: int) -> None:
 
 def _uses_qwen3d_resize(model_type: str) -> bool:
     """Whether the visual runner uses Qwen3-VL's whole-media 3D resize."""
-    return ("qwen3_vl" in model_type or "qwen3_5" in model_type
-            or model_type == "cosmos3_edge_vision")
+    return ("qwen3_vl" in model_type or "qwen3_5" in model_type or model_type
+            in ("cosmos3_edge_vision", "lfm3_vl", "lfm3_vl_vision"))
 
 
 def _estimate_qwen2d_frame_tokens(width: int,
@@ -540,6 +543,12 @@ def _estimate_qwen3d_video_tokens(nframes: int,
     folded in; ``is_video=False`` is the still-image form with a temporal
     factor of 1), so budget accounting uses the tokens the C++ resize
     actually produces rather than the per-media cap."""
+    if limits.get("model_type") in ("lfm3_vl", "lfm3_vl_vision"):
+        return lfm3_vl.visual_tokens(nframes,
+                                     width,
+                                     height,
+                                     limits,
+                                     is_video=is_video)
     patch = limits.get("patch_size", 0)
     merge = limits.get("merge_size", 0)
     if patch <= 0 or merge <= 0 or width <= 0 or height <= 0 or nframes <= 0:
@@ -863,8 +872,9 @@ def sample_video(source: str,
                               nframes=nframes,
                               min_frames=min_frames,
                               max_frames=max_frames,
-                              frame_factor=max(1, (frame_limits or {}).get(
-                                  "temporal_patch_size", FRAME_FACTOR)))
+                              frame_factor=1 if family == "lfm3" else max(
+                                  1, (frame_limits or {}).get(
+                                      "temporal_patch_size", FRAME_FACTOR)))
         if do_resize:
             planned = n
             n, est_tokens = clamp_nframes_to_profile(n, family, stream.width

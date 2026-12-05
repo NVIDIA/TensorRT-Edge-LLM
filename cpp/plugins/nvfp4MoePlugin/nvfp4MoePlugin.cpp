@@ -63,6 +63,12 @@ using nvinfer1::DataType;
 // description of each tensor's shape and dtype.
 namespace
 {
+constexpr int32_t kWorkspaceLayoutVersion{1};
+
+#ifdef CUTE_DSL_NVFP4_MOE_ENABLED
+constexpr Nvfp4MoeReduction kMOE_REDUCTION{Nvfp4MoeReduction::kOrderedFp32};
+#endif
+
 constexpr int32_t kIN_ROUTER_LOGITS{0};
 constexpr int32_t kIN_HIDDEN_STATES{1};
 constexpr int32_t kIN_FC1_QWEIGHTS{2};
@@ -853,7 +859,7 @@ int32_t Nvfp4MoePlugin::enqueue(PluginTensorDesc const* inputDesc, PluginTensorD
             = mMaxRoutedRows > 0 ? mMaxRoutedRows : computeProfileMaxRoutedRows(numTokens64, mTopK);
         CuteDslNvfp4MoeSm110Params moduleParams{};
         moduleParams.activationType = mActivationType;
-        if (!CuteDslNvfp4MoeSm110Runner::ensureKernelModules(moduleParams, stream))
+        if (!CuteDslNvfp4MoeSm110Runner::ensureKernelModules<kMOE_REDUCTION>(moduleParams, stream))
         {
             LOG_ERROR("Nvfp4MoePlugin: failed to load the selected SM100/101/103/110 CuTe DSL AOT modules");
             return -1;
@@ -942,7 +948,7 @@ int32_t Nvfp4MoePlugin::enqueue(PluginTensorDesc const* inputDesc, PluginTensorD
         p.enablePdl = requestNvfp4MoePdl();
 
         CuteDslNvfp4MoeSm110Runner runner;
-        int32_t const rc = runner.run(p, runnerScratch, stream);
+        int32_t const rc = runner.run<kMOE_REDUCTION>(p, runnerScratch, stream);
         if (rc != 0)
         {
             LOG_ERROR("Nvfp4MoePlugin: SM100/101/103/110 runner.run() failed with code %d", rc);
@@ -1027,6 +1033,7 @@ PluginFieldCollection const* Nvfp4MoePlugin::getFieldsToSerialize() noexcept
         mDataToSerialize.emplace_back("backend", &mBackend, PluginFieldType::kINT32, 1);
         mDataToSerialize.emplace_back("max_routed_rows", &mMaxRoutedRows, PluginFieldType::kINT32, 1);
         mDataToSerialize.emplace_back("io_dtype", &mIoDtype, PluginFieldType::kINT32, 1);
+        mDataToSerialize.emplace_back("workspace_layout_version", &kWorkspaceLayoutVersion, PluginFieldType::kINT32, 1);
         mFCToSerialize.nbFields = mDataToSerialize.size();
         mFCToSerialize.fields = mDataToSerialize.data();
         return &mFCToSerialize;
@@ -1092,9 +1099,25 @@ char const* Nvfp4MoePluginCreator::getPluginNamespace() const noexcept
 IPluginV3* Nvfp4MoePluginCreator::createPlugin(
     char const* name, PluginFieldCollection const* fc, TensorRTPhase phase) noexcept
 {
-    (void) phase;
     try
     {
+        if (phase == TensorRTPhase::kRUNTIME)
+        {
+            bool currentLayout = false;
+            for (int32_t i = 0; i < fc->nbFields; ++i)
+            {
+                auto const& field = fc->fields[i];
+                if (std::string(field.name) == "workspace_layout_version")
+                {
+                    currentLayout = field.type == PluginFieldType::kINT32 && field.length == 1 && field.data != nullptr
+                        && *static_cast<int32_t const*>(field.data) == kWorkspaceLayoutVersion;
+                }
+            }
+            if (!currentLayout)
+            {
+                throw std::invalid_argument("Nvfp4MoePlugin: incompatible workspace layout; rebuild the engine");
+            }
+        }
         auto* plugin = new Nvfp4MoePlugin(std::string(name), fc);
         plugin->setPluginNamespace(mNamespace.c_str());
         return plugin;

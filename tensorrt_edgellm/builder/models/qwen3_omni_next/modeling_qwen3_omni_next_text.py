@@ -158,14 +158,27 @@ class Qwen3OmniNextThinkerModel(Module):
                             ctx.cfg.rms_norm_eps,
                             unit_offset=True)
 
-    def emitted_hidden(self, normed_hidden, all_hidden):
-        """Return the exact full-sequence tensor consumed by the Talker."""
-        if self.cfg.mtp_base:
-            return normed_hidden
-        accepted = self.cfg.accept_hidden_layer
-        if 1 <= accepted <= len(all_hidden):
-            return all_hidden[accepted - 1]
-        return normed_hidden
+
+def talker_outputs(cfg, normed_hidden, all_hidden):
+    """Return the full-sequence hidden outputs a Next Thinker emits, by name.
+
+    ``hidden_states`` is the accept layer's pre-norm output when the layer is
+    in range, else the post-norm output; an MTP base keeps it post-norm, the
+    draft's input, and gives the Talker the accept layer as
+    ``accept_hidden_states``. The bound matches the exporter's
+    ``_emit_accept_hidden``: out of range, the two outputs would be one tensor.
+    """
+    accepted = cfg.accept_hidden_layer
+    tapped = 1 <= accepted <= len(all_hidden)
+    if not cfg.mtp_base:
+        return {
+            "hidden_states":
+            all_hidden[accepted - 1] if tapped else normed_hidden
+        }
+    outputs = {"hidden_states": normed_hidden}
+    if tapped:
+        outputs["accept_hidden_states"] = all_hidden[accepted - 1]
+    return outputs
 
 
 class Qwen3OmniNextThinker(NetworkModule):
@@ -303,8 +316,7 @@ class Qwen3OmniNextThinker(NetworkModule):
         selected = F.gather_token_rows(normed_hidden, ragged.logits_indices)
         outputs = {
             "logits": self.lm_head(selected).cast(trt.float32),
-            "hidden_states": self.model.emitted_hidden(normed_hidden,
-                                                       all_hidden),
+            **talker_outputs(self.cfg, normed_hidden, all_hidden),
         }
         for index, tensor in enumerate(present_kv):
             outputs[f"present_key_values_{index}"] = tensor

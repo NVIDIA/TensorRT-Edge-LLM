@@ -117,11 +117,11 @@ TEST_P(W2A16GemmProfileTest, ValidatesFormatsAndReservesIntermediateScratch)
         if (i == 0 || i == 4)
         {
             d[i].min.d[0] = 1;
-            d[i].max.d[0] = rank == 2 ? 32768 : 2;
+            d[i].max.d[0] = rank == 2 ? 65536 : 2;
             if (rank == 3)
             {
                 d[i].min.d[1] = 1;
-                d[i].max.d[1] = 16384;
+                d[i].max.d[1] = 32768;
             }
         }
         EXPECT_TRUE(build->supportsFormatCombination(i, d.data(), 4, 1));
@@ -132,7 +132,7 @@ TEST_P(W2A16GemmProfileTest, ValidatesFormatsAndReservesIntermediateScratch)
     }
     EXPECT_EQ(build->configurePlugin(d.data(), 4, d.data() + 4, 1), 0);
     size_t expected = 0;
-    for (int32_t m = 1; m <= 32768; ++m)
+    for (int32_t m = 1; m <= 65536; ++m)
     {
         expected = std::max(expected, CuteDslW2A16GemmRunner::getWorkspaceSize(m, n, k));
     }

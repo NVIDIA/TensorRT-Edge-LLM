@@ -713,28 +713,17 @@ void invokeGroupedHeadLinear(half const* hiddens, rt::Tensor const& heads, int32
 }
 
 __global__ void gatherCodecEmbedRowsKernel(int32_t const* __restrict__ codeIds,
-    half const* const* __restrict__ tablePtrs, int32_t const* __restrict__ tableIndices,
-    int32_t const* __restrict__ outputRowIndices, int32_t rows, int32_t codeStride, int32_t hiddenDim,
-    half* __restrict__ output)
+    half const* const* __restrict__ tablePtrs, int32_t const* __restrict__ tableIndices, int32_t rows,
+    int32_t codeStride, int32_t hiddenDim, half* __restrict__ output)
 {
     int32_t const batchIdx = blockIdx.y;
     int32_t const row = blockIdx.x;
     int64_t const slot = static_cast<int64_t>(batchIdx) * rows + row;
-    int64_t outputRow = slot;
-    if (outputRowIndices != nullptr)
-    {
-        int32_t const mapped = outputRowIndices[slot];
-        if (mapped < 0)
-        {
-            return;
-        }
-        outputRow = mapped;
-    }
 
     int32_t const code = codeIds[static_cast<int64_t>(batchIdx) * codeStride + row];
     half const* const table = tablePtrs[tableIndices[slot]];
     half const* const srcRow = table + static_cast<int64_t>(code) * hiddenDim;
-    half* const dstRow = output + outputRow * hiddenDim;
+    half* const dstRow = output + slot * hiddenDim;
 
     for (int32_t d = threadIdx.x; d < hiddenDim; d += blockDim.x)
     {
@@ -743,13 +732,62 @@ __global__ void gatherCodecEmbedRowsKernel(int32_t const* __restrict__ codeIds,
 }
 
 void invokeGatherCodecEmbedRows(rt::Tensor const& codeIds, half const* const* tablePtrs, int32_t const* tableIndices,
-    int32_t batchSize, int32_t rows, int32_t codeStride, int32_t hiddenDim, rt::Tensor& output, cudaStream_t stream,
-    int32_t const* outputRowIndices)
+    int32_t batchSize, int32_t rows, int32_t codeStride, int32_t hiddenDim, rt::Tensor& output, cudaStream_t stream)
 {
     dim3 const block(std::min(hiddenDim, 256));
     dim3 const grid(rows, batchSize);
     gatherCodecEmbedRowsKernel<<<grid, block, 0, stream>>>(codeIds.dataPointer<int32_t>(), tablePtrs, tableIndices,
-        outputRowIndices, rows, codeStride, hiddenDim, static_cast<half*>(output.rawPointer()));
+        rows, codeStride, hiddenDim, static_cast<half*>(output.rawPointer()));
+    CUDA_CHECK(cudaPeekAtLastError());
+}
+
+//! One block per cohort row.
+__global__ void codePredictorStepPrologueKernel(int32_t const* __restrict__ codes, half const* __restrict__ codecTable,
+    int32_t codebookSize, int32_t hiddenDim, int32_t position, int32_t lmHeadIndex, float const* __restrict__ ropeTable,
+    int32_t rotaryDim, CodePredictorStepOutputs outputs)
+{
+    int32_t const row = blockIdx.x;
+    int32_t const code = codes[row];
+    bool const inTable = code >= 0 && code < codebookSize;
+    half const* const source = codecTable + static_cast<int64_t>(inTable ? code : 0) * hiddenDim;
+    half* const embed = outputs.embeds + static_cast<int64_t>(row) * hiddenDim;
+    half* const copy
+        = outputs.codecHiddens == nullptr ? nullptr : outputs.codecHiddens + row * outputs.codecHiddenStride;
+    for (int32_t d = threadIdx.x; d < hiddenDim; d += blockDim.x)
+    {
+        half const value = inTable ? source[d] : __float2half(0.0F);
+        embed[d] = value;
+        if (copy != nullptr)
+        {
+            copy[d] = value;
+        }
+    }
+
+    float const* const ropeSource = ropeTable + static_cast<int64_t>(position) * rotaryDim;
+    float* const ropeRow = outputs.ropeRows + static_cast<int64_t>(row) * rotaryDim;
+    for (int32_t d = threadIdx.x; d < rotaryDim; d += blockDim.x)
+    {
+        ropeRow[d] = ropeSource[d];
+    }
+
+    if (threadIdx.x == 0)
+    {
+        outputs.positions[row] = position;
+        outputs.pastLengths[row] = position;
+        outputs.attentionLengths[row] = position + 1;
+        if (row == 0)
+        {
+            *outputs.lmHeadIdx = lmHeadIndex;
+        }
+    }
+}
+
+void invokeCodePredictorStepPrologue(int32_t const* codes, int32_t batchSize, half const* codecTable,
+    int32_t codebookSize, int32_t hiddenDim, int32_t position, int32_t lmHeadIndex, float const* ropeTable,
+    int32_t rotaryDim, CodePredictorStepOutputs const& outputs, cudaStream_t stream)
+{
+    codePredictorStepPrologueKernel<<<batchSize, 256, 0, stream>>>(
+        codes, codecTable, codebookSize, hiddenDim, position, lmHeadIndex, ropeTable, rotaryDim, outputs);
     CUDA_CHECK(cudaPeekAtLastError());
 }
 

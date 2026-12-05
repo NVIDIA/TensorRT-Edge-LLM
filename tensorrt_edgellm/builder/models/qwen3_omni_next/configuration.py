@@ -283,6 +283,24 @@ def configure_draft(config, **kwargs) -> None:
                            is_mixed_precision=False)
 
 
+#: The ``--spec-type`` values whose thinker base writes the accept layer as
+#: ``accept_hidden_states`` beside the draft's post-norm ``hidden_states``
+#: (``talker_outputs``), so that their builds keep the speech stages. Only the
+#: native MTP base, set up by ``configure_base``, does, and the family drafts
+#: with no other.
+SPECULATIVE_BASE_FEEDS_TALKER = ("mtp", )
+
+
+def validate_build(args, components) -> None:
+    """Refuse a --spec-type whose base would leave the talker without its accept layer."""
+    spec_type = getattr(args, "spec_type", "none")
+    if spec_type != "none" and spec_type not in SPECULATIVE_BASE_FEEDS_TALKER:
+        raise ValueError(
+            f"--spec-type {spec_type} is not supported for qwen3_omni_next; "
+            "it drafts only with --spec-type mtp, whose base also feeds the "
+            "talker")
+
+
 def multistage_topology(bundle, components, args) -> dict | None:
     """Same graph as Qwen3-Omni with the chunked prefill builder.
 

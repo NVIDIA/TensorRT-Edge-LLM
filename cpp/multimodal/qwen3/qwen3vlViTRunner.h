@@ -60,6 +60,20 @@ protected:
         cudaStream_t stream) override;
     bool bindExtraInputShapes() override;
 
+    //! Whether the prompt's media placeholders are matched by token id instead of by Qwen's literal placeholder
+    //! text. Runners whose chat template uses other placeholder tokens (LFM3-VL) override this.
+    virtual bool expandsMediaByTokenId() const;
+
+    //! Expand media pads of an already-tokenized prompt, appending videos through appendVideoTokens.
+    void textPreprocessByTokenId(rt::LLMGenerationRequest const& request,
+        std::vector<std::vector<int32_t>>& batchInputIds, std::vector<VisionSpan> const& spans,
+        std::vector<int64_t> const& spansPerRequest, trt_edgellm::tokenizer::Tokenizer const* tokenizer);
+
+    //! Append one video's frame groups, consuming only spans before spanEnd.
+    virtual void appendVideoTokens(std::vector<int32_t>& tokens, rt::imageUtils::ImageData const& video,
+        std::vector<VisionSpan> const& spans, size_t& spanIdx, size_t spanEnd,
+        trt_edgellm::tokenizer::Tokenizer const* tokenizer) const;
+
     //! Video splits into per-frame sub-spans (each vit.gridT==1), unlike the base single flat span.
     std::tuple<int64_t, int64_t> computeVisionSpans(
         rt::imageUtils::ImageData const& image, int64_t patchBase, std::vector<VisionSpan>& spans) override;

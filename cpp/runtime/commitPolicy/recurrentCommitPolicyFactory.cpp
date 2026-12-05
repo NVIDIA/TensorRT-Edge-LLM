@@ -23,8 +23,6 @@
 
 #include <stdexcept>
 
-using namespace nvinfer1;
-
 namespace trt_edgellm
 {
 namespace rt

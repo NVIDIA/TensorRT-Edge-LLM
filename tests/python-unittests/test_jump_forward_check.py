@@ -21,9 +21,6 @@ import pytest
 from defs.utils.command_execution import (_check_guided_decoding_conformance,
                                           _check_jump_forward_ran)
 
-_FIXTURE = Path(__file__).resolve(
-).parents[2] / "tests/test_cases/llm_guided_decoding_jump_forward.json"
-
 # One finished, guide-satisfying answer per fixture request, in fixture order.
 _VALID_TEXTS = [
     '{"name": "Ada", "age": 36}',
@@ -40,25 +37,27 @@ _VALID_TEXTS = [
 class _Config:
     """The two paths the conformance check reads."""
 
-    def __init__(self, output_file: Path):
+    def __init__(self, repo_root, output_file: Path):
         self._output_file = output_file
+        self._repo_root = repo_root
 
     def get_test_case_file(self) -> str:
-        return str(_FIXTURE)
+        return str((self._repo_root /
+                    "tests/test_cases/llm_guided_decoding_jump_forward.json"))
 
     def get_output_json_file(self) -> str:
         return str(self._output_file)
 
 
-def _config_with(tmp_path: Path, responses: list) -> _Config:
+def _config_with(repo_root, tmp_path: Path, responses: list) -> _Config:
     output_file = tmp_path / "output.json"
     output_file.write_text(json.dumps({"responses": responses}))
-    return _Config(output_file)
+    return _Config(repo_root, output_file)
 
 
-def test_bounded_guides_must_finish(tmp_path):
+def test_bounded_guides_must_finish(repo_root, tmp_path):
     """Jumping once and then hitting the budget on every request is a failure, not a pass."""
-    config = _config_with(tmp_path, [{
+    config = _config_with(repo_root, tmp_path, [{
         "output_text": "INVALID",
         "finish_reason": "max-length"
     }] * 7)
@@ -66,7 +65,7 @@ def test_bounded_guides_must_finish(tmp_path):
         _check_guided_decoding_conformance(config, require_completion=True)
 
 
-def test_free_form_guides_may_hit_the_budget(tmp_path):
+def test_free_form_guides_may_hit_the_budget(repo_root, tmp_path):
     """json_object and structural_tag answers are the model's text, so the budget may end them."""
     responses = [{
         "output_text": text,
@@ -74,7 +73,8 @@ def test_free_form_guides_may_hit_the_budget(tmp_path):
     } for text in _VALID_TEXTS]
     for index in (1, 4):
         responses[index]["finish_reason"] = "max-length"
-    _check_guided_decoding_conformance(_config_with(tmp_path, responses),
+    _check_guided_decoding_conformance(_config_with(repo_root, tmp_path,
+                                                    responses),
                                        require_completion=True)
 
 

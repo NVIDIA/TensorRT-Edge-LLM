@@ -12,15 +12,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import dataclasses
+import importlib.util
 import json
 import logging
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -37,6 +36,9 @@ import pytest
 import yaml
 from defs.model_test_config import ModelTest, load_model_tests
 from defs.shared_roots import resolve_shared_root
+
+from infra.telemetry import recording
+from tests.defs import cache_config
 
 
 @dataclass
@@ -62,10 +64,31 @@ class EnvironmentConfig:
     vlmevalkit_dir: Optional[str] = None
     vlmevalkit_data_dir: Optional[str] = None
     vlmevalkit_work_dir: Optional[str] = None
+    job_workspace_root: Optional[str] = None
+    cuda_version: Optional[str] = None
+    trt_version: Optional[str] = None
+    trt_rtx_version: Optional[str] = None
+    lunowud: Optional[str] = None
+    reproducible_build: Optional[bool] = None
+    dependency_install_timeout_seconds: int = 1200
+    command_provider: Optional[str] = None
+    telemetry: recording.Settings = dataclasses.field(
+        default_factory=recording.Settings)
+    # Loaded on the host; its recording directory is on the remote device.
+    remote_telemetry: recording.Settings = dataclasses.field(
+        default_factory=recording.Settings)
+    cache: cache_config.CacheConfig = dataclasses.field(
+        default_factory=cache_config.CacheConfig)
 
     @classmethod
-    def from_environment(cls) -> 'EnvironmentConfig':
-        """Create an EnvironmentConfig from the process environment."""
+    def from_environment(
+            cls,
+            cache_config_path: Optional[str] = None) -> 'EnvironmentConfig':
+        """Read environment settings and an optional cache JSON file.
+
+        Omitting the file disables caching. File access, JSON parsing, and
+        schema errors fail setup when a path is supplied.
+        """
         llm_sdk_dir = os.environ.get('LLM_SDK_DIR')
         if not llm_sdk_dir:
             raise ValueError(
@@ -81,25 +104,90 @@ class EnvironmentConfig:
         # Optional directories - will be validated when needed
         onnx_dir = os.environ.get('ONNX_DIR')
         engine_dir = os.environ.get('ENGINE_DIR')
+        job_workspace_root = os.environ.get('JOB_WORKSPACE_ROOT')
         trt_package_dir = os.environ.get('TRT_PACKAGE_DIR')
         vlmevalkit_dir = os.environ.get('VLMEVALKIT_DIR')
         vlmevalkit_data_dir = os.environ.get('VLMEVALKIT_DATA_DIR')
         vlmevalkit_work_dir = os.environ.get('VLMEVALKIT_WORK_DIR')
 
+        telemetry = recording.load_settings(
+            os.environ.get("EDGE_LLM_TELEMETRY_CONFIG"))
+        cache = cache_config.CacheConfig()
+        if cache_config_path is not None:
+            try:
+                with open(cache_config_path, encoding="utf-8") as cache_file:
+                    cache_settings = json.load(cache_file)
+                cache = cache_config.CacheConfig.model_validate(cache_settings)
+            except (OSError, ValueError) as error:
+                raise ValueError(
+                    f"Invalid engine cache configuration file {cache_config_path!r}: {error}"
+                ) from error
+
+        cuda_version = os.environ.get('CUDA_VERSION')
+        trt_version = os.environ.get('TRT_VERSION')
+        trt_rtx_version = os.environ.get('TRT_RTX_VERSION')
+        lunowud = os.environ.get('__LUNOWUD')
+        if cache.mode != "off":
+            versions = {"CUDA_VERSION": cuda_version}
+            if trt_rtx_version is None:
+                versions["TRT_VERSION"] = trt_version
+            else:
+                versions["TRT_RTX_VERSION"] = trt_rtx_version
+                if trt_version is not None:
+                    versions["TRT_VERSION"] = trt_version
+            for name, value in versions.items():
+                if value is None or not value.strip():
+                    raise ValueError(
+                        f"{name} must be nonblank when engine caching is enabled"
+                    )
+
+        reproducible_build = os.environ.get('EDGELLM_REPRODUCIBLE_BUILD')
+        if reproducible_build is not None and reproducible_build not in (
+                'ON', 'OFF'):
+            raise ValueError('EDGELLM_REPRODUCIBLE_BUILD must be ON or OFF')
+
+        try:
+            dependency_install_timeout_seconds = int(
+                os.environ.get('EDGE_LLM_DEPENDENCY_INSTALL_TIMEOUT_SECONDS',
+                               '1200'))
+        except ValueError as error:
+            raise ValueError(
+                'EDGE_LLM_DEPENDENCY_INSTALL_TIMEOUT_SECONDS must be a positive integer'
+            ) from error
+        if dependency_install_timeout_seconds <= 0:
+            raise ValueError(
+                'EDGE_LLM_DEPENDENCY_INSTALL_TIMEOUT_SECONDS must be a positive integer'
+            )
+
         build_dir = os.environ.get('BUILD_DIR', 'build')
         test_log_dir = os.environ.get('TEST_LOG_DIR', 'logs')
 
-        return cls(llm_sdk_dir=llm_sdk_dir,
-                   llm_models_dir=llm_models_dir,
-                   edgellm_data_dir=edgellm_data_dir,
-                   onnx_dir=onnx_dir,
-                   engine_dir=engine_dir,
-                   build_dir=build_dir,
-                   test_log_dir=test_log_dir,
-                   trt_package_dir=trt_package_dir,
-                   vlmevalkit_dir=vlmevalkit_dir,
-                   vlmevalkit_data_dir=vlmevalkit_data_dir,
-                   vlmevalkit_work_dir=vlmevalkit_work_dir)
+        return cls(
+            llm_sdk_dir=llm_sdk_dir,
+            llm_models_dir=llm_models_dir,
+            edgellm_data_dir=edgellm_data_dir,
+            onnx_dir=onnx_dir,
+            engine_dir=engine_dir,
+            build_dir=build_dir,
+            dependency_install_timeout_seconds=
+            dependency_install_timeout_seconds,
+            reproducible_build=(None if reproducible_build is None else
+                                reproducible_build == 'ON'),
+            test_log_dir=test_log_dir,
+            trt_package_dir=trt_package_dir,
+            vlmevalkit_dir=vlmevalkit_dir,
+            vlmevalkit_data_dir=vlmevalkit_data_dir,
+            vlmevalkit_work_dir=vlmevalkit_work_dir,
+            job_workspace_root=job_workspace_root,
+            cuda_version=cuda_version,
+            trt_version=trt_version,
+            trt_rtx_version=trt_rtx_version,
+            lunowud=lunowud,
+            cache=cache,
+            telemetry=telemetry,
+            remote_telemetry=recording.load_settings(
+                os.environ.get("EDGE_LLM_REMOTE_TELEMETRY_CONFIG")),
+            command_provider=os.environ.get("EDGE_LLM_TEST_COMMAND_PROVIDER"))
 
     @staticmethod
     def _require_setting(value: Optional[str], variable: str,
@@ -178,14 +266,24 @@ class EnvironmentConfig:
 
 
 @pytest.fixture(scope="session")
-def env_config():
-    """Load test environment config from required environment variables"""
-    return EnvironmentConfig.from_environment()
+def env_config(request):
+    """Load environment settings and the selected cache configuration file."""
+    return EnvironmentConfig.from_environment(
+        request.config.getoption("--engine-cache-config"))
 
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_environment(env_config):
-    """Create only the directories declared by the selected test job."""
+    """Initialize configured execution services and declared test directories."""
+    import pytest_helpers
+    adapter = None
+    if env_config.command_provider:
+        spec = importlib.util.spec_from_file_location(
+            "execution_adapter", env_config.command_provider)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        adapter = module.run_command
+    pytest_helpers.configure_commands(env_config.telemetry.recorder(), adapter)
     if env_config.onnx_dir:
         os.makedirs(env_config.onnx_dir, exist_ok=True)
     if env_config.engine_dir:
@@ -207,8 +305,6 @@ def executable_files(env_config):
         'action_build': f"{build_dir}/bin/action_build{executable_suffix}",
         'action_inference':
         f"{build_dir}/bin/action_inference{executable_suffix}",
-        'qwen3_tts_inference':
-        f"{build_dir}/bin/qwen3_tts_inference{executable_suffix}",
         'media_ipc_server':
         f"{build_dir}/bin/media_ipc_server{executable_suffix}",
         'media_ipc_client':
@@ -390,15 +486,39 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 
 def pytest_addoption(parser):
     """Add custom command line options"""
+    parser.addoption(
+        "--engine-cache-config",
+        action="store",
+        default=None,
+        help="Path to a cache configuration JSON file; omitted disables caching"
+    )
     parser.addoption("--weightless-engine",
                      action="store_true",
                      default=False,
                      help="Use experimental internal TRT/Myelin weightless "
                      "engines in checkpoint-direct pipeline validation")
+    parser.addoption(
+        "--strict-plugin-tests",
+        action="store_true",
+        default=False,
+        help=
+        "Fail plugin tests when required dependencies or test hooks are missing"
+    )
+
+    parser.addoption("--public",
+                     action="store_true",
+                     default=False,
+                     help="Select only public model configurations")
     parser.addoption("--priority",
                      action="store",
                      default=None,
                      help="Test priority level (l0, l1, etc.)")
+    parser.addoption(
+        "--additional-model-config",
+        default=os.environ.get("EDGE_LLM_ADDITIONAL_MODEL_CONFIG"),
+        help=
+        "Additional model YAML for a named priority; defaults to EDGE_LLM_ADDITIONAL_MODEL_CONFIG"
+    )
     parser.addoption("--test-param",
                      action="append",
                      default=None,
@@ -444,49 +564,6 @@ def pytest_runtest_makereport(item, call):
 
 
 _test_config_cache = {}
-
-
-@lru_cache(maxsize=1)
-def _complete_merge_request_description(description):
-    """Recover an MR description truncated by GitLab's CI variable limit."""
-    if os.environ.get("CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED") != "true":
-        return description
-
-    required = {
-        name: os.environ.get(name)
-        for name in (
-            "CI_API_V4_URL",
-            "CI_JOB_TOKEN",
-            "CI_PROJECT_ID",
-            "CI_MERGE_REQUEST_IID",
-        )
-    }
-    missing = [name for name, value in required.items() if not value]
-    if missing:
-        raise ValueError("Cannot recover truncated merge request description; "
-                         f"missing CI variables: {missing}")
-    for name in ("CI_PROJECT_ID", "CI_MERGE_REQUEST_IID"):
-        if not required[name].isdecimal():
-            raise ValueError(f"{name} must be a decimal integer")
-
-    url = (f"{required['CI_API_V4_URL']}/projects/"
-           f"{required['CI_PROJECT_ID']}/merge_requests/"
-           f"{required['CI_MERGE_REQUEST_IID']}")
-    request = urllib.request.Request(
-        url, headers={"JOB-TOKEN": required["CI_JOB_TOKEN"]})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
-    except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
-        raise RuntimeError(
-            "Failed to recover truncated merge request description") from error
-
-    full_description = payload.get("description")
-    if not isinstance(full_description, str) or not full_description:
-        raise RuntimeError(
-            "GitLab returned an empty merge request description")
-    return full_description
-
 
 _MODEL_QUANTIZATION_TEST_NAMES = (
     "test_llm_model_quantization",
@@ -544,20 +621,16 @@ def _filter_direct_model_quantization_items(items):
     items[:] = [item for item in items if id(item) in keep_ids]
 
 
-def _get_test_list_file(priority):
+def _get_test_list_file(priority,
+                        additional_model_config=None,
+                        public_only=False):
     """Get test configuration with caching"""
     if priority is None:
         return None
     explicit_list = priority.endswith(('.yml', '.yaml'))
-    custom_description = None
-    if not explicit_list and os.environ.get("EDGE_LLM_CUSTOM_L0") == "1":
-        custom_description = os.environ.get("CI_MERGE_REQUEST_DESCRIPTION")
-        if not custom_description:
-            raise ValueError(
-                "CI_MERGE_REQUEST_DESCRIPTION is required for a custom L0 run")
-        custom_description = _complete_merge_request_description(
-            custom_description)
-    cache_key = (priority, custom_description)
+    if explicit_list:
+        additional_model_config = None
+    cache_key = (priority, additional_model_config, public_only)
     if cache_key not in _test_config_cache:
         if explicit_list:
             config_file = priority
@@ -569,8 +642,16 @@ def _get_test_list_file(priority):
                 config = yaml.safe_load(f) or {}
         except FileNotFoundError:
             config = {}
+        additional_document = None
+        if additional_model_config is not None:
+            with open(additional_model_config, encoding="utf-8") as stream:
+                additional_document = yaml.safe_load(stream)
+            if additional_document is None:
+                raise ValueError(
+                    f"Additional model configuration is empty: {additional_model_config}"
+                )
         model_tests = ([] if explicit_list else load_model_tests(
-            priority, custom_description))
+            priority, additional_document, public_only))
         tests = config.setdefault('tests', [])
         project_setup = 'tests/defs/test_common.py::test_build_project'
         if (any('test_checkpoint_export.py' not in test.node
@@ -593,7 +674,9 @@ def _configured_test_paths(config):
         return None
 
     priority = config.getoption("--priority", "l0")
-    test_list_file = _get_test_list_file(priority)
+    test_list_file = _get_test_list_file(
+        priority, config.getoption("--additional-model-config"),
+        config.getoption("--public"))
     if not test_list_file:
         return None
 
@@ -619,6 +702,9 @@ def pytest_ignore_collect(collection_path, config):
         return False
 
     path = Path(str(collection_path)).resolve()
+    if path.is_dir() and tests_dir in path.parents:
+        return not any(
+            selected.is_relative_to(path) for selected in selected_paths)
     is_test_module = (path.suffix == '.py' and path.name.startswith('test_')
                       and tests_dir in path.parents)
     return is_test_module and path not in selected_paths
@@ -636,7 +722,9 @@ def pytest_generate_tests(metafunc):
         return
 
     priority = metafunc.config.getoption("--priority", "l0")
-    test_list_file = _get_test_list_file(priority)
+    test_list_file = _get_test_list_file(
+        priority, metafunc.config.getoption("--additional-model-config"),
+        metafunc.config.getoption("--public"))
 
     if not test_list_file:
         return
@@ -697,7 +785,9 @@ def pytest_collection_modifyitems(config, items):
         return
 
     priority = config.getoption("--priority", "l0")
-    test_list_file = _get_test_list_file(priority)
+    test_list_file = _get_test_list_file(
+        priority, config.getoption("--additional-model-config"),
+        config.getoption("--public"))
 
     if not test_list_file:
         return

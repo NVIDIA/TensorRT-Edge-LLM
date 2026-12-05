@@ -46,7 +46,7 @@ RequestVocabulary vocabularyOf(rt::multiStage::StageRegistry const& runners);
 /*!
  * @brief Fold the document-level sampling keys onto the per-request sampling object.
  *
- * llm_inference and qwen3_tts_inference input files put sampling at the document's top level
+ * llm_inference and multistage_inference input files put sampling at the document's top level
  * and apply it to every request. Layers, weakest first: @p cliSampling, the document's top level,
  * the request's own `sampling` object. An alias is read as its key, layer by layer, so a stronger
  * layer's alias beats a weaker layer's key, and within a layer the key wins. A key no runner reads

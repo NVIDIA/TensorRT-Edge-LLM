@@ -24,7 +24,7 @@ from tensorrt_edgellm.models.pi05.component_contracts import (
     kv_pages_per_seq, num_adarms_sites, resolve_num_denoise_steps,
     validate_max_prefix_len, xqa_cache_capacity)
 
-from ...core import contracts
+from ...core import contracts, ragged
 
 
 def component_config(root: dict, component: contracts.Component) -> dict:
@@ -174,6 +174,9 @@ def setup_profiles(builder, builder_config, network, args, bundle) -> bool:
         return False
     profile = builder.create_optimization_profile()
     for name, bounds in config["optimization_profile"].items():
+        if name == "context_sequence_count_carrier":
+            profile.set_shape(name, *ragged.empty_shape_input_range())
+            continue
         profile.set_shape(name, tuple(bounds["min"]), tuple(bounds["opt"]),
                           tuple(bounds["max"]))
     builder_config.add_optimization_profile(profile)

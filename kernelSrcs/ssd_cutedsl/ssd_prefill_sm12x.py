@@ -611,8 +611,8 @@ class PackedSSD:
 
 
 def export_packed_ssd(dim, dstate, output_dir, file_name, function_prefix,
-                      gpu_arch):
-    """Export a softplus/D/bias-enabled packed runner with dynamic T/H/G/batch."""
+                      gpu_arch, dt_softplus=True):
+    """Export a packed runner with fixed softplus mode and dynamic T/H/G/batch."""
     import pathlib
     import sys
 
@@ -648,7 +648,7 @@ def export_packed_ssd(dim, dstate, output_dir, file_name, function_prefix,
     ]
     options = aot_placeholders.compile_options(
         f"--gpu-arch={gpu_arch}" if gpu_arch else "")
-    kernel = PackedSSD(dim, dstate)
+    kernel = PackedSSD(dim, dstate, dt_softplus=dt_softplus)
     compiled = cute.compile(kernel, *args, options=options)
     pathlib.Path(output_dir).mkdir(parents=True, exist_ok=True)
     compiled.export_to_c(file_path=output_dir,
@@ -675,7 +675,11 @@ if __name__ == "__main__":
     parser.add_argument("--file_name")
     parser.add_argument("--function_prefix")
     parser.add_argument("--gpu_arch", default="")
+    parser.add_argument("--no-dt-softplus", action="store_true")
     args = parser.parse_args()
     name = f"ssd_prefill_sm12x_d{args.dim}_n{args.dstate}"
+    if args.no_dt_softplus:
+        name += "_no_softplus"
     export_packed_ssd(args.dim, args.dstate, args.output_dir, args.file_name
-                      or name, args.function_prefix or name, args.gpu_arch)
+                      or name, args.function_prefix or name, args.gpu_arch,
+                      dt_softplus=not args.no_dt_softplus)

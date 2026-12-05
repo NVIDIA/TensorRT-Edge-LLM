@@ -15,16 +15,18 @@
  * limitations under the License.
  */
 
-#include "audioWriter.h"
 #include "memoryMonitor.h"
 #include "mpiUtils.h"
+#include <tensorrt_edgellm/common/checkMacros.h>
+#include <tensorrt_edgellm/common/inputLimits.h>
+#include <tensorrt_edgellm/common/trtUtils.h>
+#include <tensorrt_edgellm/common/utf8.h>
 #include "profileFormatter.h"
 #include "requestFileParser.h"
 #include "runtimeArgs.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
 #include <getopt.h>
 #include <iomanip>
@@ -35,11 +37,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <tensorrt_edgellm/common/checkMacros.h>
-#include <tensorrt_edgellm/common/inputLimits.h>
-#include <tensorrt_edgellm/common/trtUtils.h>
-#include <tensorrt_edgellm/common/utf8.h>
-#include <tensorrt_edgellm/multimodal/qwen3_omni/code2WavRunner.h>
 #include <tensorrt_edgellm/profiling/metrics.h>
 #include <tensorrt_edgellm/profiling/nvtx_wrapper.h>
 #include <tensorrt_edgellm/profiling/timer.h>
@@ -47,7 +44,6 @@
 #include <tensorrt_edgellm/runtime/llmInferenceRuntime.h>
 #include <tensorrt_edgellm/runtime/llmRuntimeUtils.h>
 #include <tensorrt_edgellm/runtime/multiDevice/ncclCollectiveBackend.h>
-#include <tensorrt_edgellm/runtime/qwen3OmniTTSRuntime.h>
 #include <tensorrt_edgellm/runtime/streaming.h>
 #include <tensorrt_edgellm/tokenizer/tokenizer.h>
 #include <tuple>
@@ -56,7 +52,6 @@
 #include <vector>
 
 using namespace trt_edgellm;
-using Json = nlohmann::json;
 
 // Enum for command line option IDs (using traditional enum for C library compatibility)
 enum LLMInferenceOptionId : int
@@ -71,14 +66,9 @@ enum LLMInferenceOptionId : int
     DUMP_OUTPUT = 909,
     BATCH_SIZE = 914,
     MAX_GENERATE_LENGTH = 915,
-    ENABLE_AUDIO_OUTPUT = 916,
-    TALKER_ENGINE_DIR = 917,
-    CODE2WAV_ENGINE_DIR = 918,
-    OUTPUT_AUDIO_DIR = 919,
-    ENABLE_THINKER_TALKER_STREAMING = 920,
+    SPEECH_OUTPUT_MOVED = 916,
     NUM_LOGPROBS = 922,
     TP_SIZE = 933,
-    CP_SPEC_VERIFY_SIZE = 941,
     JUMP_FORWARD = 947,
 };
 
@@ -98,28 +88,6 @@ struct LLMInferenceArgs : exampleUtils::RuntimeArgs
     int64_t maxGenerateLength{-1}; // -1 means use value from input file
     int32_t numLogprobs{-1};       // -1 means use value from input file
     bool jumpForward{false};       // Set jump_forward on every request that has guided_decoding
-    int32_t cpSpecVerifySize{0};
-
-    // Qwen3-Omni audio output options
-    bool enableAudioOutput{false};
-    std::string talkerEngineDir{""};
-    std::string code2wavEngineDir{""};
-    std::string outputAudioDir{""};
-
-    // Talker sampling params (read from input JSON, defaults match qwen3_tts_inference)
-    float talkerTemperature{0.9f};
-    int32_t talkerTopK{50};
-    float talkerTopP{1.0f};
-    float talkerRepetitionPenalty{1.05f};
-
-    // Thinker-Talker streaming mode (single CUDA stream interleaved).
-    // All fields below can be set either via CLI flag or the top-level
-    // "streaming": { "enable", "codec_chunk_frames", "talker_prefill_threshold" }
-    // block in the input JSON — JSON is the preferred path so scenarios are
-    // self-describing; the CLI flag remains for ad-hoc runs.
-    bool enableThinkerTalkerStreaming{false};
-    int32_t codecChunkFrames{10};      //!< Vocode every N Talker frames during streaming (0 = disabled)
-    int32_t talkerPrefillThreshold{4}; //!< Start Talker prefill after this many Thinker assistant tokens
 
     int32_t tpSize{1};
 };
@@ -223,14 +191,6 @@ void printUsage(char const* programName)
               << std::endl;
     std::cerr << "  --dart-pivot-text-tokens     Number of text pivot tokens for DART selection (default: 4)"
               << std::endl;
-    std::cerr << "\nQwen3-Omni Audio Output Options:" << std::endl;
-    std::cerr << "  --enable-audio-output       Enable audio output from Thinker hidden states" << std::endl;
-    std::cerr << "  --talker-engine-dir         Path to Talker engine directory" << std::endl;
-    std::cerr << "  --code2wav-engine-dir       Path to Code2Wav engine directory (optional)" << std::endl;
-    std::cerr << "  --output-audio-dir          Directory to save generated audio (.wav) files" << std::endl;
-    std::cerr << "  --cp-spec-verify-size        CodePredictor speculative decoding verify window: 1 committed"
-              << std::endl;
-    std::cerr << "                            position plus N-1 drafted RVQ depths. 0 disables (default)." << std::endl;
 }
 
 bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
@@ -249,8 +209,6 @@ bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
         {"warmup", required_argument, 0, LLMInferenceOptionId::WARMUP},
         {"dump-output", no_argument, 0, LLMInferenceOptionId::DUMP_OUTPUT},
         {"dumpOutput", no_argument, 0, LLMInferenceOptionId::DUMP_OUTPUT},
-        {"cp-spec-verify-size", required_argument, 0, LLMInferenceOptionId::CP_SPEC_VERIFY_SIZE},
-        {"cpSpecVerifySize", required_argument, 0, LLMInferenceOptionId::CP_SPEC_VERIFY_SIZE},
         // deprecated alias
         // deprecated alias
         // deprecated alias
@@ -263,18 +221,22 @@ bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
         {"maxGenerateLength", required_argument, 0, LLMInferenceOptionId::MAX_GENERATE_LENGTH},
         {"num-logprobs", required_argument, 0, LLMInferenceOptionId::NUM_LOGPROBS},
         {"numLogprobs", required_argument, 0, LLMInferenceOptionId::NUM_LOGPROBS},
+        // Speech output flags are parsed only to be rejected; optional_argument lets every form of them,
+        // with or without a value, reach that rejection instead of a getopt error.
+        {"enable-audio-output", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"enableAudioOutput", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"talker-engine-dir", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"talkerEngineDir", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"code2wav-engine-dir", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"code2wavEngineDir", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"output-audio-dir", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"outputAudioDir", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"enable-thinker-talker-streaming", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"enableThinkerTalkerStreaming", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"cp-spec-verify-size", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
+        {"cpSpecVerifySize", optional_argument, 0, LLMInferenceOptionId::SPEECH_OUTPUT_MOVED},
         {"jump-forward", no_argument, 0, LLMInferenceOptionId::JUMP_FORWARD},
         {"jumpForward", no_argument, 0, LLMInferenceOptionId::JUMP_FORWARD},
-        {"enable-audio-output", no_argument, 0, LLMInferenceOptionId::ENABLE_AUDIO_OUTPUT},
-        {"enableAudioOutput", no_argument, 0, LLMInferenceOptionId::ENABLE_AUDIO_OUTPUT},
-        {"talker-engine-dir", required_argument, 0, LLMInferenceOptionId::TALKER_ENGINE_DIR},
-        {"talkerEngineDir", required_argument, 0, LLMInferenceOptionId::TALKER_ENGINE_DIR},
-        {"code2wav-engine-dir", required_argument, 0, LLMInferenceOptionId::CODE2WAV_ENGINE_DIR},
-        {"code2wavEngineDir", required_argument, 0, LLMInferenceOptionId::CODE2WAV_ENGINE_DIR},
-        {"output-audio-dir", required_argument, 0, LLMInferenceOptionId::OUTPUT_AUDIO_DIR},
-        {"outputAudioDir", required_argument, 0, LLMInferenceOptionId::OUTPUT_AUDIO_DIR},
-        {"enable-thinker-talker-streaming", no_argument, 0, LLMInferenceOptionId::ENABLE_THINKER_TALKER_STREAMING},
-        {"enableThinkerTalkerStreaming", no_argument, 0, LLMInferenceOptionId::ENABLE_THINKER_TALKER_STREAMING},
         {"tp-size", required_argument, 0, LLMInferenceOptionId::TP_SIZE},
         {"tpSize", required_argument, 0, LLMInferenceOptionId::TP_SIZE},
 
@@ -283,7 +245,8 @@ bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
     auto const runtimeOptions = exampleUtils::runtimeOptions();
     inferenceOptions.insert(inferenceOptions.end() - 1, runtimeOptions.begin(), runtimeOptions.end());
     int opt;
-    while ((opt = getopt_long(argc, argv, "", inferenceOptions.data(), nullptr)) != -1)
+    int longIndex = 0;
+    while ((opt = getopt_long(argc, argv, "", inferenceOptions.data(), &longIndex)) != -1)
     {
         if (auto const parsed = exampleUtils::parseRuntimeOption(opt, optarg, args))
         {
@@ -351,12 +314,10 @@ bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
                 return false;
             }
             break;
-        case LLMInferenceOptionId::ENABLE_AUDIO_OUTPUT: args.enableAudioOutput = true; break;
-        case LLMInferenceOptionId::TALKER_ENGINE_DIR: args.talkerEngineDir = optarg; break;
-        case LLMInferenceOptionId::CODE2WAV_ENGINE_DIR: args.code2wavEngineDir = optarg; break;
-        case LLMInferenceOptionId::CP_SPEC_VERIFY_SIZE: args.cpSpecVerifySize = std::stoi(optarg); break;
-        case LLMInferenceOptionId::OUTPUT_AUDIO_DIR: args.outputAudioDir = optarg; break;
-        case LLMInferenceOptionId::ENABLE_THINKER_TALKER_STREAMING: args.enableThinkerTalkerStreaming = true; break;
+        case LLMInferenceOptionId::SPEECH_OUTPUT_MOVED:
+            LOG_ERROR("--%s: speech output moved to multistage_inference; see examples/cpp/README.md",
+                inferenceOptions[longIndex].name);
+            return false;
         case LLMInferenceOptionId::NUM_LOGPROBS:
             try
             {
@@ -461,36 +422,6 @@ bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
             args.contextCacheConfig.maxSnapshots);
     }
 
-    if (args.enableAudioOutput)
-    {
-        if (args.talkerEngineDir.empty())
-        {
-            LOG_ERROR("--talker-engine-dir is required when --enable-audio-output is set");
-            return false;
-        }
-        LOG_INFO("Audio output enabled");
-        LOG_INFO("  Talker engine: %s", args.talkerEngineDir.c_str());
-        if (!args.code2wavEngineDir.empty())
-        {
-            LOG_INFO("  Code2Wav engine: %s", args.code2wavEngineDir.c_str());
-        }
-        if (!args.outputAudioDir.empty())
-        {
-            LOG_INFO("  Audio output dir: %s", args.outputAudioDir.c_str());
-        }
-    }
-
-    if (args.enableThinkerTalkerStreaming)
-    {
-        args.enableAudioOutput = true;
-        if (args.talkerEngineDir.empty())
-        {
-            LOG_ERROR("--enable-thinker-talker-streaming requires --talker-engine-dir");
-            return false;
-        }
-        LOG_INFO("Thinker-Talker streaming enabled (single CUDA stream)");
-    }
-
     if (args.debug)
     {
         gLogger.setLevel(trt_edgellm::logger::Severity::kVERBOSE);
@@ -501,54 +432,6 @@ bool parseLLMInferenceArgs(LLMInferenceArgs& args, int argc, char* argv[])
     }
 
     return true;
-}
-
-// Thin wrapper around the shared parser in common/requestFileParser.h.
-std::pair<std::unordered_map<std::string, std::string>, std::vector<rt::LLMGenerationRequest>> parseInputFile(
-    std::filesystem::path const& inputFilePath, int32_t batchSizeOverride = -1, int64_t maxGenerateLengthOverride = -1,
-    int32_t numLogprobsOverride = -1, bool jumpForwardOverride = false, LLMInferenceArgs* argsOut = nullptr)
-{
-    auto result = exampleUtils::parseRequestFile(
-        inputFilePath, batchSizeOverride, maxGenerateLengthOverride, numLogprobsOverride, jumpForwardOverride);
-
-    if (argsOut != nullptr && argsOut->enableAudioOutput)
-    {
-        std::ifstream inputFileStream(inputFilePath);
-        if (inputFileStream.is_open())
-        {
-            Json inputData = Json::parse(inputFileStream);
-            argsOut->talkerTemperature = inputData.value("talker_temperature", 0.9f);
-            argsOut->talkerTopK = inputData.value("talker_top_k", 50);
-            argsOut->talkerTopP = inputData.value("talker_top_p", 1.0f);
-            argsOut->talkerRepetitionPenalty = inputData.value("repetition_penalty", 1.05f);
-            LOG_INFO("Talker params from JSON: temperature=%.2f, topK=%d, topP=%.2f, repetitionPenalty=%.2f",
-                argsOut->talkerTemperature, argsOut->talkerTopK, argsOut->talkerTopP, argsOut->talkerRepetitionPenalty);
-
-            // Thinker-Talker streaming config: top-level "streaming": {...} block.
-            // CLI --enable-thinker-talker-streaming takes precedence when set; JSON fills the rest.
-            if (inputData.contains("streaming") && inputData["streaming"].is_object())
-            {
-                auto const& streamingCfg = inputData["streaming"];
-                bool const jsonEnable = streamingCfg.value("enable", false);
-                if (jsonEnable)
-                {
-                    argsOut->enableThinkerTalkerStreaming = true;
-                }
-                argsOut->codecChunkFrames = streamingCfg.value("codec_chunk_frames", argsOut->codecChunkFrames);
-                argsOut->talkerPrefillThreshold
-                    = streamingCfg.value("talker_prefill_threshold", argsOut->talkerPrefillThreshold);
-                if (argsOut->enableThinkerTalkerStreaming)
-                {
-                    LOG_INFO(
-                        "Thinker-Talker streaming from JSON: enable=true, codecChunkFrames=%d, "
-                        "talkerPrefillThreshold=%d",
-                        argsOut->codecChunkFrames, argsOut->talkerPrefillThreshold);
-                }
-            }
-        }
-    }
-
-    return result;
 }
 
 #if defined(EDGELLM_ENABLE_MULTI_DEVICE)
@@ -567,11 +450,6 @@ int runParallelInference(LLMInferenceArgs const& args,
     std::vector<rt::LLMGenerationRequest>& batchedRequests, rt::ParallelLaunchMode launchMode, int32_t processRank,
     int32_t processDevice, std::vector<rt::ParallelBackendHandles> backendHandles)
 {
-    if (args.enableAudioOutput || args.enableThinkerTalkerStreaming)
-    {
-        LOG_ERROR("Parallel inference does not support Qwen3-Omni audio output yet.");
-        return EXIT_FAILURE;
-    }
     if (args.specDecodeArgs.enabled)
     {
         LOG_ERROR("Tensor-parallel speculative decoding is not supported; omit --spec-decode or run with --tp-size 1.");
@@ -928,8 +806,8 @@ int main(int argc, char* argv[])
     std::vector<rt::LLMGenerationRequest> batchedRequests;
     try
     {
-        std::tie(loraWeightsMap, batchedRequests) = parseInputFile(
-            args.inputFile, args.batchSize, args.maxGenerateLength, args.numLogprobs, args.jumpForward, &args);
+        std::tie(loraWeightsMap, batchedRequests) = exampleUtils::parseRequestFile(
+            args.inputFile, args.batchSize, args.maxGenerateLength, args.numLogprobs, args.jumpForward);
         LOG_INFO("Successfully parsed %zu LoRA weights from input file.", loraWeightsMap.size());
         LOG_INFO("Successfully parsed %zu batches of requests from input file.", batchedRequests.size());
     }
@@ -1045,53 +923,6 @@ int main(int argc, char* argv[])
         LOG_WARNING("Failed to capture CUDA graph for decoding, proceeding with normal engine execution.");
     }
 
-    // Initialize Qwen3-Omni audio output pipeline (TTS runtime + Code2Wav)
-    std::unique_ptr<rt::Qwen3OmniTTSRuntime> ttsRuntime;
-    std::unique_ptr<rt::Code2WavRunner> code2wavRunner;
-    if (args.enableAudioOutput)
-    {
-        try
-        {
-            std::filesystem::path const codePredictorDir
-                = std::filesystem::path(args.talkerEngineDir).parent_path() / "code_predictor";
-            ttsRuntime = std::make_unique<rt::Qwen3OmniTTSRuntime>(args.talkerEngineDir, codePredictorDir.string(),
-                args.engineDir, /*cloneEncoderDir=*/"", stream, args.checkpointDir, args.cpSpecVerifySize);
-            LOG_INFO("TTS runtime initialized for audio output");
-        }
-        catch (std::exception const& e)
-        {
-            LOG_ERROR("Failed to initialize TTS Runtime: %s", e.what());
-            return EXIT_FAILURE;
-        }
-
-        // Code2Wav runner (optional — falls back to RVQ code output)
-        std::filesystem::path const code2wavDir = args.code2wavEngineDir.empty()
-            ? std::filesystem::path(args.talkerEngineDir).parent_path() / "code2wav"
-            : std::filesystem::path(args.code2wavEngineDir);
-        if (std::filesystem::exists(code2wavDir))
-        {
-            try
-            {
-                code2wavRunner = std::make_unique<rt::Code2WavRunner>(code2wavDir.string(), stream, args.checkpointDir);
-                LOG_INFO("Code2Wav runner initialized");
-            }
-            catch (std::exception const& e)
-            {
-                LOG_WARNING("Failed to initialize Code2Wav: %s. Will output RVQ codes only.", e.what());
-            }
-        }
-
-        if (!ttsRuntime->captureDecodingCUDAGraph(stream))
-        {
-            LOG_WARNING("CUDA graph capture failed for TTS decoding, proceeding without.");
-        }
-
-        if (!args.outputAudioDir.empty())
-        {
-            std::filesystem::create_directories(args.outputAudioDir);
-        }
-    }
-
     // Perform warmup runs if requested
     if (args.warmup > 0)
     {
@@ -1108,7 +939,7 @@ int main(int argc, char* argv[])
         for (int32_t warmupRun = 0; warmupRun < args.warmup; ++warmupRun)
         {
             rt::LLMGenerationResponse warmupResponse;
-            bool requestStatus = runtime->handleRequest(firstRequest, warmupResponse, stream, false);
+            bool requestStatus = runtime->handleRequest(firstRequest, warmupResponse, stream);
 
             if (!requestStatus)
             {
@@ -1147,7 +978,7 @@ int main(int argc, char* argv[])
     LOG_INFO("Processing %zu batched requests...", batchedRequests.size());
     for (size_t requestIdx = 0; requestIdx < batchedRequests.size(); ++requestIdx)
     {
-        auto& request = batchedRequests[requestIdx];
+        auto const& request = batchedRequests[requestIdx];
         rt::LLMGenerationResponse response;
 
         // Show progress every 10% or every 100 requests, whichever is smaller
@@ -1159,256 +990,17 @@ int main(int argc, char* argv[])
         }
 
         bool requestStatus = false;
-        StreamingAudioWriter streamingWriter;
-
-        cudaEvent_t e2eStart{nullptr}, e2eEnd{nullptr}, ttfpaEvent{nullptr};
-        bool ttfpaRecorded = false;
-        if (getProfilingEnabled() && ttsRuntime)
+        try
         {
-            CUDA_CHECK(cudaEventCreateWithFlags(&e2eStart, cudaEventDefault));
-            CUDA_CHECK(cudaEventCreateWithFlags(&e2eEnd, cudaEventDefault));
-            CUDA_CHECK(cudaEventCreateWithFlags(&ttfpaEvent, cudaEventDefault));
-            CUDA_CHECK(cudaEventRecord(e2eStart, stream));
+            requestStatus = runtime->handleRequest(request, response, stream);
         }
-
-        // Streaming path: Thinker + Talker interleaved on the same CUDA stream
-        rt::Qwen3OmniTTSRuntime::TalkerGenerationResponse streamingTalkerResp;
-        if (args.enableThinkerTalkerStreaming && ttsRuntime)
+        catch (std::runtime_error const& e)
         {
-            rt::Qwen3OmniTTSRuntime::OmniGenerationRequest omniBaseReq;
-            omniBaseReq.talkerTemperature = args.talkerTemperature;
-            omniBaseReq.talkerTopK = args.talkerTopK;
-            omniBaseReq.talkerTopP = args.talkerTopP;
-            omniBaseReq.repetitionPenalty = args.talkerRepetitionPenalty;
-
-            rt::Qwen3OmniTTSRuntime::ThinkerTalkerStreamingConfig streamCfg;
-            streamCfg.talkerPrefillThreshold = args.talkerPrefillThreshold;
-
-            if (!args.outputAudioDir.empty() && code2wavRunner)
+            if (std::string_view{e.what()}.find("EDGELLM_INPUT_TOO_LONG:") == std::string_view::npos)
             {
-                std::string filename = format::fmtstr("audio_req%zu_batch0.wav", requestIdx);
-                std::filesystem::path audioPath = std::filesystem::path(args.outputAudioDir) / filename;
-                streamingWriter.open(audioPath.string(), 24000);
-
-                streamCfg.codecChunkFrames = args.codecChunkFrames;
-                streamCfg.onAudioChunkReady
-                    = [&](std::vector<std::vector<int32_t>> const& chunkCodes, bool /*isFinal*/) {
-                          if (chunkCodes.empty() || !code2wavRunner)
-                              return;
-                          size_t const numFrames = chunkCodes.size();
-                          size_t const numLayers = chunkCodes[0].size();
-                          std::vector<std::vector<int32_t>> transposed(numLayers, std::vector<int32_t>(numFrames));
-                          for (size_t f = 0; f < numFrames; ++f)
-                              for (size_t l = 0; l < numLayers; ++l)
-                                  transposed[l][f] = chunkCodes[f][l];
-
-                          rt::audioUtils::AudioData chunkAudio;
-                          code2wavRunner->generateWaveform(transposed, chunkAudio, stream);
-                          if (chunkAudio.hasWaveform)
-                          {
-                              streamingWriter.appendChunk(chunkAudio);
-                              if (!ttfpaRecorded && ttfpaEvent)
-                              {
-                                  CUDA_CHECK(cudaEventRecord(ttfpaEvent, stream));
-                                  ttfpaRecorded = true;
-                              }
-                          }
-                      };
+                throw;
             }
-
-            request.generateAudio = true;
-
-            requestStatus = ttsRuntime->handleStreamingGeneration(
-                *runtime, request, response, streamCfg, omniBaseReq, streamingTalkerResp, stream);
-
-            if (requestStatus)
-            {
-                LOG_INFO("Request %zu: Thinker-Talker streaming generated %d audio frames", requestIdx,
-                    streamingTalkerResp.numFramesPerSample.empty() ? 0 : streamingTalkerResp.numFramesPerSample[0]);
-            }
-        }
-        else
-        {
-            // Sequential Omni: tell the runtime which hidden layer the Talker needs so it
-            // registers mOutputHiddenStates under that layer in the portal (not layer 0).
-            if (args.enableAudioOutput && ttsRuntime)
-            {
-                std::vector<int32_t> const requiredLayers = ttsRuntime->getThinkerHiddenLayerIndices();
-                request.acceptHiddenLayer = (requiredLayers.size() >= 2) ? requiredLayers[1] : 14;
-            }
-            requestStatus = runtime->handleRequest(request, response, stream, args.enableAudioOutput);
-        }
-
-        // Qwen3-Omni audio generation: Code2Wav vocoding
-        std::vector<rt::audioUtils::AudioData> audioOutputs;
-
-        // Helper: transpose RVQ codes [frames][layers] → [layers][frames] and vocode
-        auto vocodeAndSave = [&](std::vector<std::vector<int32_t>> const& framesCodes, size_t batchIdx) {
-            if (framesCodes.empty() || framesCodes[0].empty() || !code2wavRunner)
-                return;
-            size_t const numFrames = framesCodes.size();
-            size_t const numLayers = framesCodes[0].size();
-            std::vector<std::vector<int32_t>> transposed(numLayers, std::vector<int32_t>(numFrames));
-            for (size_t f = 0; f < numFrames; ++f)
-                for (size_t l = 0; l < numLayers; ++l)
-                    transposed[l][f] = framesCodes[f][l];
-
-            if (args.dumpOutput)
-            {
-                int32_t codeMin = transposed[0][0], codeMax = transposed[0][0];
-                for (auto const& row : transposed)
-                    for (int32_t c : row)
-                    {
-                        codeMin = std::min(codeMin, c);
-                        codeMax = std::max(codeMax, c);
-                    }
-                LOG_INFO("Batch %zu: RVQ codes %zu frames x %zu layers, range [%d, %d]", batchIdx, numFrames, numLayers,
-                    codeMin, codeMax);
-            }
-
-            rt::audioUtils::AudioData audioData;
-            if (code2wavRunner->generateWaveform(transposed, audioData, stream) && audioData.hasWaveform)
-            {
-                if (!args.outputAudioDir.empty())
-                {
-                    std::string filename = format::fmtstr("audio_req%zu_batch%zu.wav", requestIdx, batchIdx);
-                    std::filesystem::path audioPath = std::filesystem::path(args.outputAudioDir) / filename;
-                    saveAudioToWav(audioPath.string(), audioData);
-                    LOG_INFO("Audio saved: %s", audioPath.string().c_str());
-                }
-                audioOutputs.push_back(std::move(audioData));
-            }
-        };
-
-        // Streaming path: vocode the streaming RVQ codes
-        if (requestStatus && args.enableThinkerTalkerStreaming && !streamingTalkerResp.batchRvqCodes.empty())
-        {
-            if (streamingWriter.totalSamplesWritten() > 0)
-            {
-                streamingWriter.finalize();
-                LOG_INFO("Streaming audio written: %ld samples (%.2fs)", streamingWriter.totalSamplesWritten(),
-                    static_cast<float>(streamingWriter.totalSamplesWritten()) / 24000.0f);
-            }
-            else
-            {
-                for (size_t batchIdx = 0; batchIdx < streamingTalkerResp.batchRvqCodes.size(); ++batchIdx)
-                {
-                    vocodeAndSave(streamingTalkerResp.batchRvqCodes[batchIdx], batchIdx);
-                }
-            }
-        }
-
-        // Non-streaming path: build batched Omni requests and call Talker once.
-        // Fetch Thinker prefill embeddings / hidden states from the runtime portal
-        // (see LLMInferenceRuntime::getBaseModelHiddenStates contract).
-        rt::Tensor const* prefillEmbedsAll = runtime->getBaseModelHiddenStates(0);
-        std::vector<int32_t> const requiredLayers
-            = ttsRuntime ? ttsRuntime->getThinkerHiddenLayerIndices() : std::vector<int32_t>{};
-        int32_t const acceptHiddenLayer = (requiredLayers.size() >= 2) ? requiredLayers[1] : 14;
-        rt::Tensor const* hiddenStatesAll = runtime->getBaseModelHiddenStates(acceptHiddenLayer);
-        auto const& thinkerInputTokenIds = runtime->getBaseModelInputTokenIds();
-
-        if (requestStatus && !args.enableThinkerTalkerStreaming && args.enableAudioOutput && ttsRuntime
-            && prefillEmbedsAll != nullptr && !prefillEmbedsAll->isEmpty())
-        {
-            int32_t const prefillLen = runtime->getBaseModelPrefillLength();
-            int64_t const H = prefillEmbedsAll->getShape()[2];
-            int64_t const batchStride = static_cast<int64_t>(prefillLen) * H;
-
-            // Per-batch views into the [BS, prefillLen, H] tensors (must outlive omniRequests)
-            size_t const batchSize = response.outputIds.size();
-            std::vector<rt::Tensor> perBatchEmbedViews(batchSize);
-            std::vector<rt::Tensor> perBatchHiddenViews(batchSize);
-
-            std::vector<rt::Qwen3OmniTTSRuntime::OmniGenerationRequest> omniRequests;
-            for (size_t batchIdx = 0; batchIdx < batchSize; ++batchIdx)
-            {
-                rt::Qwen3OmniTTSRuntime::OmniGenerationRequest omniReq;
-                if (batchIdx < thinkerInputTokenIds.size())
-                {
-                    omniReq.textTokenIds = thinkerInputTokenIds[batchIdx];
-                    omniReq.textTokenIds.insert(omniReq.textTokenIds.end(), response.outputIds[batchIdx].begin(),
-                        response.outputIds[batchIdx].end());
-                }
-                omniReq.talkerTemperature = args.talkerTemperature;
-                omniReq.talkerTopK = args.talkerTopK;
-                omniReq.talkerTopP = args.talkerTopP;
-                omniReq.repetitionPenalty = args.talkerRepetitionPenalty;
-
-                __half* embedBase = static_cast<__half*>(const_cast<void*>(prefillEmbedsAll->rawPointer()))
-                    + static_cast<int64_t>(batchIdx) * batchStride;
-                perBatchEmbedViews[batchIdx] = rt::Tensor(embedBase, rt::Coords{1, static_cast<int64_t>(prefillLen), H},
-                    rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
-                omniReq.thinkerPrefillEmbeds = &perBatchEmbedViews[batchIdx];
-
-                if (hiddenStatesAll != nullptr)
-                {
-                    __half* hiddenBase = static_cast<__half*>(const_cast<void*>(hiddenStatesAll->rawPointer()))
-                        + static_cast<int64_t>(batchIdx) * batchStride;
-                    perBatchHiddenViews[batchIdx]
-                        = rt::Tensor(hiddenBase, rt::Coords{1, static_cast<int64_t>(prefillLen), H},
-                            rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
-                    omniReq.thinkerHiddenStates = &perBatchHiddenViews[batchIdx];
-                }
-
-                omniReq.prefillLength = batchIdx < thinkerInputTokenIds.size()
-                    ? static_cast<int32_t>(thinkerInputTokenIds[batchIdx].size())
-                    : 0;
-                omniRequests.push_back(std::move(omniReq));
-            }
-
-            rt::Qwen3OmniTTSRuntime::TalkerGenerationResponse talkerResp;
-            if (ttsRuntime->handleAudioGenerationFromThinker(omniRequests, talkerResp, stream))
-            {
-                for (size_t batchIdx = 0; batchIdx < talkerResp.batchRvqCodes.size(); ++batchIdx)
-                {
-                    vocodeAndSave(talkerResp.batchRvqCodes[batchIdx], batchIdx);
-                }
-            }
-            else
-            {
-                LOG_WARNING("Batched audio generation failed for request %zu", requestIdx);
-            }
-        }
-
-        if (e2eStart && e2eEnd && ttsRuntime)
-        {
-            CUDA_CHECK(cudaEventRecord(e2eEnd, stream));
-            CUDA_CHECK(cudaEventSynchronize(e2eEnd));
-
-            auto& latency = ttsRuntime->getMutableOmniLatencyMetrics();
-
-            float e2eMs = 0.0f;
-            CUDA_CHECK(cudaEventElapsedTime(&e2eMs, e2eStart, e2eEnd));
-            latency.endToEndMs = e2eMs;
-
-            auto const& ttfaEnd = ttsRuntime->getTtfaEndEvent();
-            if (ttfaEnd)
-            {
-                CUDA_CHECK(cudaEventSynchronize(ttfaEnd));
-                float ttfaMs = 0.0f;
-                CUDA_CHECK(cudaEventElapsedTime(&ttfaMs, e2eStart, ttfaEnd));
-                latency.timeToFirstAudioCodeMs = ttfaMs;
-            }
-
-            if (ttfpaRecorded && ttfpaEvent)
-            {
-                CUDA_CHECK(cudaEventSynchronize(ttfpaEvent));
-                float ttfpaMs = 0.0f;
-                CUDA_CHECK(cudaEventElapsedTime(&ttfpaMs, e2eStart, ttfpaEvent));
-                latency.timeToFirstPlayableAudioMs = ttfpaMs;
-            }
-            else
-            {
-                latency.timeToFirstPlayableAudioMs = e2eMs;
-            }
-
-            cudaEventDestroy(e2eStart);
-            cudaEventDestroy(e2eEnd);
-            if (ttfpaEvent)
-            {
-                cudaEventDestroy(ttfpaEvent);
-            }
+            LOG_ERROR("%s", e.what());
         }
 
         if (requestStatus)
@@ -1422,14 +1014,6 @@ int main(int argc, char* argv[])
                         : "?";
                     LOG_INFO("Response for request %zu batch %zu [finish=%s]: %s", requestIdx, batchIdx, reasonName,
                         response.outputTexts[batchIdx].c_str());
-                    if (batchIdx < audioOutputs.size() && audioOutputs[batchIdx].waveform
-                        && !audioOutputs[batchIdx].waveform->isEmpty())
-                    {
-                        auto const& shape = audioOutputs[batchIdx].waveform->getShape();
-                        int64_t samples = shape[shape.getNumDims() - 1];
-                        LOG_INFO("  Audio: %ld samples (%.2fs)", samples,
-                            static_cast<float>(samples) / audioOutputs[batchIdx].sampleRate);
-                    }
                 }
             }
         }
@@ -1570,11 +1154,6 @@ int main(int argc, char* argv[])
             outputGenerationProfile(profileOutput, runtime->getGenerationMetrics());
         }
         outputMultimodalProfile(profileOutput, multimodalMetrics);
-        if (ttsRuntime)
-        {
-            outputTalkerProfile(profileOutput, ttsRuntime->getMetrics());
-            outputOmniProfile(profileOutput, ttsRuntime->getOmniTalkerMetrics(), ttsRuntime->getOmniLatencyMetrics());
-        }
         outputMemoryProfile(profileOutput, memoryMonitor);
 
         {

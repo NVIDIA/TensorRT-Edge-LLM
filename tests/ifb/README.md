@@ -69,7 +69,9 @@ bit.
   `expect` mapping into the request's.
 - Request fields: `id`; exactly one of `messages` (chat template applied) or `prompt` (raw text);
   `max_generate_length`, `priority`, `ignore_eos`, `enable_thinking`, `apply_chat_template`,
-  `add_generation_prompt`, `skip_special_tokens` (any of them may come from `request_defaults`).
+  `add_generation_prompt`, `skip_special_tokens`, `presence_penalty`, `frequency_penalty`,
+  `repetition_penalty` (any of them may come from `request_defaults`). Unset penalties keep the
+  runtime defaults (0, 0, 1).
 - `content` / `prompt`: a string or a list of segments; a segment is a string or
   `{"snippet": name, "repeat": n}`; segments are joined with a blank line. In `messages`, a segment
   may also be `{"image": "path"}` (relative to the repository root); the engine then needs
@@ -157,7 +159,7 @@ than the engine's `max_input_len` (`failure_kind_probe`); the checker fails unle
 the request's failure kind. `ifb_test.sh` also fails a trace whose reference run did not complete. It prints each criterion as
 `[PASS]`, `[FAIL]` or `[SKIP]` with the numbers behind it and stores the same under `criteria` in
 `--json-out`; `RESULT` fails when any gating criterion fails.
-`tests/python-unittests/test_ifb_correctness.py` covers these decisions on synthetic results.
+`tests/python-unittests/tests/ifb/test_check_ifb_correctness.py` covers these decisions on synthetic results.
 
 Criterion 3 is informational because compact steps are not bit-exact with single-cohort execution:
 the decode rows of a mixed step run on the engine's prefill optimization profile, where TensorRT
@@ -171,7 +173,7 @@ Criterion 1 still requires every divergence to be a near tie between the referen
 
 | Trace | Coverage |
 |---|---|
-| `ifb_smoke.json` | One-step prefill with nothing decoding; a 725-token prompt arriving during decode (512-token chunk plus a non-page-aligned final chunk under `mixed`); cancel right after submission; cancel during decode; 8 requests over time on B = 4 (slot reuse); pure-decode tail |
+| `ifb_smoke.json` | One-step prefill with nothing decoding; a 725-token prompt arriving during decode (512-token chunk plus a non-page-aligned final chunk under `mixed`); cancel right after submission; cancel during decode; 8 requests over time on B = 4 (slot reuse); pure-decode tail; per-request penalties on the chunked prompt and on the requests that reuse the slots of a finished and a cancelled request, beside unpenalized ones |
 | `ifb_priority.json` | Low-priority requests decoding and prefilling when a `priority: -1` request arrives; variants `pause` (free slot), `free_slot_other_length` (preemption `none`, free slot) and `reserved_other_length` (`priority_reserved_slots: 1` with every non-reserved slot busy); in the last two the urgent request asks for another `max_generate_length` and must start beside the running requests. `pause` requires paused residents and an urgent prompt that runs unpaused in one step; `reserved_other_length` requires the urgent request to be admitted before the earlier low-priority prompt |
 | `ifb_context_cache.json` | Context cache enabled: a shared system prompt (partial hit while the first request decodes, full-page hit when it repeats), a chat-template conversation, a raw-ChatML conversation whose history exceeds `max_input_len` (only the uncached tail runs, chunked under `mixed`), a prompt cancelled between chunks that must not publish, and its repeat |
 | `ifb_multimodal.json` | Image and text requests beside text-only ones: an image after about 450 text tokens so a 512-token chunk boundary falls inside it under `mixed`, a two-image request, and repeated images that hit the encoder embedding cache (VLM engines only) |

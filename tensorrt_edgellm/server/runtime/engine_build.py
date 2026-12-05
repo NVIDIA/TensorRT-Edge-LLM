@@ -74,6 +74,8 @@ class BuildOptions:
             bundle_dir,
             "--components",
             "all",
+            # Speech then starts while the thinker is still writing its reply.
+            "--streaming",
         ]
         if self.builder_spec_type != "none":
             argv += ["--spec-type", self.builder_spec_type]
@@ -150,8 +152,12 @@ def _checkpoint_digest(model_dir: str) -> str:
     """
     digest = hashlib.sha256()
     for root, dirs, files in os.walk(model_dir):
+        # .edgellm is this SDK's scratch dir; .cache is huggingface_hub's
+        # bookkeeping (see checkpoint_utils.py) -- neither is checkpoint
+        # content, and .cache can hit the same NFS PermissionError that
+        # local_files_only already works around there.
         dirs[:] = sorted(directory for directory in dirs
-                         if directory != ".edgellm")
+                         if directory not in (".edgellm", ".cache"))
         for filename in sorted(files):
             if not filename.endswith(_CHECKPOINT_SUFFIXES):
                 continue
@@ -265,6 +271,10 @@ def _is_ready(model_dir: str, bundle_dir: str, options: BuildOptions) -> bool:
         contracts.Component.CODE2WAV,
     }.issubset(built_components)
     if not (has_text_runtime or has_tts_runtime):
+        return False
+    # Speech runs through the stage graph the build writes beside the engines,
+    # which ends in audio.
+    if has_tts_runtime and not _speaks(_read_graph(bundle_dir)):
         return False
 
     try:
@@ -418,6 +428,21 @@ def prune_engine_cache(cache_dir: str = "",
             "Engine cache remains above its %.2f GiB limit because the active "
             "or locked bundle cannot be evicted", max_size_bytes / (1 << 30))
     return removed
+
+
+def _read_graph(bundle_dir: str) -> dict:
+    """The bundle's stage graph; an empty one when it cannot be read."""
+    try:
+        with open(os.path.join(bundle_dir, "multistage_config.json"),
+                  encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return {}
+
+
+def _speaks(graph: dict) -> bool:
+    return any(
+        terminal.endswith(":audio") for terminal in graph.get("terminals", []))
 
 
 def prepare_model(

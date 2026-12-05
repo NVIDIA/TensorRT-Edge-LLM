@@ -21,9 +21,11 @@
 #include "kernels/speculative/dsparkKernels.h"
 #include "kernels/speculative/speculativeKernels.h"
 #include "kernels/speculative/speculativeSampling.h"
+#include "runtime/commitPolicy/recurrentCommitPolicy.h"
 #include "runtime/config/deploymentConfig.h"
 #include "runtime/decoding/decoderUtils.h"
 
+#include <algorithm>
 #include <limits>
 #include <string>
 
@@ -84,7 +86,7 @@ void commitAcceptedTargetPath(DecodingRuntimeContext& runtime, DecodingInference
 {
     auto& cache = runtime.base.cacheManager;
     auto& io = runtime.base.pipelineIO;
-    auto& recurrent = cache.getMambaCacheManager();
+    auto& recurrent = cache.getRecurrentCommitPolicy();
     auto const layout = layoutOverride.value_or(runtime.deployment.specConfig->verifyLayout);
     int32_t const hiddenDim = runtime.deployment.specConfig->baseOutputHiddenDim;
     ELLM_CHECK(io.baseHiddenStates.reshape({context.activeBatchSize, verifyTokenCount, hiddenDim}),
@@ -93,30 +95,32 @@ void commitAcceptedTargetPath(DecodingRuntimeContext& runtime, DecodingInference
     {
         // Preserve the verification stride: later batches are not packed to the accepted output stride.
         cache.commitSequenceLength(accepted.emittedTokenCounts, context.stream);
-        recurrent.scatterAcceptedLinearStates(accepted.emittedTokenCounts, io.stateIndices, context.stream);
+        recurrent.commitLinear(accepted.emittedTokenCounts, io.stateIndices, context.stream);
         cache.scatterAcceptedAuxConvStates(accepted.emittedTokenCounts, io.stateIndices, context.stream);
         return;
     }
     ELLM_CHECK(layout == SpecVerifyLayout::kTree, "Unknown target commit layout");
     ELLM_CHECK(accepted.acceptedRowIndices != nullptr, "Indexed target commit requires predictor rows");
     auto& kv = cache.getKVCacheManager();
-    auto const& pageTable = *runtime.base.sharedResources.kvPageTables[0];
-    for (auto const& group : cache.getKVHeadDimGroups())
+    for (auto const& group : cache.getTreeKVCommitGroups())
     {
+        auto const* table = group.storage == KVCacheStorageKind::kReducedSwa
+            ? runtime.base.sharedResources.getSwaKVPageTable(0)
+            : runtime.base.sharedResources.kvPageTables[0].get();
+        ELLM_CHECK(table != nullptr && table->numPages() == group.numPages,
+            "Accepted target KV group does not match its physical page table");
+        auto const& pageTable = *table;
         kernel::commitSpecTargetKV(*accepted.acceptedRowIndices, accepted.emittedTokenCounts, cache.getKVCacheLengths(),
-            io.stateIndices, group.deviceLayerInfos, group.numLayers, group.headDim, group.maxKVHeads,
-            context.activeBatchSize, runtime.deployment.base.recurrentPoolRows, accepted.outputStride,
-            kv.getConfig().kvCacheType, context.stream, pageTable.kernelView().dataPointer<int32_t>(), kv.numPages(),
-            pageTable.maxPagesPerSeq());
+            io.stateIndices, static_cast<kernel::KVLayerInfo const*>(group.deviceLayerInfos.rawPointer()),
+            group.numLayers, group.headDim, group.maxKVHeads, context.activeBatchSize,
+            runtime.deployment.base.recurrentPoolRows, accepted.outputStride, kv.getConfig().kvCacheType,
+            context.stream, pageTable.kernelView().dataPointer<int32_t>(), group.numPages, pageTable.maxPagesPerSeq());
     }
     kernel::gatherSpecTargetHiddenStates(
         *accepted.acceptedRowIndices, accepted.emittedTokenCounts, io.baseHiddenStates, context.stream);
     cache.commitSequenceLength(accepted.emittedTokenCounts, context.stream);
-    if (recurrent.hasIntermediateRecurrentStates() || recurrent.hasIntermediateConvStates())
-    {
-        recurrent.replayCommitAcceptedTreeStates(
-            *accepted.acceptedRowIndices, accepted.emittedTokenCounts, io.stateIndices, context.stream);
-    }
+    recurrent.commitTree(*accepted.acceptedRowIndices, accepted.emittedTokenCounts, io.stateIndices,
+        accepted.outputStride, context.stream);
     cache.scatterAcceptedAuxConvStates(
         accepted.emittedTokenCounts, io.stateIndices, context.stream, accepted.acceptedRowIndices);
     ELLM_CHECK(io.baseHiddenStates.reshape({context.activeBatchSize, accepted.outputStride, hiddenDim}),
@@ -139,9 +143,11 @@ void validateIntTensor(Tensor const& tensor, int64_t elements, char const* name)
 void validateSpecVerifyInputs(SpecVerifyInputs const& inputs, SpecDecodeConfig const& config)
 {
     ELLM_CHECK(inputs.requestCount > 0, "SpecVerifyInputs requestCount must be positive");
-    ELLM_CHECK(inputs.tokensPerRequest > 0 && inputs.tokensPerRequest <= config.maxVerifyTokens,
+    // Hybrid spec-verify intermediate states are allocated for this width.
+    int32_t const maxWidth = std::max(config.jumpVerifyTokenCount, config.verifyTokenCount);
+    ELLM_CHECK(inputs.tokensPerRequest > 0 && inputs.tokensPerRequest <= maxWidth,
         "SpecVerifyInputs tokensPerRequest=" + std::to_string(inputs.tokensPerRequest)
-            + " must be in [1, maxVerifyTokens=" + std::to_string(config.maxVerifyTokens) + "]");
+            + " must be in [1, max(jumpVerifyTokenCount, verifyTokenCount)=" + std::to_string(maxWidth) + "]");
     ELLM_CHECK(inputs.requestCount <= std::numeric_limits<int32_t>::max() / inputs.tokensPerRequest,
         "SpecVerifyInputs physical token count exceeds INT32 capacity");
     ELLM_CHECK(inputs.maxPathLength > 0 && inputs.maxPathLength <= inputs.tokensPerRequest
@@ -244,7 +250,7 @@ void prepareTargetVerifyInputs(SpecVerifyInputs const& inputs, DecodingRuntimeCo
         &context.residentRefs, inputs.requestCount, inputs.tokensPerRequest, dims, context.stream);
     runtime.specPleStaging.embed(
         runtime, context, inputs.tokenIds, inputs.requestCount, inputs.tokensPerRequest, context.stream);
-    runtime.base.cacheManager.getMambaCacheManager().reshapeIntermediateStates(
+    runtime.base.cacheManager.getRecurrentCommitPolicy().reshapeIntermediate(
         inputs.requestCount, inputs.tokensPerRequest);
     runtime.base.cacheManager.reshapeIntermediateAuxConvStates(inputs.requestCount, inputs.tokensPerRequest);
 }

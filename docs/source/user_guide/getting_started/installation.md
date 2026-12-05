@@ -16,10 +16,15 @@ Install a wheel to run Edge-LLM without downloading or compiling its source code
 
 Use GIL CPython 3.10–3.14 on a target listed in the
 [wheel support matrix](support-matrix.md#wheel-packaging-matrix). Install the
-required NVIDIA driver, CUDA, and TensorRT, including its Python bindings,
-before continuing. See the [TensorRT installation guide](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html)
-for your supported TensorRT version. On Jetson and DRIVE, use the TensorRT
-version supplied by the platform SDK.
+required NVIDIA driver and CUDA for your platform. The Edge-LLM wheel does not
+include TensorRT. Install the TensorRT runtime and matching Python bindings
+before continuing. For rows marked **Platform-provided 10**, use the TensorRT
+package from your platform SDK.
+
+On Jetson Thor with JetPack 7.2 and on DGX Spark, the same Edge-LLM 0.12.1
+wheel includes native components for both TensorRT 10 and TensorRT 11. Use the
+[TensorRT installation guide](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html)
+to install the version you need for your platform.
 
 If you extracted TensorRT into a local directory, follow the
 [local SDK setup instructions](#using-tensorrt-from-a-local-sdk-directory)
@@ -358,9 +363,10 @@ cmake .. \
 > Replace `<YOUR_SM>` with the numeric compute capability, for example `80`,
 > `100`, or `120`.
 
-**Windows x64 with TensorRT-RTX**
+#### Windows x64 with TensorRT-RTX
 
-Run CMake from an x64 Native Tools Command Prompt for Visual Studio:
+Run the following PowerShell commands from Visual Studio Developer PowerShell
+configured for an x64 target, starting in the repository root:
 
 ```powershell
 py -m venv .venv-cutedsl
@@ -405,18 +411,96 @@ capability. Build engines on the GPU model you deploy to. Targeting a single
 compute capability lets TensorRT-RTX use kernels that only some GPUs support,
 such as MXFP8 block-scaled GEMMs.
 
-**CMake Options:**
+#### Windows on ARM (RTX Spark)
+
+This C++ source-build workflow targets native Windows ARM64 on RTX Spark
+(SM121) with TensorRT-RTX. Use the following prerequisites instead of the
+Linux package-installation steps above:
+
+- Install Git, a native-ARM64 CMake and Ninja, and a native-ARM64 CPython
+  3.11-3.14 interpreter. The CuTe DSL and CuPy
+  wheels have no build for Python 3.15.
+- Install Visual Studio's **Desktop development with C++** workload, including
+  the ARM64 MSVC compiler, linker, librarian (`lib.exe`), and a Windows SDK.
+  See [Visual Studio on Arm devices](https://learn.microsoft.com/en-us/visualstudio/install/visual-studio-on-arm-devices).
+  Use the VS 2022 ARM64 toolset (MSVC 14.4x): the CUDA 13 `nvcc` does not accept
+  the VS 2026 compiler (MSVC 14.5x), which fails with
+  `Host compiler targets unsupported OS` or a `cudafe++` crash
+  (`0xC0000005`, ACCESS_VIOLATION). On VS 2026, install the 14.4x toolset
+  side-by-side and pass `-ccbin` pointing at its `Hostarm64\arm64` directory.
+- Install the Windows ARM64 CUDA 13 toolkit and the matching NVIDIA GPU driver.
+  Ensure `nvcc.exe` is on `PATH` and `CUDA_PATH` names that toolkit's root. The
+  toolkit must include NVRTC (`nvrtc.h` and the NVRTC library), or CMake fails
+  in `FindNVRTC.cmake`; configure prints `Plugin NVRTC JIT ENABLED` once it is
+  found.
+- Extract the Windows ARM64 TensorRT-RTX SDK, including its ONNX parser and
+  runtime DLLs. Its headers and import libraries must be under `include` and
+  `lib` in the directory passed as `TRT_PACKAGE_DIR`.
+
+Open Visual Studio Developer PowerShell configured for an ARM64 target.
+Check that `cl` reports an ARM64 target and that `python` is the native ARM64
+interpreter. After cloning the repository, run these commands from its root:
+
+```powershell
+git submodule update --init --recursive
+python -c "import sysconfig; print(sysconfig.get_platform())"
+cl
+nvcc --version
+```
+
+The Python check must print `win-arm64`. Generate every CuTe DSL
+kernel group using the
+[Windows ARM64 artifact instructions](../../../../kernelSrcs/README.md#tensorrt-rtx-on-windows-arm64).
+That procedure installs the WoA-specific CuTe DSL `4.9.0.dev1` and CuPy
+`14.2.0` wheels and generates the `sm_121` artifact in the isolated RTX tree.
+
+Replace the TensorRT-RTX SDK path below with your extracted ARM64 package.
+Use a separate build directory so an x64 CMake cache cannot select the wrong
+compiler or libraries:
+
+```powershell
+$trtRoot = "C:/SDK/TensorRT-RTX-ARM64"
+$cudaRoot = $env:CUDA_PATH
+$cudaCompiler = (Get-Command nvcc.exe).Source
+
+cmake -S . -B build-woa -G Ninja `
+    -DCMAKE_BUILD_TYPE=Release `
+    "-DTRT_PACKAGE_DIR=$trtRoot" `
+    "-DCUDAToolkit_ROOT=$cudaRoot" `
+    "-DCMAKE_CUDA_COMPILER=$cudaCompiler" `
+    -DCMAKE_CUDA_ARCHITECTURES=121a `
+    -DENABLE_CUTE_DSL=ALL `
+    -DCUTE_DSL_ARTIFACT_TAG=sm_121
+cmake --build build-woa --parallel
+
+$env:PATH = "$trtRoot/bin;$cudaRoot/bin;$PWD/build-woa/bin;$env:PATH"
+.\build-woa\bin\llm_build.exe --help
+.\build-woa\bin\llm_inference.exe --help
+```
+
+CMake detects TRT-RTX from the selected SDK through `IS_TRT_RTX`. On Windows
+ARM64 it loads artifacts from
+`cpp/kernels/cuteDSLArtifact/rtx/windows/aarch64/sm_121/`; if they are missing,
+the configure diagnostic prints the generation command. Select the ARM64
+compiler through the developer shell, rather than passing `-A` to Ninja.
+
+The commands above build the C++ tools and check DLL loading. Continue with
+the [C++ examples](../../../../examples/cpp/README.md) to build engines from ONNX
+and run inference. Windows source builds are separate from the
+[published Linux wheel configurations](support-matrix.md#wheel-packaging-matrix).
+
+#### CMake options
 
 | Option | Description | Default |
 |:-------|:------------|:--------|
 | `TRT_PACKAGE_DIR` | Path to TensorRT installation. Auto-detected; manual hint to disambiguate multiple versions. | N/A |
-| `CMAKE_TOOLCHAIN_FILE` | **Required for Edge devices**: Use `cmake/aarch64_linux_toolchain.cmake` for Edge device builds. **Not needed for GPU builds** | N/A |
+| `CMAKE_TOOLCHAIN_FILE` | Use `cmake/aarch64_linux_toolchain.cmake` for the Linux Edge device commands above. Native Windows builds use the compiler selected by the Visual Studio developer shell. | N/A |
 | `EMBEDDED_TARGET` | **Required for Edge devices**: `jetson-thor` (Jetson Thor), `igx-thor` (IGX Thor plus RTX SM120), `auto-thor` (DRIVE Thor / DriveOS), `gb10` (DGX Spark), or `jetson-orin` (Jetson Orin). **Not needed for GPU builds** | N/A |
 | `CUDA_CTK_VERSION` | CUDA Toolkit version. Use the platform command above to select `13.3`, `13.2`, or `13.0`. Do not pass `-DCUDA_VERSION`; CMake reserves that name for CUDA headers and rejects it. | target default |
 | `BUILD_UNIT_TESTS` | Build unit tests | OFF |
 | `ENABLE_COVERAGE` | Enable gcov code coverage instrumentation (see [Code Coverage](../../developer_guide/testing/code-coverage.md)) | OFF |
 | `ENABLE_CUTE_DSL` | Select generated CuTe DSL kernels: `fmha`, `ALL`, or a group list such as `gdn`, `gemm`, or `ssd`. Any selection also links `fmha`, which the attention plugins require. Use `ALL` for customer builds. | ALL |
-| `CUTE_DSL_ARTIFACT_TAG` | Artifact tag under `cpp/kernels/cuteDSLArtifact/<arch>/` (`cpp/kernels/cuteDSLArtifact/windows/<arch>/` on Windows), for example `sm_87`, `sm_110`, `sm_110_sm_120`, or `sm_121`. Edge targets infer it from `EMBEDDED_TARGET`; pass it explicitly for x86 prebuilt artifacts or when multiple local tags exist for one CPU architecture. | auto |
+| `CUTE_DSL_ARTIFACT_TAG` | Artifact tag under `cpp/kernels/cuteDSLArtifact/<arch>/` (`cpp/kernels/cuteDSLArtifact/windows/<arch>/` on Windows; `cpp/kernels/cuteDSLArtifact/rtx/windows/aarch64/` for TRT-RTX WoA), for example `sm_87`, `sm_110`, `sm_110_sm_120`, or `sm_121`. Edge targets infer it from `EMBEDDED_TARGET`; pass it explicitly for x86 prebuilt artifacts or when multiple local tags exist for one CPU architecture. | auto |
 
 **CuTe DSL Kernel Artifacts**
 

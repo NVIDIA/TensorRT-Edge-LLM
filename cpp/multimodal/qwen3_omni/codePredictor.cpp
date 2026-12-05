@@ -21,8 +21,7 @@
 #include "common/checkMacros.h"
 #include "common/logger.h"
 #include "common/safetensorsUtils.h"
-#include "kernels/embeddingKernels/embeddingKernels.h"
-#include "kernels/kvCacheUtilKernels/kvCacheUtilsKernels.h"
+#include "kernels/contextAttentionKernels/utilKernels.h"
 #include "kernels/speculative/cpSpecKernels.h"
 #include "kernels/speculative/dsparkKernels.h"
 #include "kernels/talkerMLPKernels/talkerMLPKernels.h"
@@ -120,6 +119,25 @@ void prepareRaggedStep(rt::RaggedExecutionBatch& batch, rt::PipelineIO& io, rt::
     rt::prepareRaggedExecutionBindings(io, resources, config, batch, /*kvCacheIndex=*/0, stream);
 }
 
+int32_t cpSpecDecidedDrafts(int32_t exactMaxRemaining, int32_t inFlightWindow, int32_t window)
+{
+    return exactMaxRemaining - inFlightWindow >= window ? window - 1 : -1;
+}
+
+CodePredictor::~CodePredictor()
+{
+    for (cudaEvent_t event : mSpec.roundReady)
+    {
+        cudaEventDestroy(event);
+    }
+    if (mSpec.sideStream != nullptr)
+    {
+        cudaEventDestroy(mSpec.forkEvent);
+        cudaEventDestroy(mSpec.joinEvent);
+        cudaStreamDestroy(mSpec.sideStream);
+    }
+}
+
 void CodePredictor::preallocate(std::string const& artifactDir, std::string const& checkpointDir, int32_t maxBatch,
     int32_t specVerifySize, cudaStream_t stream)
 {
@@ -136,6 +154,7 @@ void CodePredictor::preallocate(std::string const& artifactDir, std::string cons
     loadEngine();
     loadWeights();
     allocateWorkspaces();
+    writeStepMetadata();
     resolveSpeculation(specVerifySize);
 
     ELLM_CHECK(kCpPrefillSeqLen + mNumRvqLayers - 1 <= mEngineConfig.maxKVCacheCapacity,
@@ -155,7 +174,7 @@ void CodePredictor::loadEngine()
     weights->load(mArtifactDir, configPath, mStream, mCheckpointDir);
     mExec = rt::EngineExecutor::createForLLM(
         enginePath, mEngineConfig, std::nullopt, nullptr, rt::EngineRefitOptions{weights->takeRefitWeights(), mStream});
-    rt::validateAgainstEngine(mEngineConfig, *mExec, "omni_code_predictor");
+    mExec->certify(mEngineConfig, "omni_code_predictor");
 
     // The stacked lm_heads input is what lets one captured decode graph serve every codebook.
     ELLM_CHECK(mExec->hasIOTensor(binding_names::kLmHeads),
@@ -165,7 +184,15 @@ void CodePredictor::loadEngine()
     std::unordered_map<std::string, std::string> const emptyLoraMap;
     mResources = rt::SharedResources::createForLLM(mEngineConfig, emptyLoraMap, mStream);
     mPipelineIO = std::make_unique<rt::PipelineIO>(rt::PipelineIO::createForLLM(mEngineConfig, mStream));
-    mStepPreparer = std::make_unique<rt::StepPreparer>(mEngineConfig);
+    // Every step's lengths reach the engine through the ragged metadata, and nothing here writes the length
+    // inputs of an older export.
+    ELLM_CHECK(
+        !mExec->hasIOTensor(binding_names::kContextLengths) && !mExec->hasIOTensor(binding_names::kSelectTokenIndices),
+        "the code predictor engine reads context_lengths or select_token_indices; re-export this artifact with the "
+        "current frontend");
+    // Prefill and verify bind metadata of their own, gathered from one RoPE table and the dense page table.
+    ELLM_CHECK(!mEngineConfig.useDualRope && !mEngineConfig.usesBoundedSwaKVCache() && mEngineConfig.rotaryDim > 0,
+        "the code predictor binds its own step metadata, which covers one RoPE table and a dense KV cache");
     rt::buildTensorMap(mTensorMap, *mPipelineIO, *mResources, mEngineConfig, /*kvCacheIndex=*/0);
     mResources->externalWeightManager = std::move(weights);
     mResources->externalWeightManager->validateAgainstEngine(*mExec, "code_predictor");
@@ -301,6 +328,19 @@ void CodePredictor::loadWeights()
 constexpr int32_t kCpSpecMaxK = 8;
 //! Fixed seed for the speculative draws; the offset advances so no two rounds repeat.
 constexpr uint64_t kCpSpecSamplingSeed = 0x51ED270BULL;
+//! Planes of the round block.
+constexpr int32_t kDraftHiddenPlane = 0;
+constexpr int32_t kDraftHeadPlane = 1;
+constexpr int32_t kVerifyHiddenPlane = 2;
+constexpr int32_t kVerifyHeadPlane = 3;
+constexpr int32_t kVerifyTablePlane = 4;
+constexpr int32_t kProposalPlane = 5;
+constexpr int32_t kPositionPlane = 6;
+constexpr int32_t kQueryStartPlane = 7;
+constexpr int32_t kQueryLengthPlane = 8;
+constexpr int32_t kPastLengthPlane = 9;
+constexpr int32_t kAttentionLengthPlane = 10;
+constexpr int32_t kRoundPlanes = 11;
 
 void CodePredictor::resolveSpeculation(int32_t requested)
 {
@@ -315,9 +355,9 @@ void CodePredictor::resolveSpeculation(int32_t requested)
 
     // Token-major: the verify window is the row count of the rank-2 generation profile, not a
     // sequence axis.
-    auto const genMax = mExec->getProfileShape(
-        binding_names::kInputsEmbeds, /*generationProfile=*/1, nvinfer1::OptProfileSelector::kMAX);
-    mSpec.genProfileMaxTokens = genMax.nbDims == 2 ? static_cast<int32_t>(genMax.d[0]) : 1;
+    std::optional<Coords> const genMax = mExec->maxInputShape(binding_names::kInputsEmbeds, /*generationProfile=*/1);
+    mSpec.genProfileMaxTokens
+        = genMax.has_value() && genMax->getNumDims() == 2 ? static_cast<int32_t>((*genMax)[0]) : 1;
 
     int32_t const k = std::min(kCpSpecMaxK, requested);
     if (!kernel::cpSpecSupportsVocab(mCodebookSize))
@@ -340,6 +380,16 @@ void CodePredictor::resolveSpeculation(int32_t requested)
         LOG_WARNING("Code predictor speculation off: %d RVQ layer(s) leave nothing to draft", mNumRvqLayers);
         return;
     }
+    // A row that has every code still verifies alongside the others: up to k positions after its numRvqLayers
+    // committed codes and its prefill row.
+    if (mNumRvqLayers + 1 + k > mEngineConfig.maxKVCacheCapacity)
+    {
+        LOG_WARNING(
+            "Code predictor speculation off: a verify window of %d after %d codes needs %d KV rows, the engine "
+            "holds %d",
+            k, mNumRvqLayers, mNumRvqLayers + 1 + k, mEngineConfig.maxKVCacheCapacity);
+        return;
+    }
 
     mSpec.verifySize = k;
     int64_t const maxBS = mMaxBatch;
@@ -357,35 +407,66 @@ void CodePredictor::resolveSpeculation(int32_t requested)
     mSpec.draftProbs
         = rt::Tensor({maxBS * (k - 1), vocab}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "cpDraftProbs");
     mSpec.targetProbs = rt::Tensor({rows, vocab}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "cpTargetProbs");
-    mSpec.draftTokenIds
-        = rt::Tensor({maxBS, k - 1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpDraftTokenIds");
-    mSpec.acceptedTokenIds
-        = rt::Tensor({maxBS, k}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpAcceptedIds");
-    mSpec.acceptLength = rt::Tensor({maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpAcceptLength");
-    mSpec.proposalLengths.device
-        = rt::Tensor({maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpProposalLens");
     mSpec.rawCodecEmbedRows
         = rt::Tensor({rows, talkerH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpRawCodecRows");
 
-    mSpec.hostAcceptLength
-        = rt::Tensor({maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostAcceptLength");
-    mSpec.hostAcceptedTokenIds
-        = rt::Tensor({maxBS, k}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostAcceptedIds");
-    mSpec.proposalLengths.host
-        = rt::Tensor({maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostProposalLens");
-    mSpec.hostM = rt::Tensor({maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostSpecM");
-    mSpec.hostBaseLen = rt::Tensor({maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostSpecBaseLen");
+    mSpec.roundBlock = rt::Tensor(
+        {2 * maxBS + kRoundPlanes * rows}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpRoundBlock");
+    mSpec.roundPlanes = kernel::CpSpecRoundPlanes{roundPlane(kDraftHiddenPlane), roundPlane(kDraftHeadPlane),
+        roundPlane(kVerifyHiddenPlane), roundPlane(kVerifyHeadPlane), roundPlane(kVerifyTablePlane),
+        roundPlane(kProposalPlane), roundPlane(kPositionPlane), roundPlane(kQueryStartPlane),
+        roundPlane(kQueryLengthPlane), roundPlane(kPastLengthPlane), roundPlane(kAttentionLengthPlane),
+        static_cast<int64_t*>(mSpec.roundBlock.rawPointer())};
+    mSpec.roundResult
+        = rt::Tensor({maxBS + rows}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpRoundResult");
 
-    constexpr int32_t kRowIdxPlanes = 5;
-    mSpec.rowIdx.device
-        = rt::Tensor({kRowIdxPlanes * rows}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpRowIdx");
-    mSpec.rowIdx.host
-        = rt::Tensor({kRowIdxPlanes * rows}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostRowIdx");
-    constexpr int32_t kStoreIdxPlanes = 2;
-    mSpec.storeIdx.device
-        = rt::Tensor({kStoreIdxPlanes * rows}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpStoreIdx");
-    mSpec.storeIdx.host
-        = rt::Tensor({kStoreIdxPlanes * rows}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostStoreIdx");
+    int64_t const stateInts = 1 + 2 * maxBS + maxBS * mNumRvqLayers;
+    int32_t const maxRounds = mNumRvqLayers - 1;
+    mSpec.stateBlock = rt::Tensor({stateInts}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpSpecState");
+    mSpec.hostRoundStates
+        = rt::Tensor({maxRounds, stateInts}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostRoundStates");
+    mSpec.roundReady.resize(static_cast<size_t>(maxRounds));
+    for (cudaEvent_t& event : mSpec.roundReady)
+    {
+        CUDA_CHECK(cudaEventCreateWithFlags(&event, cudaEventDisableTiming));
+    }
+    mSpec.roundWidths.assign(static_cast<size_t>(maxRounds), 0);
+    mSpec.roundDrafts.assign(static_cast<size_t>(maxRounds), 0);
+    mSpec.frameStartBaseLengths.assign(static_cast<size_t>(maxBS), kCpPrefillSeqLen);
+    CUDA_CHECK(cudaStreamCreateWithFlags(&mSpec.sideStream, cudaStreamNonBlocking));
+    CUDA_CHECK(cudaEventCreateWithFlags(&mSpec.forkEvent, cudaEventDisableTiming));
+    CUDA_CHECK(cudaEventCreateWithFlags(&mSpec.joinEvent, cudaEventDisableTiming));
+    auto* const state = mSpec.stateBlock.dataPointer<int32_t>();
+    mSpec.state.status = state;
+    mSpec.state.committed = state + 1;
+    mSpec.state.baseLengths = state + 1 + maxBS;
+    mSpec.state.frameCodes = state + 1 + 2 * maxBS;
+    mSpec.state.verifyCodeIds = mSpec.verifyCodeIds.dataPointer<int32_t>();
+    mSpec.state.ctx = static_cast<__half*>(mSpec.draftHidden.rawPointer());
+    mSpec.state.verifyStride = k;
+    mSpec.state.cpHidden = mHiddenSize;
+    mSpec.state.talkerHidden = mTalkerHiddenSize;
+    mSpec.state.numRvqLayers = mNumRvqLayers;
+
+    auto planeView = [this](int32_t plane, int64_t count) {
+        return rt::Tensor(roundPlane(plane), rt::Coords{count}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
+    };
+    mSpec.verifyMetadata.positions = planeView(kPositionPlane, rows);
+    mSpec.verifyMetadata.queryStartOffsets = planeView(kQueryStartPlane, maxBS + 1);
+    mSpec.verifyMetadata.queryLengths = planeView(kQueryLengthPlane, maxBS);
+    mSpec.verifyMetadata.pastLengths = planeView(kPastLengthPlane, maxBS);
+    mSpec.verifyMetadata.attentionSequenceLengths = planeView(kAttentionLengthPlane, maxBS);
+    mSpec.verifyMetadata.logitsIndices = rt::Tensor(
+        mSpec.roundBlock.rawPointer(), rt::Coords{maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT64);
+    mSpec.verifyMetadata.ropeCosSin = rt::Tensor(
+        {rows, mEngineConfig.rotaryDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "cpVerifyRope");
+    mSpec.verifyTensorMap = mTensorMap;
+    bindStepMetadata(mSpec.verifyTensorMap, mSpec.verifyMetadata);
+    mSpec.verifyTensorMap.set(binding_names::kInputsEmbeds, mSpec.verifyInput);
+    mSpec.verifyTensorMap.set(binding_names::kLogits, mFrame.logits);
+    mSpec.verifyTensorMap.set(binding_names::kOutputHiddenStates, mSpec.verifyHidden);
+    mSpec.verifyTensorMap.set(binding_names::kLmHeads, mWeights.lmHeads);
+    mSpec.verifyTensorMap.set(binding_names::kLmHeadIdx, mFrame.lmHeadIdx);
 
     // One codec table per RVQ depth. The talker's own table is not in this array: a verify
     // position embeds code_j through table j-1, never through the talker's.
@@ -401,6 +482,7 @@ void CodePredictor::resolveSpeculation(int32_t requested)
         = rt::Tensor({tablePtrBytes}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT8, "cpTablePtrsGpu");
     CUDA_CHECK(cudaMemcpyAsync(mSpec.tablePtrs.device.rawPointer(), tablePtrs, static_cast<size_t>(tablePtrBytes),
         cudaMemcpyHostToDevice, mStream));
+    mSpec.state.codecTables = static_cast<__half const* const*>(mSpec.tablePtrs.device.rawPointer());
 
     // A round draws at most B*(K-1) draft plus B*(2K-1) accept values and commits at least one
     // code, so one frame cannot outrun a pool this size.
@@ -414,39 +496,16 @@ void CodePredictor::resolveSpeculation(int32_t requested)
 void CodePredictor::applyRowLmHeads(
     __half const* hiddens, int32_t hiddenPlane, int32_t headPlane, int32_t rows, cudaStream_t stream)
 {
-    int64_t const stride = static_cast<int64_t>(mMaxBatch) * mSpec.verifySize;
-    auto const* const base = mSpec.rowIdx.device.dataPointer<int32_t>();
     ELLM_CHECK(mSpec.logitsFp16.reshape({rows, mCodebookSize}), "Tensor reshape failed");
-    kernel::invokeGroupedHeadLinear(hiddens, mWeights.lmHeads, base + hiddenPlane * stride, base + headPlane * stride,
-        rows, static_cast<int32_t>(mHiddenSize), mCodebookSize, mSpec.logitsFp16, stream);
+    kernel::invokeGroupedHeadLinear(hiddens, mWeights.lmHeads, roundPlane(hiddenPlane), roundPlane(headPlane), rows,
+        static_cast<int32_t>(mHiddenSize), mCodebookSize, mSpec.logitsFp16, stream);
 }
 
-void CodePredictor::uploadRowSelectors(int32_t activeBatchSize, int32_t const* hostM, int32_t n, cudaStream_t stream)
+int32_t* CodePredictor::roundPlane(int32_t plane)
 {
-    int32_t const seqLen = n + 1;
-    int64_t const stride = static_cast<int64_t>(mMaxBatch) * mSpec.verifySize;
-    int32_t* const host = mSpec.rowIdx.host.dataPointer<int32_t>();
-
-    // Producing code_k scores hidden k-1 through lm_head k-1 and embeds its input through
-    // codec table k-2, which is where the three clamped ladders below come from.
-    for (int32_t b = 0; b < activeBatchSize; ++b)
-    {
-        for (int32_t t = 0; t < n; ++t)
-        {
-            int64_t const row = static_cast<int64_t>(b) * n + t;
-            host[0 * stride + row] = b; // every draft of a batch reads the one cached hidden
-            host[1 * stride + row] = std::clamp(hostM[b] + t, 0, mNumRvqLayers - 1);
-        }
-        for (int32_t i = 0; i < seqLen; ++i)
-        {
-            int64_t const row = static_cast<int64_t>(b) * seqLen + i;
-            host[2 * stride + row] = static_cast<int32_t>(row);
-            host[3 * stride + row] = std::clamp(hostM[b] + i, 0, mNumRvqLayers - 1);
-            host[4 * stride + row] = std::clamp(hostM[b] - 1 + i, 0, mNumRvqLayers - 1);
-        }
-    }
-    CUDA_CHECK(cudaMemcpyAsync(mSpec.rowIdx.device.rawPointer(), host,
-        static_cast<size_t>(5 * stride) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+    // Each INT64 logits row takes two INT32 slots.
+    return mSpec.roundBlock.dataPointer<int32_t>() + 2 * static_cast<int64_t>(mMaxBatch)
+        + static_cast<int64_t>(plane) * mMaxBatch * mSpec.verifySize;
 }
 
 void CodePredictor::buildVerifyInput(int32_t activeBatchSize, int32_t n, cudaStream_t stream)
@@ -456,16 +515,7 @@ void CodePredictor::buildVerifyInput(int32_t activeBatchSize, int32_t n, cudaStr
     int32_t const seqLen = n + 1;
     int64_t const rows = static_cast<int64_t>(activeBatchSize) * seqLen;
 
-    // Column 0 already holds the last committed code; the drafts fill 1..n.
-    if (n > 0)
-    {
-        CUDA_CHECK(cudaMemcpy2DAsync(mSpec.verifyCodeIds.dataPointer<int32_t>() + 1, mSpec.verifySize * sizeof(int32_t),
-            mSpec.draftTokenIds.dataPointer<int32_t>(), n * sizeof(int32_t), n * sizeof(int32_t), activeBatchSize,
-            cudaMemcpyDeviceToDevice, stream));
-    }
-
-    int64_t const stride = static_cast<int64_t>(mMaxBatch) * mSpec.verifySize;
-    int32_t const* const rowTableIdx = mSpec.rowIdx.device.dataPointer<int32_t>() + 4 * stride;
+    int32_t const* const rowTableIdx = roundPlane(kVerifyTablePlane);
     auto const* const tablePtrs = static_cast<__half const* const*>(mSpec.tablePtrs.device.rawPointer());
 
     if (mWeights.useSmallToMtpProjection)
@@ -483,76 +533,26 @@ void CodePredictor::buildVerifyInput(int32_t activeBatchSize, int32_t n, cudaStr
         mSpec.verifySize, static_cast<int32_t>(cpH), mSpec.verifyInput, stream);
 }
 
-void CodePredictor::storeCodecHiddensForAccepted(rt::Tensor const& codeIds, int32_t activeBatchSize, int32_t stride,
-    int32_t const* hostM, int32_t offset, cudaStream_t stream, int32_t const* counts)
-{
-    int64_t const planeStride = static_cast<int64_t>(mMaxBatch) * mSpec.verifySize;
-    int32_t* const host = mSpec.storeIdx.host.dataPointer<int32_t>();
-
-    int32_t maxCount = 0;
-    for (int32_t b = 0; b < activeBatchSize; ++b)
-    {
-        maxCount = std::max(maxCount, counts != nullptr ? counts[b] : 1);
-    }
-    if (maxCount == 0)
-    {
-        return;
-    }
-
-    // Rows are [batch, maxCount]; a batch that committed fewer codes leaves a negative
-    // destination, which the gather kernel drops rather than writing a stale row.
-    for (int32_t b = 0; b < activeBatchSize; ++b)
-    {
-        int32_t const count = counts != nullptr ? counts[b] : 1;
-        for (int32_t i = 0; i < maxCount; ++i)
-        {
-            int64_t const row = static_cast<int64_t>(b) * maxCount + i;
-            int32_t const p = hostM[b] + offset + i;
-            bool const keep = i < count && p >= 1 && p <= mNumRvqLayers - 1;
-            host[0 * planeStride + row] = keep ? b * mNumCodesPerFrame + p : -1;
-            host[1 * planeStride + row] = keep ? p - 1 : 0;
-        }
-    }
-
-    int64_t const usedRows = static_cast<int64_t>(activeBatchSize) * maxCount;
-    CUDA_CHECK(cudaMemcpyAsync(mSpec.storeIdx.device.dataPointer<int32_t>(), host,
-        static_cast<size_t>(planeStride + usedRows) * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-    kernel::invokeGatherCodecEmbedRows(codeIds, static_cast<__half const* const*>(mSpec.tablePtrs.device.rawPointer()),
-        mSpec.storeIdx.device.dataPointer<int32_t>() + planeStride, activeBatchSize, maxCount, stride,
-        static_cast<int32_t>(mTalkerHiddenSize), *mBinding.codecHiddens, stream,
-        mSpec.storeIdx.device.dataPointer<int32_t>());
-}
-
-bool CodePredictor::executeVerifyStep(int32_t activeBatchSize, int32_t seqLen, cudaStream_t stream)
+bool CodePredictor::executeVerifyStep(
+    int32_t activeBatchSize, int32_t seqLen, int32_t const* pastLengths, cudaStream_t stream)
 {
     NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::CodePredictor::verify", nvtx_colors::ORANGE);
 
-    mPipelineIO->waitForStepHostStaging();
-
-    int32_t const* const hostBaseLen = mSpec.hostBaseLen.dataPointer<int32_t>();
-    std::fill_n(mStepQueryLengths.begin(), activeBatchSize, seqLen);
-    std::copy_n(hostBaseLen, activeBatchSize, mStepPastLengths.begin());
-
-    bool const shapeChanged = mSpec.verifyBoundBatch != activeBatchSize || mSpec.verifyBoundSeqLen != seqLen;
-    if (shapeChanged)
-    {
-        mTensorMap.set(binding_names::kInputsEmbeds, mSpec.verifyInput);
-        mTensorMap.set(binding_names::kLogits, mFrame.logits);
-        mTensorMap.set(binding_names::kOutputHiddenStates, mSpec.verifyHidden);
-        mTensorMap.set(binding_names::kLmHeads, mWeights.lmHeads);
-        mTensorMap.set(binding_names::kLmHeadIdx, mFrame.lmHeadIdx);
-    }
-
-    prepareRaggedStep(mRagged, *mPipelineIO, *mResources, mEngineConfig, mStepQueryLengths, mStepPastLengths,
-        activeBatchSize, seqLen, rt::ExecutionPhase::kContextChunk, stream);
+    // The round block carries this pass's metadata; only its RoPE rows are gathered here.
+    kernel::launchGatherTokenAlignedRope(mRopeTable, mSpec.verifyMetadata.ropeCosSin.dataPointer<float>(),
+        roundPlane(kPositionPlane), roundPlane(kQueryStartPlane), roundPlane(kQueryLengthPlane),
+        /*stateIndices=*/nullptr, activeBatchSize * seqLen, activeBatchSize, /*sourceRows=*/1,
+        mEngineConfig.maxKVCacheCapacity, mEngineConfig.rotaryDim, stream);
+    mProfilePastLengths.assign(pastLengths, pastLengths + activeBatchSize);
+    gTimer.setPastLengths(mProfilePastLengths);
 
     // Context-chunk semantics over a multi-token query, but on the generation profile: the
     // prefill profile would drop the pass off the XQA path and cost more than the
     // autoregressive steps it stands in for.
-    if (shapeChanged)
+    if (mSpec.verifyBoundBatch != activeBatchSize || mSpec.verifyBoundSeqLen != seqLen)
     {
         auto const dims = mEngineConfig.prefillDims(activeBatchSize, seqLen, rt::ExecutionPhase::kContextChunk);
-        if (!mExec->prepare(/*decodeProfile=*/1, dims, mTensorMap, stream))
+        if (!mExec->prepare(/*decodeProfile=*/1, dims, mSpec.verifyTensorMap, stream))
         {
             LOG_ERROR("Code predictor verify prepare failed (bs=%d, seqLen=%d)", activeBatchSize, seqLen);
             return false;
@@ -590,177 +590,180 @@ bool CodePredictor::runSpecDecodeFrame(FramePlan const& plan, int32_t activeBatc
     int64_t const cpH = mHiddenSize;
     int64_t const vocab = mCodebookSize;
     int32_t const maxDraft = mSpec.verifySize - 1;
-    auto& cacheManager = *mResources->cacheManagers[0];
     auto const& sampling = *plan.sampling;
 
-    int32_t* const hostM = mSpec.hostM.dataPointer<int32_t>();
-    int32_t* const hostBaseLen = mSpec.hostBaseLen.dataPointer<int32_t>();
-    int32_t* const hostProposal = mSpec.proposalLengths.host.dataPointer<int32_t>();
-    auto* const verifyIdBase = mSpec.verifyCodeIds.dataPointer<int32_t>();
+    // The rounds keep their state on the device, and each reads all of it back into a pinned slot of its own.
+    int64_t const stateInts = mSpec.stateBlock.getShape()[0];
+    auto roundState = [this, stateInts](int32_t round) {
+        return mSpec.hostRoundStates.dataPointer<int32_t>() + static_cast<int64_t>(round) * stateInts;
+    };
+    int32_t* const acceptLengths = mSpec.roundResult.dataPointer<int32_t>();
+    int32_t* const deviceAccepted = acceptLengths + mMaxBatch;
+    auto const* const draftHidden = static_cast<__half const*>(mSpec.draftHidden.rawPointer());
+    auto const* const verifyHidden = static_cast<__half const*>(mSpec.verifyHidden.rawPointer());
+    // Drafts land in columns 1..n of each verify row, after the committed code.
+    rt::Tensor drafts(mSpec.verifyCodeIds.dataPointer<int32_t>() + 1,
+        rt::Coords{activeBatchSize * mSpec.verifySize - 1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
 
-    // The prefill left h_0 at row 1 of each batch slot and code_1 in mFrame.selectedIndices; the
-    // per-batch state starts from there.
-    auto const* const prefillHidden = static_cast<__half const*>(mFrame.hiddenStates.rawPointer());
-    auto* const draftHidden = static_cast<__half*>(mSpec.draftHidden.rawPointer());
-    for (int32_t b = 0; b < activeBatchSize; ++b)
-    {
-        hostM[b] = 1;
-        hostBaseLen[b] = kCpPrefillSeqLen;
-        CUDA_CHECK(cudaMemcpyAsync(verifyIdBase + b * mSpec.verifySize,
-            mFrame.selectedIndices.dataPointer<int32_t>() + b, sizeof(int32_t), cudaMemcpyDeviceToDevice, stream));
-        CUDA_CHECK(cudaMemcpyAsync(draftHidden + b * cpH, prefillHidden + (b * kCpPrefillSeqLen + 1) * cpH,
-            cpH * sizeof(__half), cudaMemcpyDeviceToDevice, stream));
-    }
-    storeCodecHiddensForAccepted(mSpec.verifyCodeIds, activeBatchSize, mSpec.verifySize, hostM, 0, stream);
+    // The prefill left h_0 at row 1 of each batch slot, and its logits score code_1; every row starts from there.
+    kernel::cpSpecBeginFrame(
+        mSpec.state, static_cast<__half const*>(mFrame.hiddenStates.rawPointer()), activeBatchSize, stream);
 
     kernel::dsparkFillUniforms(mSpec.uniformPool, static_cast<int32_t>(mSpec.uniformPoolSize), kCpSpecSamplingSeed,
         mSpec.randomOffset, stream);
     mSpec.randomOffset += static_cast<uint64_t>(mSpec.uniformPoolSize);
+
+    // The first round drafts from h_0 alone, so code_1 is sampled beside it and joined before the verify input embeds
+    // it. Neither branch touches what the other reads or writes.
+    CUDA_CHECK(cudaEventRecord(mSpec.forkEvent, stream));
+    CUDA_CHECK(cudaStreamWaitEvent(mSpec.sideStream, mSpec.forkEvent, 0));
+    sampleCodeOne(activeBatchSize, plan.frameIdx,
+        SamplingParams(activeBatchSize, mCodebookSize, sampling.temperature, sampling.topK, sampling.topP),
+        mSpec.sideStream);
+    CUDA_CHECK(cudaEventRecord(mSpec.joinEvent, mSpec.sideStream));
+    bool codeOnePending = true;
     auto* const uniformPool = static_cast<float*>(mSpec.uniformPool.rawPointer());
     int64_t uniformCursor = 0;
     auto takeUniforms = [&](int64_t count) {
-        if (uniformCursor + count > mSpec.uniformPoolSize)
-        {
-            kernel::dsparkFillUniforms(mSpec.uniformPool, static_cast<int32_t>(mSpec.uniformPoolSize),
-                kCpSpecSamplingSeed, mSpec.randomOffset, stream);
-            mSpec.randomOffset += static_cast<uint64_t>(mSpec.uniformPoolSize);
-            uniformCursor = 0;
-        }
+        ELLM_CHECK(uniformCursor + count <= mSpec.uniformPoolSize, "a code predictor frame outran its uniform pool");
         float* const slice = uniformPool + uniformCursor;
         uniformCursor += count;
         return slice;
     };
 
-    while (*std::min_element(hostM, hostM + activeBatchSize) < mNumRvqLayers)
-    {
-        // One engine call covers the batch, so the window is uniform; a batch that needs fewer
-        // codes caps its own proposal length and drops the surplus on the host.
-        int32_t maxRemaining{};
+    // One engine call covers the batch, so a round's window is uniform: it drafts for the row that lacks the most
+    // codes, and a row that needs fewer caps its own proposal and drops the surplus. The exact state is known only up
+    // to the last readback; the rounds issued since add their widths to what can still change.
+    int32_t exactMaxRemaining = mNumRvqLayers - 1;
+    int32_t const* exactBaseLengths = mSpec.frameStartBaseLengths.data();
+    int32_t const* lastState = nullptr;
+    int32_t issued = 0;
+    int32_t read = 0;
+    int32_t inFlightWidth = 0;
+    auto readOldest = [&]() {
+        int32_t const round = read++;
+        CUDA_CHECK(cudaEventSynchronize(mSpec.roundReady[static_cast<size_t>(round)]));
+        int32_t const* const state = roundState(round);
+        ELLM_CHECK(state[0] == 0, "code predictor spec decode accept length out of range");
+        int32_t const* const committed = state + 1;
+        exactMaxRemaining = 0;
         for (int32_t b = 0; b < activeBatchSize; ++b)
         {
-            maxRemaining = std::max(maxRemaining, mNumRvqLayers - hostM[b]);
+            exactMaxRemaining = std::max(exactMaxRemaining, mNumRvqLayers - committed[b]);
         }
-        int32_t const n = std::max(0, std::min(maxDraft, maxRemaining - 1));
+        exactBaseLengths = committed + mMaxBatch;
+        inFlightWidth -= mSpec.roundWidths[static_cast<size_t>(round)];
+        lastState = state;
+        ELLM_CHECK(read == issued
+                || mSpec.roundDrafts[static_cast<size_t>(read)]
+                    == std::max(0, std::min(maxDraft, exactMaxRemaining - 1)),
+            "a code predictor round went out ahead of its readback at the wrong width");
+    };
+
+    while (true)
+    {
+        int32_t n = cpSpecDecidedDrafts(exactMaxRemaining, inFlightWidth, mSpec.verifySize);
+        if (n < 0 && read < issued)
+        {
+            readOldest();
+            n = cpSpecDecidedDrafts(exactMaxRemaining, inFlightWidth, mSpec.verifySize);
+        }
+        if (n < 0)
+        {
+            while (read < issued)
+            {
+                readOldest();
+            }
+            if (exactMaxRemaining == 0)
+            {
+                break;
+            }
+            n = std::max(0, std::min(maxDraft, exactMaxRemaining - 1));
+        }
+        ELLM_CHECK(
+            issued < static_cast<int32_t>(mSpec.roundReady.size()), "a code predictor frame ran past its rounds");
         int32_t const seqLen = n + 1;
         ++mSpec.rounds;
         mSpec.proposed += static_cast<uint64_t>(n);
-        ELLM_CHECK(mSpec.acceptLength.reshape({activeBatchSize}), "Tensor reshape failed");
-        uploadRowSelectors(activeBatchSize, hostM, n, stream);
+        kernel::cpSpecBeginRound(mSpec.state, mSpec.roundPlanes, n, activeBatchSize, stream);
 
         if (n > 0)
         {
             float const* const draftUniforms = takeUniforms(static_cast<int64_t>(activeBatchSize) * n);
-            applyRowLmHeads(draftHidden, /*hiddenPlane=*/0, /*headPlane=*/1, activeBatchSize * n, stream);
+            applyRowLmHeads(draftHidden, kDraftHiddenPlane, kDraftHeadPlane, activeBatchSize * n, stream);
             ELLM_CHECK(mSpec.draftProbs.reshape({activeBatchSize * n, vocab}), "Tensor reshape failed");
             kernel::cpSpecTopKTopPProbs(mSpec.logitsFp16, mSpec.draftProbs, activeBatchSize * n,
                 static_cast<int32_t>(vocab), sampling.temperature, sampling.topK, sampling.topP, stream);
 
             // Draft slot (b, t) is row b * n + t of both the probability and the uniform buffer,
             // so the whole block samples in one launch.
-            ELLM_CHECK(mSpec.draftTokenIds.reshape({activeBatchSize, n}), "Tensor reshape failed");
-            kernel::cpSpecSampleRows(mSpec.draftProbs, draftUniforms, mSpec.draftTokenIds, activeBatchSize * n,
-                static_cast<int32_t>(vocab), stream);
+            kernel::cpSpecSampleRows(mSpec.draftProbs, draftUniforms, drafts, activeBatchSize * n,
+                static_cast<int32_t>(vocab), stream, /*rowsPerGroup=*/n, /*groupStride=*/mSpec.verifySize);
+        }
+        if (codeOnePending)
+        {
+            CUDA_CHECK(cudaStreamWaitEvent(stream, mSpec.joinEvent, 0));
+            kernel::cpSpecCommitCodeOne(mSpec.state, mFrame.codes.dataPointer<int32_t>(), activeBatchSize, stream);
+            codeOnePending = false;
         }
 
         buildVerifyInput(activeBatchSize, n, stream);
 
         ELLM_CHECK(mSpec.verifyInput.reshape({activeBatchSize * seqLen, cpH}), "Tensor reshape failed");
         ELLM_CHECK(mSpec.verifyHidden.reshape({activeBatchSize * seqLen, cpH}), "Tensor reshape failed");
-        if (!executeVerifyStep(activeBatchSize, seqLen, stream))
+        if (!executeVerifyStep(activeBatchSize, seqLen, exactBaseLengths, stream))
         {
             return false;
         }
 
-        applyRowLmHeads(static_cast<__half const*>(mSpec.verifyHidden.rawPointer()), /*hiddenPlane=*/2, /*headPlane=*/3,
-            activeBatchSize * seqLen, stream);
+        applyRowLmHeads(verifyHidden, kVerifyHiddenPlane, kVerifyHeadPlane, activeBatchSize * seqLen, stream);
         ELLM_CHECK(mSpec.targetProbs.reshape({activeBatchSize * seqLen, vocab}), "Tensor reshape failed");
         kernel::cpSpecTopKTopPProbs(mSpec.logitsFp16, mSpec.targetProbs, activeBatchSize * seqLen,
             static_cast<int32_t>(vocab), sampling.temperature, sampling.topK, sampling.topP, stream);
 
+        rt::Tensor acceptedIds(
+            deviceAccepted, rt::Coords{activeBatchSize, seqLen}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
         if (n == 0)
         {
-            ELLM_CHECK(mSpec.acceptedTokenIds.reshape({activeBatchSize, 1}), "Tensor reshape failed");
             float const* const bonusUniforms = takeUniforms(activeBatchSize);
             ELLM_CHECK(mSpec.targetProbs.reshape({activeBatchSize, vocab}), "Tensor reshape failed");
-            kernel::cpSpecSampleRows(mSpec.targetProbs, bonusUniforms, mSpec.acceptedTokenIds, activeBatchSize,
-                static_cast<int32_t>(vocab), stream);
-            CUDA_CHECK(cudaMemsetAsync(mSpec.acceptLength.rawPointer(), 0, activeBatchSize * sizeof(int32_t), stream));
-            kernel::incrementLengthTensor(mSpec.acceptLength, 1, stream);
+            kernel::cpSpecSampleRows(
+                mSpec.targetProbs, bonusUniforms, acceptedIds, activeBatchSize, static_cast<int32_t>(vocab), stream);
         }
         else
         {
             int32_t const uniformStride = 2 * n + 1;
             float const* const acceptUniforms = takeUniforms(static_cast<int64_t>(activeBatchSize) * uniformStride);
-
-            for (int32_t b = 0; b < activeBatchSize; ++b)
-            {
-                hostProposal[b] = std::max(0, std::min(n, mNumRvqLayers - hostM[b] - 1));
-            }
-            ELLM_CHECK(mSpec.proposalLengths.device.reshape({activeBatchSize}), "Tensor reshape failed");
-            CUDA_CHECK(
-                cudaMemcpyAsync(mSpec.proposalLengths.device.rawPointer(), mSpec.proposalLengths.host.rawPointer(),
-                    activeBatchSize * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
+            rt::Tensor const proposals(roundPlane(kProposalPlane), rt::Coords{activeBatchSize}, rt::DeviceType::kGPU,
+                trt_edgellm::DataType::kINT32);
+            rt::Tensor acceptLength(
+                acceptLengths, rt::Coords{activeBatchSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
 
             ELLM_CHECK(mSpec.targetProbs.reshape({activeBatchSize, seqLen, vocab}), "Tensor reshape failed");
             ELLM_CHECK(mSpec.draftProbs.reshape({activeBatchSize, n, vocab}), "Tensor reshape failed");
-            ELLM_CHECK(mSpec.acceptedTokenIds.reshape({activeBatchSize, seqLen}), "Tensor reshape failed");
-            kernel::cpSpecProbabilisticAccept(mSpec.targetProbs, mSpec.draftProbs, mSpec.draftTokenIds,
-                mSpec.proposalLengths.device, acceptUniforms, mSpec.acceptedTokenIds, mSpec.acceptLength,
-                activeBatchSize, n, n, static_cast<int32_t>(vocab), stream);
+            kernel::cpSpecProbabilisticAccept(mSpec.targetProbs, mSpec.draftProbs, drafts, proposals, acceptUniforms,
+                acceptedIds, acceptLength, activeBatchSize, n, /*draftTokenStride=*/mSpec.verifySize, n,
+                static_cast<int32_t>(vocab), stream);
         }
 
-        CUDA_CHECK(cudaMemcpyAsync(mSpec.hostAcceptLength.rawPointer(), mSpec.acceptLength.rawPointer(),
-            activeBatchSize * sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
-        CUDA_CHECK(cudaMemcpyAsync(mSpec.hostAcceptedTokenIds.rawPointer(), mSpec.acceptedTokenIds.rawPointer(),
-            activeBatchSize * seqLen * sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
-        CUDA_CHECK(cudaStreamSynchronize(stream));
-
-        int32_t* const acceptLens = mSpec.hostAcceptLength.dataPointer<int32_t>();
-        int32_t const* const acceptedCodes = mSpec.hostAcceptedTokenIds.dataPointer<int32_t>();
-        for (int32_t b = 0; b < activeBatchSize; ++b)
-        {
-            int32_t const accepted = acceptLens[b];
-            ELLM_CHECK(accepted >= 0 && accepted <= seqLen, "code predictor spec decode accept length out of range");
-            int32_t const usable = std::min(accepted, mNumRvqLayers - hostM[b]);
-            acceptLens[b] = usable;
-            if (b == 0)
-            {
-                mSpec.codes += static_cast<uint64_t>(usable);
-            }
-            for (int32_t i = 0; i < usable; ++i)
-            {
-                outputCodesPerBatch[static_cast<size_t>(b)].push_back(acceptedCodes[b * seqLen + i]);
-            }
-            // Only the first `usable` verify positions were fed a surviving code; the rest of
-            // the KV suffix the engine wrote is stale and gets overwritten next round.
-            if (usable == 0)
-            {
-                continue;
-            }
-            hostBaseLen[b] += usable;
-            CUDA_CHECK(cudaMemcpyAsync(verifyIdBase + b * mSpec.verifySize,
-                mSpec.acceptedTokenIds.dataPointer<int32_t>() + b * seqLen + (usable - 1), sizeof(int32_t),
-                cudaMemcpyDeviceToDevice, stream));
-            CUDA_CHECK(cudaMemcpyAsync(draftHidden + b * cpH,
-                static_cast<__half const*>(mSpec.verifyHidden.rawPointer()) + (b * seqLen + usable - 1) * cpH,
-                cpH * sizeof(__half), cudaMemcpyDeviceToDevice, stream));
-        }
-        CUDA_CHECK(cudaMemcpyAsync(mSpec.acceptLength.rawPointer(), mSpec.hostAcceptLength.rawPointer(),
-            activeBatchSize * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-        cacheManager.commitSequenceLength(mSpec.acceptLength, stream);
-        storeCodecHiddensForAccepted(mSpec.acceptedTokenIds, activeBatchSize, seqLen, hostM, 1, stream, acceptLens);
-        for (int32_t b = 0; b < activeBatchSize; ++b)
-        {
-            hostM[b] += acceptLens[b];
-        }
+        kernel::cpSpecCommitRound(mSpec.state, acceptLengths, deviceAccepted, verifyHidden, n, activeBatchSize, stream);
+        CUDA_CHECK(cudaMemcpyAsync(roundState(issued), mSpec.stateBlock.rawPointer(),
+            static_cast<size_t>(mSpec.stateBlock.getMemoryCapacity()), cudaMemcpyDeviceToHost, stream));
+        CUDA_CHECK(cudaEventRecord(mSpec.roundReady[static_cast<size_t>(issued)], stream));
+        mSpec.roundWidths[static_cast<size_t>(issued)] = seqLen;
+        mSpec.roundDrafts[static_cast<size_t>(issued)] = n;
+        inFlightWidth += seqLen;
+        ++issued;
     }
-    // Speculation needs two RVQ layers, so at least one round ran, and its wait covered the
-    // prefill's copy of code_1.
-    int32_t const* const codeOne = mFrame.hostSelectedCodeIds.dataPointer<int32_t>();
+
+    // Row 0 commits all but code_1 over the frame, as every row does.
+    mSpec.codes += static_cast<uint64_t>(mNumRvqLayers - 1);
+    int32_t const* const frameCodes = lastState + 1 + 2 * mMaxBatch;
     for (int32_t b = 0; b < activeBatchSize; ++b)
     {
         auto& row = outputCodesPerBatch[static_cast<size_t>(b)];
-        row.insert(row.begin() + 1, codeOne[b]);
+        auto const* const codes = frameCodes + static_cast<int64_t>(b) * mNumRvqLayers;
+        row.insert(row.end(), codes, codes + mNumRvqLayers);
     }
     return true;
 }
@@ -773,14 +776,27 @@ void CodePredictor::allocateWorkspaces()
 
     // Everything is claimed at maxBatch; a frame reshapes down to its active batch size, which
     // is what lets the framework primitives stay batch-size agnostic without reallocating.
-    mStepQueryLengths.assign(static_cast<size_t>(maxBS), 1);
-    mStepPastLengths.assign(static_cast<size_t>(maxBS), 0);
-
     mFrame.logits = rt::Tensor({maxBS, mCodebookSize}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "cpLogits");
+    mFrame.codes = rt::Tensor({mNumRvqLayers, maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpCodes");
+    CUDA_CHECK(cudaMemsetAsync(mFrame.codes.rawPointer(), 0, mFrame.codes.getMemoryCapacity(), mStream));
+    mFrame.hostCodes
+        = rt::Tensor({mNumRvqLayers, maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostCodes");
     mFrame.lmHeadIdx = rt::Tensor({1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpLmHeadIdx");
     mFrame.prefillInput = rt::Tensor(
         {maxBS, kCpPrefillSeqLen, cpH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpPrefillInput");
-    mFrame.codecIds = rt::Tensor({maxBS, 1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpCodecIds");
+    int64_t const descBytes = maxBS * kCpPrefillSeqLen * static_cast<int64_t>(sizeof(kernel::PrefillRowDesc));
+    mFrame.prefillRowDescs
+        = rt::Tensor({descBytes}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT8, "cpPrefillRowDescs");
+    mFrame.hostPrefillRowDescs
+        = rt::Tensor({descBytes}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT8, "cpHostPrefillRowDescs");
+    mFrame.zeroTalkerRow = rt::Tensor({talkerH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpZeroTalkerRow");
+    CUDA_CHECK(
+        cudaMemsetAsync(mFrame.zeroTalkerRow.rawPointer(), 0, mFrame.zeroTalkerRow.getMemoryCapacity(), mStream));
+    if (mWeights.useSmallToMtpProjection)
+    {
+        mFrame.prefillTalkerRows = rt::Tensor({maxBS * kCpPrefillSeqLen, talkerH}, rt::DeviceType::kGPU,
+            trt_edgellm::DataType::kHALF, "cpPrefillTalkerRows");
+    }
     mFrame.codecEmbed = rt::Tensor({maxBS, 1, cpH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpCodecEmbed");
     mFrame.rawCodecEmbed
         = rt::Tensor({maxBS, 1, talkerH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpRawCodecEmbed");
@@ -788,14 +804,6 @@ void CodePredictor::allocateWorkspaces()
         = rt::Tensor({maxBS, cpH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpProjectedHidden");
     mFrame.hiddenStates = rt::Tensor(
         {maxBS, mNumCodesPerFrame, cpH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF, "cpHiddenStates");
-    mFrame.selectedIndices
-        = rt::Tensor({maxBS, 1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpSelectedIndices");
-    mFrame.hostSelectedCodeIds
-        = rt::Tensor({maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostSelectedCodeIds");
-    mFrame.hostGenCodes = rt::Tensor(
-        {mNumRvqLayers - 1, maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostGenCodeBuf");
-    mFrame.hostReuseKVCacheLengths
-        = rt::Tensor({maxBS}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32, "cpHostReuseKVCacheLengths");
 
     // Sized for the widest sampler shape a request can ask for: the top-k path grows with topK
     // and the top-p path with the vocabulary, and neither is known until the frame runs.
@@ -807,6 +815,115 @@ void CodePredictor::allocateWorkspaces()
             trt_edgellm::getTopKtopPSamplingWorkspaceSize(mMaxBatch, mCodebookSize, topKParams)));
     mFrame.samplingWorkspace
         = rt::Tensor({workspaceBytes}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT8, "cpSamplingWorkspace");
+}
+
+void CodePredictor::writeStepMetadata()
+{
+    int32_t const maxBS = mMaxBatch;
+    int32_t const tokens = maxBS * kCpPrefillSeqLen;
+    std::vector<int32_t> positions(static_cast<size_t>(tokens));
+    std::vector<int32_t> queryStarts(static_cast<size_t>(maxBS) + 1);
+    std::vector<int32_t> stateIndices(static_cast<size_t>(maxBS));
+    std::vector<int64_t> logitsRows(static_cast<size_t>(maxBS));
+    std::vector<int64_t> decodeLogitsRows(static_cast<size_t>(maxBS));
+    for (int32_t b = 0; b < maxBS; ++b)
+    {
+        for (int32_t t = 0; t < kCpPrefillSeqLen; ++t)
+        {
+            positions[static_cast<size_t>(b * kCpPrefillSeqLen + t)] = t;
+        }
+        queryStarts[static_cast<size_t>(b)] = b * kCpPrefillSeqLen;
+        stateIndices[static_cast<size_t>(b)] = b;
+        logitsRows[static_cast<size_t>(b)] = b * kCpPrefillSeqLen + kCpPrefillSeqLen - 1;
+        decodeLogitsRows[static_cast<size_t>(b)] = b;
+    }
+    queryStarts[static_cast<size_t>(maxBS)] = tokens;
+    std::vector<int32_t> const queryLengths(static_cast<size_t>(maxBS), kCpPrefillSeqLen);
+    std::vector<int32_t> const pastLengths(static_cast<size_t>(maxBS), 0);
+    std::vector<int32_t> const attentionLengths(static_cast<size_t>(maxBS), kCpPrefillSeqLen);
+    // A decode step is one token per row, so its query offsets are the state indices with one more row's end.
+    std::vector<int32_t> decodeQueryStarts(stateIndices);
+    decodeQueryStarts.push_back(maxBS);
+    std::vector<int32_t> const decodeQueryLengths(static_cast<size_t>(maxBS), 1);
+
+    auto upload = [this](rt::Tensor& tensor, auto const& values, trt_edgellm::DataType type, char const* name) {
+        tensor = rt::Tensor({static_cast<int64_t>(values.size())}, rt::DeviceType::kGPU, type, name);
+        CUDA_CHECK(cudaMemcpyAsync(
+            tensor.rawPointer(), values.data(), values.size() * sizeof(values[0]), cudaMemcpyHostToDevice, mStream));
+    };
+    upload(mPrefillMetadata.positions, positions, trt_edgellm::DataType::kINT32, "cpPrefillPositions");
+    upload(mPrefillMetadata.queryStartOffsets, queryStarts, trt_edgellm::DataType::kINT32, "cpPrefillQueryStarts");
+    upload(mPrefillMetadata.queryLengths, queryLengths, trt_edgellm::DataType::kINT32, "cpPrefillQueryLengths");
+    upload(mPrefillMetadata.pastLengths, pastLengths, trt_edgellm::DataType::kINT32, "cpPrefillPastLengths");
+    upload(mPrefillMetadata.attentionSequenceLengths, attentionLengths, trt_edgellm::DataType::kINT32,
+        "cpPrefillAttentionLengths");
+    upload(mPrefillMetadata.logitsIndices, logitsRows, trt_edgellm::DataType::kINT64, "cpPrefillLogitsIndices");
+    upload(mStateIndices, stateIndices, trt_edgellm::DataType::kINT32, "cpStateIndices");
+    upload(mDecodeMetadata.queryStartOffsets, decodeQueryStarts, trt_edgellm::DataType::kINT32, "cpDecodeQueryStarts");
+    upload(mDecodeMetadata.queryLengths, decodeQueryLengths, trt_edgellm::DataType::kINT32, "cpDecodeQueryLengths");
+    upload(mDecodeMetadata.logitsIndices, decodeLogitsRows, trt_edgellm::DataType::kINT64, "cpDecodeLogitsIndices");
+    mDecodeMetadata.positions
+        = rt::Tensor({maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpDecodePositions");
+    mDecodeMetadata.pastLengths
+        = rt::Tensor({maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpDecodePastLengths");
+    mDecodeMetadata.attentionSequenceLengths
+        = rt::Tensor({maxBS}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32, "cpDecodeAttentionLengths");
+    mDecodeMetadata.ropeCosSin = rt::Tensor(
+        {maxBS, mEngineConfig.rotaryDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "cpDecodeRope");
+
+    // Code predictor positions are text positions: an MRoPE engine reads the text-only table PipelineIO fills at
+    // creation, whose resident rows are all the same.
+    mRopeTable = mEngineConfig.ropeConfig.type == rt::RopeType::kMRope
+        ? mPipelineIO->mropeCosSin.dataPointer<float>()
+        : mResources->ropePool
+              .getOrCreate(mEngineConfig.ropeConfig, mEngineConfig.rotaryDim, mEngineConfig.maxKVCacheCapacity, mStream)
+              .dataPointer<float>();
+    mPrefillMetadata.ropeCosSin = rt::Tensor(
+        {tokens, mEngineConfig.rotaryDim}, rt::DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "cpPrefillRope");
+    kernel::launchGatherTokenAlignedRope(mRopeTable, mPrefillMetadata.ropeCosSin.dataPointer<float>(),
+        mPrefillMetadata.positions.dataPointer<int32_t>(), mPrefillMetadata.queryStartOffsets.dataPointer<int32_t>(),
+        mPrefillMetadata.queryLengths.dataPointer<int32_t>(), /*stateIndices=*/nullptr, tokens, maxBS,
+        /*sourceRows=*/1, mEngineConfig.maxKVCacheCapacity, mEngineConfig.rotaryDim, mStream);
+    mKVPageTable = rt::Tensor({maxBS, 2, mPipelineIO->raggedKVPageTable.getShape()[2]}, rt::DeviceType::kGPU,
+        trt_edgellm::DataType::kINT32, "cpKVPageTable");
+    mResources->kvPageTables[0]->gatherRows(mKVPageTable, mStateIndices, maxBS, mStream);
+    CUDA_CHECK(cudaStreamSynchronize(mStream));
+    mProfilePastLengths.reserve(static_cast<size_t>(maxBS));
+
+    mPrefillTensorMap = mTensorMap;
+    bindStepMetadata(mPrefillTensorMap, mPrefillMetadata);
+    mPrefillTensorMap.set(binding_names::kInputsEmbeds, mFrame.prefillInput);
+    mPrefillTensorMap.set(binding_names::kLogits, mFrame.logits);
+    mPrefillTensorMap.set(binding_names::kOutputHiddenStates, mFrame.hiddenStates);
+    mPrefillTensorMap.set(binding_names::kLmHeads, mWeights.lmHeads);
+    mPrefillTensorMap.set(binding_names::kLmHeadIdx, mFrame.lmHeadIdx);
+
+    mDecodeTensorMap = mTensorMap;
+    bindStepMetadata(mDecodeTensorMap, mDecodeMetadata);
+    mDecodeTensorMap.set(binding_names::kInputsEmbeds, mFrame.codecEmbed);
+    mDecodeTensorMap.set(binding_names::kLogits, mFrame.logits);
+    mDecodeTensorMap.set(binding_names::kOutputHiddenStates, mFrame.hiddenStates);
+    mDecodeTensorMap.set(binding_names::kLmHeads, mWeights.lmHeads);
+    mDecodeTensorMap.set(binding_names::kLmHeadIdx, mFrame.lmHeadIdx);
+}
+
+void CodePredictor::bindStepMetadata(TensorMap& map, StepMetadata& metadata)
+{
+    map.set(binding_names::kPositions, metadata.positions);
+    map.set(binding_names::kQueryStartOffsets, metadata.queryStartOffsets);
+    map.set(binding_names::kQueryLengths, metadata.queryLengths);
+    map.set(binding_names::kValidTreeCounts, metadata.queryLengths);
+    map.set(binding_names::kPastLengths, metadata.pastLengths);
+    map.set(binding_names::kAttentionSequenceLengths, metadata.attentionSequenceLengths);
+    map.set(binding_names::kStateIndices, mStateIndices);
+    map.set(binding_names::kLogitsIndices, metadata.logitsIndices);
+    map.set(binding_names::kRopeCosSin, metadata.ropeCosSin);
+    map.set(binding_names::kKVPageTable, mKVPageTable);
+    // A full-cache SWA binding aliases the dense table, as PipelineIO binds it.
+    if (map.contains(binding_names::kSwaKVPageTable))
+    {
+        map.set(binding_names::kSwaKVPageTable, mKVPageTable);
+    }
 }
 
 void CodePredictor::bind(Binding binding)
@@ -822,9 +939,14 @@ void CodePredictor::bind(Binding binding)
     ELLM_CHECK(binding.maxBatchSize >= 1 && binding.maxBatchSize <= mMaxBatch,
         "the talker asks the code predictor for batch " + std::to_string(binding.maxBatchSize) + ", outside 1.."
             + std::to_string(mMaxBatch));
+    // The prefill reads its code_0 row in place, eight halves at a time.
     ELLM_CHECK(binding.codeZeroEmbedTable != nullptr && binding.codeZeroEmbedTable->getShape().getNumDims() == 2
-            && binding.codeZeroEmbedTable->getShape()[1] == mTalkerHiddenSize,
-        "the talker bound no [codecVocabSize, " + std::to_string(mTalkerHiddenSize) + "] code_0 embedding table");
+            && binding.codeZeroEmbedTable->getShape()[1] == mTalkerHiddenSize
+            && binding.codeZeroEmbedTable->getDataType() == trt_edgellm::DataType::kHALF,
+        "the talker bound no FP16 [codecVocabSize, " + std::to_string(mTalkerHiddenSize) + "] code_0 embedding table");
+    ELLM_CHECK(mTalkerHiddenSize % 8 == 0 && mHiddenSize % 8 == 0,
+        "the code predictor assembles prefill rows eight halves at a time, so both hidden sizes must be multiples of "
+        "8");
     int64_t const codecHiddenBytes = static_cast<int64_t>(binding.maxBatchSize) * mNumCodesPerFrame * mTalkerHiddenSize
         * static_cast<int64_t>(sizeof(__half));
     ELLM_CHECK(binding.codecHiddens != nullptr && binding.codecHiddens->getMemoryCapacity() >= codecHiddenBytes,
@@ -833,6 +955,7 @@ void CodePredictor::bind(Binding binding)
             + "] FP16 window the code predictor writes into");
 
     mBinding = binding;
+    mSpec.state.codecHiddens = static_cast<__half*>(binding.codecHiddens->rawPointer());
     mBound = true;
 }
 
@@ -859,14 +982,6 @@ rt::Tensor const& CodePredictor::codecEmbedTable(int32_t layer) const
     return mWeights.codecEmbeddingTables[static_cast<size_t>(layer)];
 }
 
-void CodePredictor::resetKvCache(int32_t batchSize, cudaStream_t stream)
-{
-    auto& cacheManager = *mResources->cacheManagers[0];
-    ELLM_CHECK(mFrame.hostReuseKVCacheLengths.reshape({batchSize}), "Tensor reshape failed");
-    std::fill_n(mFrame.hostReuseKVCacheLengths.dataPointer<int32_t>(), batchSize, 0);
-    cacheManager.resetForNewSequences(mFrame.hostReuseKVCacheLengths, stream);
-}
-
 void CodePredictor::projectToCp(rt::Tensor const& source, rt::Tensor& output, int32_t batchSize, cudaStream_t stream)
 {
     ELLM_CHECK(mWeights.useSmallToMtpProjection, "the code predictor artifacts carry no small_to_mtp projection");
@@ -874,45 +989,32 @@ void CodePredictor::projectToCp(rt::Tensor const& source, rt::Tensor& output, in
     kernel::invokeLinearLayer(source, mWeights.smallToMtpWeight, mWeights.smallToMtpBias, output, stream);
 }
 
-bool CodePredictor::executePrefillStep(
-    rt::Tensor const& inputsEmbeds, rt::Tensor& outputLogits, rt::Tensor& outputHiddenStates, cudaStream_t stream)
+bool CodePredictor::bindPrefillStep(int32_t batchSize, cudaStream_t stream)
 {
-    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::CodePredictor::prefill", nvtx_colors::ORANGE);
-
-    auto const inputShape = inputsEmbeds.getShape();
-    ELLM_CHECK(inputShape.getNumDims() == 3, "code predictor prefill needs a 3D [batch, seqLen, hidden] input");
-    int64_t const batchSize = inputShape[0];
-    int64_t const seqLen = inputShape[1];
-    ELLM_CHECK(batchSize <= mMaxBatch, "code predictor prefill batch exceeds max batch");
-
-    auto& cacheManager = *mResources->cacheManagers[0];
-
-    ELLM_CHECK(mPipelineIO->hostContextLengths.reshape({batchSize}), "Tensor reshape failed");
-    std::fill_n(mPipelineIO->hostContextLengths.dataPointer<int32_t>(), batchSize, static_cast<int32_t>(seqLen));
+    ELLM_CHECK(batchSize >= 1 && batchSize <= mMaxBatch, "code predictor prefill batch outside 1..max batch");
+    ELLM_CHECK(mFrame.prefillInput.reshape({batchSize, kCpPrefillSeqLen, mHiddenSize}), "Tensor reshape failed");
+    ELLM_CHECK(mFrame.hiddenStates.reshape({batchSize, kCpPrefillSeqLen, mHiddenSize}), "Tensor reshape failed");
 
     CUDA_CHECK(cudaMemsetAsync(mFrame.lmHeadIdx.rawPointer(), 0, sizeof(int32_t), stream));
 
-    mTensorMap.set(binding_names::kInputsEmbeds, const_cast<rt::Tensor&>(inputsEmbeds));
-    mTensorMap.set(binding_names::kLogits, outputLogits);
-    mTensorMap.set(binding_names::kOutputHiddenStates, outputHiddenStates);
-    mTensorMap.set(binding_names::kLmHeads, mWeights.lmHeads);
-    mTensorMap.set(binding_names::kLmHeadIdx, mFrame.lmHeadIdx);
-
-    mStepPreparer->prepare(
-        rt::InferencePhase::kPrefill, static_cast<int32_t>(batchSize), cacheManager, *mPipelineIO, stream);
-
-    // One code-predictor sequence per frame with its cache reset, so this is always a cold context.
-    auto const phase = rt::ExecutionPhase::kContextPrefill;
-    mPastLen = 0;
-    std::fill_n(mStepQueryLengths.begin(), batchSize, static_cast<int32_t>(seqLen));
-    std::fill_n(mStepPastLengths.begin(), batchSize, 0);
-    prepareRaggedStep(mRagged, *mPipelineIO, *mResources, mEngineConfig, mStepQueryLengths, mStepPastLengths,
-        static_cast<int32_t>(batchSize), static_cast<int32_t>(seqLen), phase, stream);
-    auto const prefillDims = mEngineConfig.prefillDims(batchSize, seqLen, phase);
+    // One code-predictor sequence per frame, so this is always a cold context, bound from metadata written once.
+    mProfilePastLengths.assign(static_cast<size_t>(batchSize), 0);
+    gTimer.setPastLengths(mProfilePastLengths);
     mSpec.verifyBoundSeqLen = -1;
-    if (!mExec->prepare(/*prefillProfile=*/0, prefillDims, mTensorMap, stream))
+    auto const dims = mEngineConfig.prefillDims(batchSize, kCpPrefillSeqLen, rt::ExecutionPhase::kContextPrefill);
+    if (!mExec->prepare(/*prefillProfile=*/0, dims, mPrefillTensorMap, stream))
     {
         LOG_ERROR("Code predictor prefill prepare failed");
+        return false;
+    }
+    return true;
+}
+
+bool CodePredictor::executePrefillStep(int32_t batchSize, cudaStream_t stream)
+{
+    NVTX_SCOPED_RANGE(nvtx_range, "TalkerRunner::CodePredictor::prefill", nvtx_colors::ORANGE);
+    if (!bindPrefillStep(batchSize, stream))
+    {
         return false;
     }
     if (!mExec->execute(stream))
@@ -920,9 +1022,16 @@ bool CodePredictor::executePrefillStep(
         LOG_ERROR("Code predictor prefill execute failed");
         return false;
     }
-    cacheManager.commitSequenceLength(mPipelineIO->contextLengths, stream);
-    mPastLen = static_cast<int32_t>(seqLen);
     return true;
+}
+
+void CodePredictor::sampleCodeOne(
+    int32_t batchSize, int32_t frameIdx, SamplingParams const& sampling, cudaStream_t stream)
+{
+    rt::Tensor codeOne(
+        mFrame.codes.rawPointer(), rt::Coords{batchSize, 1}, rt::DeviceType::kGPU, trt_edgellm::DataType::kINT32);
+    trt_edgellm::topKtopPSamplingFromLogits(mFrame.logits, codeOne, sampling, mFrame.samplingWorkspace, stream,
+        kCpSamplingSeed, cpSamplingOffset(frameIdx, /*codeIdx=*/1, mNumRvqLayers));
 }
 
 bool CodePredictor::prepareDecodeBindings(int32_t activeBatchSize, cudaStream_t stream)
@@ -931,15 +1040,9 @@ bool CodePredictor::prepareDecodeBindings(int32_t activeBatchSize, cudaStream_t 
     ELLM_CHECK(mFrame.codecEmbed.reshape({activeBatchSize, 1, cpH}), "Tensor reshape failed");
     ELLM_CHECK(mFrame.hiddenStates.reshape({activeBatchSize, 1, cpH}), "Tensor reshape failed");
 
-    mTensorMap.set(binding_names::kInputsEmbeds, mFrame.codecEmbed);
-    mTensorMap.set(binding_names::kLogits, mFrame.logits);
-    mTensorMap.set(binding_names::kOutputHiddenStates, mFrame.hiddenStates);
-    mTensorMap.set(binding_names::kLmHeads, mWeights.lmHeads);
-    mTensorMap.set(binding_names::kLmHeadIdx, mFrame.lmHeadIdx);
-
     auto const decodeDims = mEngineConfig.decodeDims(activeBatchSize);
     mSpec.verifyBoundSeqLen = -1;
-    if (!mExec->prepare(/*decodeProfile=*/1, decodeDims, mTensorMap, stream))
+    if (!mExec->prepare(/*decodeProfile=*/1, decodeDims, mDecodeTensorMap, stream))
     {
         LOG_ERROR("Code predictor decode prepare failed (bs=%d)", activeBatchSize);
         return false;
@@ -954,7 +1057,7 @@ bool CodePredictor::runFrame(
 
     ELLM_CHECK(mBound, "code predictor runFrame() before bind()");
     ELLM_CHECK(
-        plan.codeZero != nullptr && plan.talkerLastHidden != nullptr && plan.sampling != nullptr && plan.frameIdx >= 0,
+        plan.codeZero != nullptr && plan.talkerLastRows != nullptr && plan.sampling != nullptr && plan.frameIdx >= 0,
         "code predictor frame plan is incomplete");
 
     int32_t const activeBatchSize = plan.activeBatchSize;
@@ -968,6 +1071,8 @@ bool CodePredictor::runFrame(
         "code predictor frame needs a host INT32 code_0 for each of its " + std::to_string(activeBatchSize)
             + " batches");
     int32_t const* const codeZero = plan.codeZero->dataPointer<int32_t>();
+    SamplingParams const sampling(
+        activeBatchSize, mCodebookSize, plan.sampling->temperature, plan.sampling->topK, plan.sampling->topP);
 
     // code_0 comes from the talker; codes 1..numRvqLayers are produced below. Rows keep their
     // capacity across frames, so the frame loop stays free of allocation.
@@ -981,58 +1086,69 @@ bool CodePredictor::runFrame(
         row.push_back(codeZero[b]);
     }
 
-    ELLM_CHECK(mFrame.codecIds.reshape({activeBatchSize, 1}), "Tensor reshape failed");
-    CUDA_CHECK(cudaMemcpyAsync(
-        mFrame.codecIds.rawPointer(), codeZero, activeBatchSize * sizeof(int32_t), cudaMemcpyHostToDevice, stream));
-    ELLM_CHECK(mFrame.rawCodecEmbed.reshape({activeBatchSize, 1, talkerH}), "Tensor reshape failed");
-    kernel::embeddingLookup(mFrame.codecIds, *mBinding.codeZeroEmbedTable, std::nullopt, mFrame.rawCodecEmbed, stream);
+    // Prefill row 0 is the talker's last hidden row and row 1 the code_0 embedding, both read in place by one launch;
+    // an out-of-range code_0 reads the zero row, as the embedding lookup gives. A projection reads the rows at the
+    // talker width, talker rows first, and moves them into CP space afterwards.
+    auto* const descs = static_cast<kernel::PrefillRowDesc*>(mFrame.hostPrefillRowDescs.rawPointer());
+    auto const* const codeZeroTable = static_cast<__half const*>(mBinding.codeZeroEmbedTable->rawPointer());
+    int64_t const codecVocab = mBinding.codeZeroEmbedTable->getShape()[0];
+    for (int32_t b = 0; b < activeBatchSize; ++b)
+    {
+        int32_t const code = codeZero[b];
+        __half const* const codeRow = code >= 0 && code < codecVocab
+            ? codeZeroTable + code * talkerH
+            : static_cast<__half const*>(mFrame.zeroTalkerRow.rawPointer());
+        int32_t const talkerSlot = mWeights.useSmallToMtpProjection ? b : kCpPrefillSeqLen * b;
+        int32_t const codeSlot = mWeights.useSmallToMtpProjection ? activeBatchSize + b : kCpPrefillSeqLen * b + 1;
+        descs[talkerSlot] = kernel::PrefillRowDesc{plan.talkerLastRows[b], nullptr};
+        descs[codeSlot] = kernel::PrefillRowDesc{codeRow, nullptr};
+    }
+    int32_t const prefillRows = kCpPrefillSeqLen * activeBatchSize;
+    CUDA_CHECK(cudaMemcpyAsync(mFrame.prefillRowDescs.rawPointer(), descs, prefillRows * sizeof(kernel::PrefillRowDesc),
+        cudaMemcpyHostToDevice, stream));
+    auto const* const deviceDescs = static_cast<kernel::PrefillRowDesc const*>(mFrame.prefillRowDescs.rawPointer());
 
-    // Prefill row 0 is the talker's hidden state, row 1 the code_0 embedding, both in CP space.
-    ELLM_CHECK(mFrame.prefillInput.reshape({activeBatchSize, kCpPrefillSeqLen, cpH}), "Tensor reshape failed");
     {
         TIME_STAGE(metrics::StageNames::kCODEPREDICTOR_PREFILL, stream);
 
-        rt::Tensor talkerHidden2D(const_cast<__half*>(static_cast<__half const*>(plan.talkerLastHidden->rawPointer())),
-            rt::Coords{activeBatchSize, talkerH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
-        rt::Tensor rawCodec2D(mFrame.rawCodecEmbed.rawPointer(), rt::Coords{activeBatchSize, talkerH},
-            rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
-
-        void const* talkerCp = talkerHidden2D.rawPointer();
-        void const* codecCp = rawCodec2D.rawPointer();
         if (mWeights.useSmallToMtpProjection)
         {
+            kernel::invokePrefillRowAssemble(
+                deviceDescs, prefillRows, static_cast<int32_t>(talkerH), mFrame.prefillTalkerRows, stream);
+            auto* const talkerRows = static_cast<__half*>(mFrame.prefillTalkerRows.rawPointer());
+            rt::Tensor talkerHidden2D(
+                talkerRows, rt::Coords{activeBatchSize, talkerH}, rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+            rt::Tensor rawCodec2D(talkerRows + activeBatchSize * talkerH, rt::Coords{activeBatchSize, talkerH},
+                rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
             projectToCp(talkerHidden2D, mFrame.projectedHidden, activeBatchSize, stream);
             projectToCp(rawCodec2D, mFrame.codecEmbed, activeBatchSize, stream);
-            talkerCp = mFrame.projectedHidden.rawPointer();
-            codecCp = mFrame.codecEmbed.rawPointer();
+
+            // Both are packed [B, cpH]; each lands in every row's own prefill position.
+            size_t const rowBytes = static_cast<size_t>(cpH) * sizeof(__half);
+            size_t const prefillPitch = static_cast<size_t>(kCpPrefillSeqLen) * rowBytes;
+            auto* const prefillBase = static_cast<__half*>(mFrame.prefillInput.rawPointer());
+            CUDA_CHECK(cudaMemcpy2DAsync(prefillBase, prefillPitch, mFrame.projectedHidden.rawPointer(), rowBytes,
+                rowBytes, static_cast<size_t>(activeBatchSize), cudaMemcpyDeviceToDevice, stream));
+            CUDA_CHECK(cudaMemcpy2DAsync(prefillBase + cpH, prefillPitch, mFrame.codecEmbed.rawPointer(), rowBytes,
+                rowBytes, static_cast<size_t>(activeBatchSize), cudaMemcpyDeviceToDevice, stream));
+        }
+        else
+        {
+            kernel::invokePrefillRowAssemble(
+                deviceDescs, prefillRows, static_cast<int32_t>(cpH), mFrame.prefillInput, stream);
         }
 
-        // Both are packed [B, cpH]; each lands in every row's own prefill position.
-        size_t const rowBytes = static_cast<size_t>(cpH) * sizeof(__half);
-        size_t const prefillPitch = static_cast<size_t>(kCpPrefillSeqLen) * rowBytes;
-        auto* const prefillBase = static_cast<__half*>(mFrame.prefillInput.rawPointer());
-        CUDA_CHECK(cudaMemcpy2DAsync(prefillBase, prefillPitch, talkerCp, rowBytes, rowBytes,
-            static_cast<size_t>(activeBatchSize), cudaMemcpyDeviceToDevice, stream));
-        CUDA_CHECK(cudaMemcpy2DAsync(prefillBase + cpH, prefillPitch, codecCp, rowBytes, rowBytes,
-            static_cast<size_t>(activeBatchSize), cudaMemcpyDeviceToDevice, stream));
-
-        ELLM_CHECK(mFrame.hiddenStates.reshape({activeBatchSize, kCpPrefillSeqLen, cpH}), "Tensor reshape failed");
-        if (!executePrefillStep(mFrame.prefillInput, mFrame.logits, mFrame.hiddenStates, stream))
+        if (!executePrefillStep(activeBatchSize, stream))
         {
             return false;
         }
 
         ELLM_CHECK(mFrame.logits.reshape({activeBatchSize, mCodebookSize}), "Tensor reshape failed");
-        ELLM_CHECK(mFrame.selectedIndices.reshape({activeBatchSize, 1}), "Tensor reshape failed");
-        SamplingParams const perCallParams(
-            activeBatchSize, mCodebookSize, plan.sampling->temperature, plan.sampling->topK, plan.sampling->topP);
-        trt_edgellm::topKtopPSamplingFromLogits(mFrame.logits, mFrame.selectedIndices, perCallParams,
-            mFrame.samplingWorkspace, stream, kCpSamplingSeed,
-            cpSamplingOffset(plan.frameIdx, /*codeIdx=*/1, mNumRvqLayers));
-        // Read on the host after the frame's next wait; the device keeps code_1 in mFrame.selectedIndices.
-        ELLM_CHECK(mFrame.hostSelectedCodeIds.reshape({activeBatchSize}), "Tensor reshape failed");
-        CUDA_CHECK(cudaMemcpyAsync(mFrame.hostSelectedCodeIds.rawPointer(), mFrame.selectedIndices.rawPointer(),
-            activeBatchSize * sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
+        // Speculative rounds sample code_1 themselves, alongside their first drafts.
+        if (mSpec.verifySize == 0)
+        {
+            sampleCodeOne(activeBatchSize, plan.frameIdx, sampling, stream);
+        }
     }
 
     // The talker's residual reads codecHiddens[b]: positions 0 and numRvqLayers are its own
@@ -1045,92 +1161,46 @@ bool CodePredictor::runFrame(
         return runSpecDecodeFrame(plan, activeBatchSize, outputCodesPerBatch, stream);
     }
 
-    // Each step reads the previous sample straight from mFrame.selectedIndices and copies it into row
-    // step - 2 of the pinned buffer. The predictor has no EOS, so one sync after the loop drains
-    // the frame. Entry: mFrame.selectedIndices holds code_1 from the prefill above.
-    int32_t* const hostGenBuf = mFrame.hostGenCodes.dataPointer<int32_t>();
-    int64_t const hostGenBufStride = mMaxBatch;
-    int32_t const numGenSteps = mNumRvqLayers - 1;
+    // Every step embeds the code the step before it sampled, straight from mFrame.codes. The predictor has no EOS, so
+    // one readback after the last step drains the frame.
+    auto* const codes = mFrame.codes.dataPointer<int32_t>();
     {
         TIME_STAGE(metrics::StageNames::kCODEPREDICTOR_GENERATION, stream);
         if (!prepareDecodeBindings(activeBatchSize, stream))
         {
             return false;
         }
-        auto& cacheManager = *mResources->cacheManagers[0];
+        auto* const codecHiddens = static_cast<__half*>(mBinding.codecHiddens->rawPointer());
         for (int32_t step = 2; step <= mNumRvqLayers; ++step)
         {
-            int32_t const embedIdx = step - 2; // step=2 reads codec_embedding[0]
-            int32_t const savePos = step - 1;  // 1..numRvqLayers-1
-
-            kernel::incrementLengthTensor(mFrame.lmHeadIdx, 1, stream);
-
-            ELLM_CHECK(mFrame.selectedIndices.reshape({activeBatchSize, 1}), "Tensor reshape failed");
-            ELLM_CHECK(mFrame.codecEmbed.reshape({activeBatchSize, 1, cpH}), "Tensor reshape failed");
-            auto const& embedTable = mWeights.codecEmbeddingTables[static_cast<size_t>(embedIdx)];
-            // Without a projection talkerH == cpH, so the lookup can land in the engine input
-            // itself. The residual still needs the raw embedding, and in that branch the engine
-            // input IS the raw embedding -- it is read, never written, by the decode graph.
-            void const* rawEmbed = mFrame.codecEmbed.rawPointer();
-            if (mWeights.useSmallToMtpProjection)
-            {
-                ELLM_CHECK(mFrame.rawCodecEmbed.reshape({activeBatchSize, 1, talkerH}), "Tensor reshape failed");
-                kernel::embeddingLookup(mFrame.selectedIndices, embedTable, std::nullopt, mFrame.rawCodecEmbed, stream);
-                rawEmbed = mFrame.rawCodecEmbed.rawPointer();
-            }
-            else
-            {
-                kernel::embeddingLookup(mFrame.selectedIndices, embedTable, std::nullopt, mFrame.codecEmbed, stream);
-            }
-
-            size_t const talkerRowBytes = static_cast<size_t>(talkerH) * sizeof(__half);
-            CUDA_CHECK(cudaMemcpy2DAsync(
-                static_cast<__half*>(mBinding.codecHiddens->rawPointer()) + static_cast<int64_t>(savePos) * talkerH,
-                static_cast<size_t>(mNumCodesPerFrame) * talkerRowBytes, rawEmbed, talkerRowBytes, talkerRowBytes,
-                static_cast<size_t>(activeBatchSize), cudaMemcpyDeviceToDevice, stream));
-
-            if (mWeights.useSmallToMtpProjection)
-            {
-                rt::Tensor rawCodec2D(mFrame.rawCodecEmbed.rawPointer(), rt::Coords{activeBatchSize, talkerH},
-                    rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
-                projectToCp(rawCodec2D, mFrame.codecEmbed, activeBatchSize, stream);
-            }
-
-            std::fill_n(mStepQueryLengths.begin(), activeBatchSize, 1);
-            std::fill_n(mStepPastLengths.begin(), activeBatchSize, mPastLen);
-            prepareRaggedStep(mRagged, *mPipelineIO, *mResources, mEngineConfig, mStepQueryLengths, mStepPastLengths,
-                activeBatchSize, /*queryWidth=*/1, rt::ExecutionPhase::kAutoregressiveDecode, stream);
+            // Step s embeds code_{s-1} through codec table s - 2 and saves it as codec-hidden row s - 1. It sits at
+            // position s, after the two prefill rows and the steps before it, and is scored through lm_head s - 1.
+            writeDecodeStep(codes + (step - 2) * mMaxBatch, activeBatchSize, /*table=*/step - 2, /*position=*/step,
+                /*lmHeadIndex=*/step - 1, codecHiddens + static_cast<int64_t>(step - 1) * talkerH, stream);
+            mProfilePastLengths.assign(static_cast<size_t>(activeBatchSize), step);
+            gTimer.setPastLengths(mProfilePastLengths);
             if (!mExec->execute(stream))
             {
                 LOG_ERROR("Code predictor decode execute failed (step=%d)", step);
                 return false;
             }
-            cacheManager.commitSequenceLength(/*increment=*/1, stream);
-            ++mPastLen;
 
-            ELLM_CHECK(mFrame.logits.reshape({activeBatchSize, mCodebookSize}), "Tensor reshape failed");
-            SamplingParams const perCallParams(
-                activeBatchSize, mCodebookSize, plan.sampling->temperature, plan.sampling->topK, plan.sampling->topP);
-            trt_edgellm::topKtopPSamplingFromLogits(mFrame.logits, mFrame.selectedIndices, perCallParams,
-                mFrame.samplingWorkspace, stream, kCpSamplingSeed,
-                cpSamplingOffset(plan.frameIdx, /*codeIdx=*/step, mNumRvqLayers));
-
-            CUDA_CHECK(cudaMemcpyAsync(hostGenBuf + (step - 2) * hostGenBufStride, mFrame.selectedIndices.rawPointer(),
-                activeBatchSize * sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
+            rt::Tensor sampled(codes + (step - 1) * mMaxBatch, rt::Coords{activeBatchSize, 1}, rt::DeviceType::kGPU,
+                trt_edgellm::DataType::kINT32);
+            trt_edgellm::topKtopPSamplingFromLogits(mFrame.logits, sampled, sampling, mFrame.samplingWorkspace, stream,
+                kCpSamplingSeed, cpSamplingOffset(plan.frameIdx, /*codeIdx=*/step, mNumRvqLayers));
         }
 
+        CUDA_CHECK(cudaMemcpyAsync(mFrame.hostCodes.rawPointer(), codes,
+            static_cast<size_t>(mFrame.codes.getMemoryCapacity()), cudaMemcpyDeviceToHost, stream));
         CUDA_CHECK(cudaStreamSynchronize(stream));
 
-        int32_t const* const codeOne = mFrame.hostSelectedCodeIds.dataPointer<int32_t>();
-        for (int32_t b = 0; b < activeBatchSize; ++b)
-        {
-            outputCodesPerBatch[static_cast<size_t>(b)].push_back(codeOne[b]);
-        }
-        for (int32_t row = 0; row < numGenSteps; ++row)
+        int32_t const* const hostCodes = mFrame.hostCodes.dataPointer<int32_t>();
+        for (int32_t row = 0; row < mNumRvqLayers; ++row)
         {
             for (int32_t b = 0; b < activeBatchSize; ++b)
             {
-                outputCodesPerBatch[static_cast<size_t>(b)].push_back(hostGenBuf[row * hostGenBufStride + b]);
+                outputCodesPerBatch[static_cast<size_t>(b)].push_back(hostCodes[row * mMaxBatch + b]);
             }
         }
     }
@@ -1138,29 +1208,51 @@ bool CodePredictor::runFrame(
     return true;
 }
 
-bool CodePredictor::captureDecodeGraphs(cudaStream_t stream)
+void CodePredictor::writeDecodeStep(int32_t const* codes, int32_t batchSize, int32_t table, int32_t position,
+    int32_t lmHeadIndex, __half* codecHiddens, cudaStream_t stream)
+{
+    // Without a projection the embedding lands in the engine input itself; with one, in the talker-wide row the
+    // projection reads.
+    rt::Tensor& embeds = mWeights.useSmallToMtpProjection ? mFrame.rawCodecEmbed : mFrame.codecEmbed;
+    rt::Tensor const& codecTable = mWeights.codecEmbeddingTables[static_cast<size_t>(table)];
+    kernel::CodePredictorStepOutputs const outputs{static_cast<__half*>(embeds.rawPointer()), codecHiddens,
+        static_cast<int64_t>(mNumCodesPerFrame) * mTalkerHiddenSize, mDecodeMetadata.positions.dataPointer<int32_t>(),
+        mDecodeMetadata.pastLengths.dataPointer<int32_t>(),
+        mDecodeMetadata.attentionSequenceLengths.dataPointer<int32_t>(),
+        mDecodeMetadata.ropeCosSin.dataPointer<float>(), mFrame.lmHeadIdx.dataPointer<int32_t>()};
+    kernel::invokeCodePredictorStepPrologue(codes, batchSize, static_cast<__half const*>(codecTable.rawPointer()),
+        static_cast<int32_t>(codecTable.getShape()[0]), mTalkerHiddenSize, position, lmHeadIndex, mRopeTable,
+        mEngineConfig.rotaryDim, outputs, stream);
+    if (mWeights.useSmallToMtpProjection)
+    {
+        rt::Tensor rawCodec2D(mFrame.rawCodecEmbed.rawPointer(), rt::Coords{batchSize, mTalkerHiddenSize},
+            rt::DeviceType::kGPU, trt_edgellm::DataType::kHALF);
+        projectToCp(rawCodec2D, mFrame.codecEmbed, batchSize, stream);
+    }
+}
+
+bool CodePredictor::captureGraphs(cudaStream_t stream)
 {
     ELLM_CHECK(mExec != nullptr, "code predictor graph capture before preallocate()");
 
+    // A frame's prefill binds the same buffers and a cold two-row context at its cohort width, so one graph
+    // per width replaces the enqueue that otherwise follows every switch to the prefill profile.
+    bool captured = true;
+    for (int32_t bs = 1; bs <= mMaxBatch; ++bs)
+    {
+        captured &= bindPrefillStep(bs, stream) && mExec->captureGraph(stream);
+    }
+
     // The active head is gathered in-engine from the device head index, so the decode bindings
     // are step-invariant and one graph per batch size covers every codebook.
-    bool captured = true;
-    auto& cacheManager = *mResources->cacheManagers[0];
     for (int32_t bs = 1; bs <= mMaxBatch; ++bs)
     {
         int32_t const simulatedLength = std::min(kCpGraphCaptureCacheLength, mEngineConfig.maxKVCacheCapacity - 1);
-        std::vector<int32_t> lengths(static_cast<size_t>(bs), simulatedLength);
-        rt::Tensor simulatedReuse(lengths.data(), rt::Coords{bs}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32);
-        cacheManager.resetForNewSequences(simulatedReuse, stream);
-
-        CUDA_CHECK(cudaMemsetAsync(mFrame.lmHeadIdx.rawPointer(), 0, sizeof(int32_t), stream));
         // Every batch size is attempted even after one fails: a missing graph slot only costs
         // the enqueueV3 fallback, so losing bs=1 must not cost the rest their capture.
         captured &= prepareDecodeBindings(bs, stream);
-        std::vector<int32_t> const captureQuery(static_cast<size_t>(bs), 1);
-        std::vector<int32_t> const capturePast(static_cast<size_t>(bs), simulatedLength);
-        prepareRaggedStep(mRagged, *mPipelineIO, *mResources, mEngineConfig, captureQuery, capturePast, bs,
-            /*queryWidth=*/1, rt::ExecutionPhase::kAutoregressiveDecode, stream);
+        writeDecodeStep(mFrame.codes.dataPointer<int32_t>(), bs, /*table=*/0, simulatedLength, /*lmHeadIndex=*/0,
+            /*codecHiddens=*/nullptr, stream);
         captured &= mExec->captureGraph(stream);
     }
 
@@ -1172,23 +1264,23 @@ bool CodePredictor::captureDecodeGraphs(cudaStream_t stream)
         {
             int32_t const simulatedLength
                 = std::min(kCpGraphCaptureCacheLength, mEngineConfig.maxKVCacheCapacity - 1 - mSpec.verifySize);
-            std::vector<int32_t> lengths(static_cast<size_t>(bs), simulatedLength);
-            rt::Tensor simulatedReuse(
-                lengths.data(), rt::Coords{bs}, rt::DeviceType::kCPU, trt_edgellm::DataType::kINT32);
-            cacheManager.resetForNewSequences(simulatedReuse, stream);
 
             ELLM_CHECK(mSpec.verifyInput.reshape({bs * seqLen, mHiddenSize}), "Tensor reshape failed");
             ELLM_CHECK(mSpec.verifyHidden.reshape({bs * seqLen, mHiddenSize}), "Tensor reshape failed");
-            std::fill_n(mSpec.hostBaseLen.dataPointer<int32_t>(), bs, simulatedLength);
-            captured &= executeVerifyStep(bs, seqLen, stream);
+            // A round over rows that committed code_1 and hold simulatedLength KV rows writes this shape's metadata.
+            int32_t* const hostCommitted = mSpec.hostRoundStates.dataPointer<int32_t>() + 1;
+            int32_t* const hostBaseLengths = hostCommitted + mMaxBatch;
+            std::fill_n(hostCommitted, bs, 1);
+            std::fill_n(hostBaseLengths, bs, simulatedLength);
+            CUDA_CHECK(cudaMemcpyAsync(mSpec.stateBlock.rawPointer(), mSpec.hostRoundStates.rawPointer(),
+                static_cast<size_t>(mSpec.stateBlock.getMemoryCapacity()), cudaMemcpyHostToDevice, stream));
+            kernel::cpSpecBeginRound(mSpec.state, mSpec.roundPlanes, seqLen - 1, bs, stream);
+            captured &= executeVerifyStep(bs, seqLen, hostBaseLengths, stream);
             CUDA_CHECK(cudaStreamSynchronize(stream));
             captured &= mExec->captureGraph(stream);
         }
     }
 
-    // The simulated lengths above leave both the per-batch lengths and the engine-written KV
-    // contents mid-sequence; a real frame expects an empty cache.
-    resetKvCache(mMaxBatch, stream);
     return captured;
 }
 

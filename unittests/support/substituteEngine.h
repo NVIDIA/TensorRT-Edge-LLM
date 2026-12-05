@@ -112,13 +112,8 @@ public:
     MOCK_METHOD(char const*, getIOTensorName, (int32_t index), (const, override));
     MOCK_METHOD(bool, hasIOTensor, (char const* name), (const, override));
     MOCK_METHOD(trt_edgellm::DataType, getBindingDataType, (char const* name), (const, override));
-    MOCK_METHOD(nvinfer1::Dims, getProfileShape,
-        (char const* name, int32_t profileIndex, nvinfer1::OptProfileSelector selector), (const, override));
-    MOCK_METHOD(nvinfer1::Dims, getTensorShape, (char const* name), (const, override));
+    MOCK_METHOD(std::optional<rt::Coords>, declaredShape, (char const* name), (const, override));
     MOCK_METHOD(bool, dedicateCompactContext, (int32_t profileIndex, cudaStream_t stream), (override));
-    //! Left without a default action on purpose: it returns a reference gmock cannot invent, so any call aborts the
-    //! test. Nothing the runtime does should reach past the interface for the TRT engine.
-    MOCK_METHOD(nvinfer1::ICudaEngine const&, getEngine, (), (const, noexcept, override));
 };
 
 //! Vocabulary of the tiny test deployment. Named because the tests choose token ids out of it.
@@ -717,14 +712,11 @@ protected:
 
         auto engine = makeEngine();
         ON_CALL(*engine, hasIOTensor(StrEq(binding_names::kLogits))).WillByDefault(Return(false));
-        nvinfer1::Dims supportShape{};
-        supportShape.nbDims = 2;
-        supportShape.d[0] = -1;
-        supportShape.d[1] = candidateCount;
+        rt::Coords const supportShape{-1, candidateCount};
         for (auto const* name : {binding_names::kSpecProposalSupportIds, binding_names::kSpecProposalSupportLogProbs})
         {
             ON_CALL(*engine, hasIOTensor(StrEq(name))).WillByDefault(Return(true));
-            ON_CALL(*engine, getTensorShape(StrEq(name))).WillByDefault(Return(supportShape));
+            ON_CALL(*engine, declaredShape(StrEq(name))).WillByDefault(Return(supportShape));
         }
         ON_CALL(*engine, getBindingDataType(StrEq(binding_names::kSpecProposalSupportIds)))
             .WillByDefault(Return(trt_edgellm::DataType::kINT32));

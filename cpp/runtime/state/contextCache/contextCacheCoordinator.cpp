@@ -354,6 +354,7 @@ struct ContextCacheCoordinator::RequestHandle::Impl
         int32_t publishedFullBlockCount{};
         int32_t publishedExactLength{};
         int32_t commonStateLength{};
+        std::optional<SwaWindowState> frozenSpecPrefillSwaWindow;
         std::optional<int32_t> frozenSpecPrefillLength;
         std::optional<StagedHybridPublication> stagedHybridPublication;
     };
@@ -598,7 +599,9 @@ public:
         for (int32_t slot = 0; slot < static_cast<int32_t>(impl.sequences.size()); ++slot)
         {
             mCoordinator.publishReadyEndpoint(impl, slot, PublicationPoint::kPrefillEnd,
-                swaWindowStates == nullptr ? nullptr : &(*swaWindowStates)[static_cast<size_t>(slot)]);
+                swaWindowStates == nullptr
+                    ? std::nullopt
+                    : OptionalSwaWindowInput{std::cref((*swaWindowStates)[static_cast<size_t>(slot)])});
         }
     }
 
@@ -621,7 +624,9 @@ public:
         for (int32_t const slot : publishableCompletedSlots)
         {
             mCoordinator.publishReadyEndpoint(impl, slot, PublicationPoint::kDecodeEnd,
-                swaWindowStates == nullptr ? nullptr : &(*swaWindowStates)[static_cast<size_t>(slot)]);
+                swaWindowStates == nullptr
+                    ? std::nullopt
+                    : OptionalSwaWindowInput{std::cref((*swaWindowStates)[static_cast<size_t>(slot)])});
         }
         return ContextCacheCoordinatorStatus::kOk;
     }
@@ -914,7 +919,7 @@ public:
     }
 
     void onPrefillFinalized(RequestHandle& request, std::vector<ContextCacheSequenceAdvance> const& advances,
-        std::vector<int32_t> const* commonStateLengths, SwaWindowStateView const* /*swaWindowStates*/) override
+        std::vector<int32_t> const* commonStateLengths, SwaWindowStateView const* swaWindowStates) override
     {
         auto& impl = mCoordinator.checkedImpl(request);
         ELLM_CHECK(commonStateLengths != nullptr && commonStateLengths->size() == impl.sequences.size(),
@@ -928,13 +933,17 @@ public:
                 "EAGLE draft initialization did not materialize the complete prompt boundary");
             sequence.commonStateLength = commonLength;
             sequence.frozenSpecPrefillLength = sequence.committedStateLength;
+            if (swaWindowStates != nullptr)
+            {
+                sequence.frozenSpecPrefillSwaWindow = (*swaWindowStates)[slot];
+            }
         }
         impl.beginSpecDraftInit();
     }
 
     ContextCacheCoordinatorStatus onDecodeCompleted(RequestHandle& request,
         std::vector<ContextCacheSequenceAdvance> const& advances, std::vector<int32_t> const& publishableCompletedSlots,
-        std::vector<int32_t> const* commonStateLengths, SwaWindowStateView const* /*swaWindowStates*/) override
+        std::vector<int32_t> const* commonStateLengths, SwaWindowStateView const* swaWindowStates) override
     {
         auto& impl = mCoordinator.checkedImpl(request);
         mCoordinator.validateEagleDecodeAdvances(impl, advances, commonStateLengths);
@@ -944,12 +953,15 @@ public:
         // initialization and any page-table uploads that preceded the first verification.
         impl.markDeviceWorkSynchronized();
         impl.endSpecDraftInit();
-        mCoordinator.publishFrozenSpecPrefill(impl);
+        mCoordinator.publishFrozenSpecPrefill(impl, swaWindowStates);
         mCoordinator.assertUniqueCompletedSlots(impl, publishableCompletedSlots);
         for (int32_t const slot : publishableCompletedSlots)
         {
             auto const& sequence = impl.sequences[static_cast<size_t>(slot)];
-            mCoordinator.publishSpecEndpoint(impl, slot, sequence.commonStateLength, PublicationPoint::kDecodeEnd);
+            mCoordinator.publishSpecEndpoint(impl, slot, sequence.commonStateLength, PublicationPoint::kDecodeEnd,
+                swaWindowStates == nullptr
+                    ? std::nullopt
+                    : OptionalSwaWindowInput{std::cref((*swaWindowStates)[static_cast<size_t>(slot)])});
         }
         return ContextCacheCoordinatorStatus::kOk;
     }
@@ -1010,7 +1022,7 @@ public:
         {
             return syncStatus;
         }
-        mCoordinator.publishFrozenSpecPrefill(impl, &oldToNew);
+        mCoordinator.publishFrozenSpecPrefill(impl, nullptr, &oldToNew);
         return ContextCacheCoordinatorStatus::kOk;
     }
 };
@@ -1287,9 +1299,7 @@ ContextCacheCoordinator::AcquireSequenceResult ContextCacheCoordinator::acquireS
         {
             ELLM_CHECK(mProfile.specReuseContract.has_value(),
                 "Speculative cache planning requires a speculative deployment contract");
-            return makeSpecReusePlan(SpecReusePlanInput{hashes, inputTokenCount, kTOKENS_PER_PAGE, policy,
-                                         mManager.baseIndex(), mManager.specIndex(), mManager.records()},
-                *mProfile.specReuseContract);
+            return mManager.planSpec(hashes, inputTokenCount, policy);
         }
         return mManager.planVanilla(hashes, inputTokenCount, policy);
     };
@@ -1312,6 +1322,14 @@ ContextCacheCoordinator::AcquireSequenceResult ContextCacheCoordinator::acquireS
 
     requireKvPageCoverage(plan, basePages, draftPages);
     AcquireResult acquired = mManager.acquire(std::move(plan));
+    LOG_DEBUG(
+        "Context cache acquire: inputTokens=%zu, blocks=%zu, matched=%d tokens, reuse=%d, "
+        "plan=%s, treeSize=%zu",
+        admission.tokenIds.size(), hashes.size(), acquired.plan.matchedTokenLength, acquired.plan.reuseTokenLength,
+        acquired.plan.kind == ReusePlanKind::kStandard               ? "standard"
+            : acquired.plan.kind == ReusePlanKind::kNoReusablePrefix ? "noReusablePrefix"
+                                                                     : "fullInputRewind",
+        mManager.baseIndex().size());
     bool const cacheDerivedPlan
         = acquired.plan.reuseTokenLength > 0 || acquired.plan.kind == ReusePlanKind::kFullInputRewind;
     // A cold plan prefills the whole input; past the limit the capacity refusal stands.
@@ -1837,8 +1855,13 @@ void ContextCacheCoordinator::validateSwaWindowStates(RequestHandle::Impl const&
         "Bounded-SWA context cache completion requires one sequence advance per settled state");
     for (size_t slot = 0; slot < request.sequences.size(); ++slot)
     {
-        ELLM_CHECK((*swaWindowStates)[slot].retentionMode == SwaRetentionMode::kLive
-                && (*swaWindowStates)[slot].exactResidentTokenCount == advances[slot].committedStateLength,
+        int32_t const visible
+            = advances[slot].committedStateLength == ContextCacheSequenceAdvance::kHoldCommittedStateLength
+            ? request.sequences[slot].committedStateLength
+            : advances[slot].committedStateLength;
+        int32_t const physical = (*swaWindowStates)[slot].exactResidentTokenCount;
+        ELLM_CHECK((*swaWindowStates)[slot].retentionMode == SwaRetentionMode::kLive && physical >= visible
+                && physical - visible <= mProfile.swaConfig->publicationLag,
             "Bounded-SWA context cache completion supplied state for a different endpoint");
     }
 }
@@ -2081,7 +2104,7 @@ void ContextCacheCoordinator::publishReadyHybridEndpoint(RequestHandle::Impl& re
 }
 
 void ContextCacheCoordinator::publishReadyEndpoint(
-    RequestHandle::Impl& request, int32_t slot, PublicationPoint point, SwaWindowState const* swaWindowState)
+    RequestHandle::Impl& request, int32_t slot, PublicationPoint point, OptionalSwaWindowInput swaWindowState)
 {
     auto& sequence = request.sequences[static_cast<size_t>(slot)];
     if (sequence.lookupPolicy == ContextCacheLookupPolicy::kBypass
@@ -2097,7 +2120,7 @@ void ContextCacheCoordinator::publishReadyEndpoint(
         return;
     }
 
-    ELLM_CHECK(mProfile.usesBoundedSwa() == (swaWindowState != nullptr),
+    ELLM_CHECK(mProfile.usesBoundedSwa() == swaWindowState.has_value(),
         "Context cache endpoint has inconsistent bounded-SWA state");
 
     size_t const tokenCount = static_cast<size_t>(publishBlocks) * static_cast<size_t>(kTOKENS_PER_PAGE);
@@ -2105,9 +2128,9 @@ void ContextCacheCoordinator::publishReadyEndpoint(
     std::vector<BlockHash> hashes
         = hashRequestFullBlocks(sequence.tokenIds.data(), tokenCount, sequence.keyExtras, pubMediaPtr);
     std::optional<SwaWindowState> settledSwaState;
-    if (swaWindowState != nullptr)
+    if (swaWindowState.has_value())
     {
-        settledSwaState = *swaWindowState;
+        settledSwaState = swaWindowState->get();
     }
     PublishResult const result = mManager.publish(
         sequence.lease, PublishRequest{std::move(hashes), sequence.committedStateLength, std::move(settledSwaState)});
@@ -2115,8 +2138,8 @@ void ContextCacheCoordinator::publishReadyEndpoint(
     sequence.publishedFullBlockCount = result.publishedBaseFullBlockCount;
 }
 
-void ContextCacheCoordinator::publishSpecEndpoint(
-    RequestHandle::Impl& request, int32_t slot, int32_t commonStateLength, PublicationPoint point)
+void ContextCacheCoordinator::publishSpecEndpoint(RequestHandle::Impl& request, int32_t slot, int32_t commonStateLength,
+    PublicationPoint point, OptionalSwaWindowInput swaWindowState)
 {
     ELLM_CHECK(usesFrozenSpecPublication(request), "Speculative endpoint publication requires an EAGLE request");
     auto& sequence = request.sequences[static_cast<size_t>(slot)];
@@ -2140,7 +2163,22 @@ void ContextCacheCoordinator::publishSpecEndpoint(
         = sequence.perPositionMediaHash.empty() ? nullptr : sequence.perPositionMediaHash.data();
     std::vector<BlockHash> hashes
         = hashRequestFullBlocks(sequence.tokenIds.data(), tokenCount, sequence.keyExtras, specMediaPtr);
-    PublishResult const result = mManager.publish(sequence.lease, PublishRequest{std::move(hashes), commonStateLength});
+    ELLM_CHECK(mProfile.usesBoundedSwa() == swaWindowState.has_value(),
+        "Speculative publication has inconsistent bounded-SWA state");
+    std::optional<SwaWindowState> window;
+    if (swaWindowState.has_value())
+    {
+        window = mManager.projectSwaWindow(swaWindowState->get(), static_cast<int32_t>(tokenCount));
+        if (!window.has_value())
+        {
+            LOG_DEBUG(
+                "Skipping speculative publication: settled SWA history cannot project to endpoint %zu", tokenCount);
+            return;
+        }
+    }
+    PublishResult const result = mManager.publish(sequence.lease,
+        PublishRequest{std::move(hashes),
+            swaWindowState.has_value() ? static_cast<int32_t>(tokenCount) : commonStateLength, std::move(window)});
     recordPublication(result.status);
     sequence.publishedFullBlockCount = result.publishedBaseFullBlockCount;
     ++mMetrics.specPairPublications;
@@ -2163,7 +2201,7 @@ void ContextCacheCoordinator::recordPublication(PublishStatus status) noexcept
 }
 
 void ContextCacheCoordinator::publishFrozenSpecPrefill(
-    RequestHandle::Impl& request, std::vector<int32_t> const* oldToNew)
+    RequestHandle::Impl& request, SwaWindowStateView const* swaWindowStates, std::vector<int32_t> const* oldToNew)
 {
     ELLM_CHECK(usesFrozenSpecPublication(request), "Frozen speculative publication requires an EAGLE request");
     for (int32_t slot = 0; slot < static_cast<int32_t>(request.sequences.size()); ++slot)
@@ -2175,8 +2213,18 @@ void ContextCacheCoordinator::publishFrozenSpecPrefill(
             continue;
         }
         int32_t const readyLength = std::min(*sequence.frozenSpecPrefillLength, sequence.commonStateLength);
-        publishSpecEndpoint(request, slot, readyLength, PublicationPoint::kPrefillEnd);
+        OptionalSwaWindowInput window;
+        if (swaWindowStates != nullptr)
+        {
+            window = std::cref((*swaWindowStates)[static_cast<size_t>(slot)]);
+        }
+        else if (sequence.frozenSpecPrefillSwaWindow.has_value())
+        {
+            window = std::cref(*sequence.frozenSpecPrefillSwaWindow);
+        }
+        publishSpecEndpoint(request, slot, readyLength, PublicationPoint::kPrefillEnd, window);
         sequence.frozenSpecPrefillLength.reset();
+        sequence.frozenSpecPrefillSwaWindow.reset();
     }
 }
 

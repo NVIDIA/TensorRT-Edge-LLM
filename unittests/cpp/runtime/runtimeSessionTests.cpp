@@ -26,7 +26,6 @@
 #include "substituteEngine.h"
 
 #include "common/pagedKvTypes.h"
-#include "common/trtUtils.h"
 #include "profiling/timer.h"
 #include "runtime/decoding/requestStableRng.h"
 #include "runtime/llmInferenceRuntime.h"
@@ -350,15 +349,11 @@ TEST_F(RuntimeSessionTest, OneAdmissionPathNeverReopens)
 }
 
 // Given streaming sequences whose first generated token is already terminal -- EOS sampled at the
-//       context step, or a generate budget of one -- and one that goes on, two of them carrying a
-//       token callback
+//       context step, or a generate budget of one -- and one that goes on
 // When their context steps run
 // Then the terminal ones have their token delivered in a final chunk and their channel finished with
-//      the reason in that same step, the same path a decode step's token takes; the one that goes
-//      on has its first token on the wire before its first decode step; and a callback sees every
-//      token from the context step's on, the finish flag on the last decode step's token (as on
-//      the blocking path, not on a context step's), decode rounds counted from zero for each fill
-//      of the session, and leaves with its request
+//      the reason in that same step, the same path a decode step's token takes; and the one that
+//      goes on has its first token on the wire before its first decode step
 TEST_F(RuntimeSessionTest, FirstTokenLeavesTheContextStep)
 {
     using ::testing::_;
@@ -380,14 +375,9 @@ TEST_F(RuntimeSessionTest, FirstTokenLeavesTheContextStep)
     std::unique_ptr<rt::RuntimeSession> session = runtime.openSession(mStream);
     ASSERT_NE(session, nullptr);
     SessionDriver driver(*session);
-    auto const streaming = [](std::vector<int32_t> prompt, int64_t maxGenerateLength,
-                               std::vector<rt::TokenCallbackInfo>* seen = nullptr) {
+    auto const streaming = [](std::vector<int32_t> prompt, int64_t maxGenerateLength) {
         rt::LLMGenerationRequest request = makeTokenizedRequest(std::move(prompt), maxGenerateLength);
         request.streamChannels = {rt::StreamChannel::create()};
-        if (seen != nullptr)
-        {
-            request.onTokenGenerated = [seen](rt::TokenCallbackInfo const& info) { seen->push_back(info); };
-        }
         return request;
     };
     auto const finalChunk
@@ -411,30 +401,17 @@ TEST_F(RuntimeSessionTest, FirstTokenLeavesTheContextStep)
     EXPECT_EQ(prefillA.finished.front().second.terminalReason, rt::FinishReason::kEndId);
     finalChunk(*eosAtPrefill.streamChannels.front(), {kEos}, rt::FinishReason::kEndId);
     EXPECT_TRUE(session->idle());
-    // B: a budget of one, with a callback: the one call carries the finish flag. A callback
-    // request has the session to itself.
-    std::vector<rt::TokenCallbackInfo> seenB;
-    rt::LLMGenerationRequest const budgetOfOne = streaming({42}, 1, &seenB);
-    EXPECT_TRUE(session->requiresExclusiveAdmission(budgetOfOne));
+    // B: a budget of one.
+    rt::LLMGenerationRequest const budgetOfOne = streaming({42}, 1);
     ASSERT_EQ(driver.admit(budgetOfOne, 2).status, rt::AdmissionResult::Status::kAdmitted);
-    EXPECT_TRUE(session->exclusiveResident());
     rt::StepResult const prefillB = driver.context();
     ASSERT_TRUE(prefillB.ok);
     ASSERT_EQ(prefillB.finished.size(), 1U);
     EXPECT_EQ(prefillB.finished.front().second.terminalReason, rt::FinishReason::kLength);
     finalChunk(*budgetOfOne.streamChannels.front(), {kT1}, rt::FinishReason::kLength);
     EXPECT_TRUE(session->idle());
-    ASSERT_EQ(seenB.size(), 1U) << "the first token reaches the callback from the context step";
-    EXPECT_EQ(seenB.front().tokenId, kT1);
-    EXPECT_EQ(seenB.front().batchIdx, 0);
-    EXPECT_EQ(seenB.front().generationStep, 0);
-    // As on the blocking path: the prefill's callback fires before the finish state is decided, so
-    // a sequence that ends at its context step never shows the finish flag to its callback (its
-    // channel is the terminal signal).
-    EXPECT_FALSE(seenB.front().isFinished);
-    // C: goes on, with a callback of its own, filling the emptied session.
-    std::vector<rt::TokenCallbackInfo> seenC;
-    rt::LLMGenerationRequest const goesOn = streaming({43}, 3, &seenC);
+    // C: goes on, filling the emptied session.
+    rt::LLMGenerationRequest const goesOn = streaming({43}, 3);
     ASSERT_EQ(driver.admit(goesOn, 3).status, rt::AdmissionResult::Status::kAdmitted);
     rt::StepResult const contextC = driver.context();
     ASSERT_TRUE(contextC.ok);
@@ -445,9 +422,6 @@ TEST_F(RuntimeSessionTest, FirstTokenLeavesTheContextStep)
     ASSERT_TRUE(first.has_value()) << "the first token waits for the first decode step";
     EXPECT_EQ(first->tokenIds, (std::vector<int32_t>{kT1}));
     EXPECT_FALSE(first->finished);
-    ASSERT_EQ(seenC.size(), 1U);
-    EXPECT_EQ(seenC.front().tokenId, kT1);
-    EXPECT_FALSE(seenC.front().isFinished);
     ASSERT_TRUE(driver.decode().ok);
     ASSERT_TRUE(driver.decode().ok);
     EXPECT_TRUE(session->idle());
@@ -462,18 +436,6 @@ TEST_F(RuntimeSessionTest, FirstTokenLeavesTheContextStep)
     EXPECT_TRUE(restFinished) << "the last chunk carries the finish flag";
     EXPECT_TRUE(channelC.isFinished());
     EXPECT_EQ(channelC.getReason(), rt::FinishReason::kLength);
-    ASSERT_EQ(seenC.size(), 3U);
-    EXPECT_EQ(seenC[1].tokenId, kT2);
-    EXPECT_FALSE(seenC[1].isFinished);
-    EXPECT_EQ(seenC[2].tokenId, kT3);
-    EXPECT_TRUE(seenC[2].isFinished);
-    // Decode rounds as the blocking path counts them: the prefill's token and the first decode
-    // step's both report round 0, the next decode step round 1 -- counted from zero for this fill,
-    // not from where B's left off.
-    EXPECT_EQ(seenC[0].generationStep, 0);
-    EXPECT_EQ(seenC[1].generationStep, 0);
-    EXPECT_EQ(seenC[2].generationStep, 1);
-    EXPECT_EQ(seenB.size(), 1U) << "B's callback left with B";
     EXPECT_EQ(driver.outcomes().at(1).outputIds.front(), (std::vector<int32_t>{kEos}));
     EXPECT_EQ(driver.outcomes().at(2).outputIds.front(), (std::vector<int32_t>{kT1}));
     EXPECT_EQ(driver.outcomes().at(3).outputIds.front(), (std::vector<int32_t>{kT1, kT2, kT3}));
@@ -556,10 +518,6 @@ TEST_F(RuntimeSessionTest, RefusesWhatItDoesNotServe)
     lora.loraWeightsName = "adapter";
     EXPECT_THROW(session->admit(lora, 2), std::invalid_argument);
 
-    rt::LLMGenerationRequest speech = makeGreedyRequest("a", 2);
-    speech.generateAudio = true;
-    EXPECT_THROW(session->admit(speech, 3), std::invalid_argument);
-
     rt::LLMGenerationRequest trajectory = makeGreedyRequest("a", 2);
     trajectory.requests.front().pastTrajectory.emplace();
     EXPECT_THROW(session->admit(trajectory, 5), std::invalid_argument);
@@ -614,10 +572,9 @@ TEST_F(RuntimeSessionTest, RefusesWhatItDoesNotServe)
     EXPECT_TRUE(session->idle());
 }
 
-// Given an open session over a vanilla engine built for B = 2, S_in = 32 whose prefill profile does
-//       not admit compact execution
+// Given an open session over a vanilla engine built for B = 2, S_in = 32 whose backend says it runs no compact steps
 // When the scheduler asks what the deployment can execute
-// Then the session reports no compact execution, with that reason, one pending prefill at a time,
+// Then the session reports no compact execution, with the backend's reason, one pending prefill at a time,
 //      and the engine's build batch size, input length and the KV page size
 TEST_F(RuntimeSessionTest, ReportsNoCompactExecutionAndTheEngineLimits)
 {
@@ -630,12 +587,7 @@ TEST_F(RuntimeSessionTest, ReportsNoCompactExecutionAndTheEngineLimits)
 
     rt::SessionCapabilities const capabilities = session->capabilities();
     EXPECT_FALSE(capabilities.compact);
-#if IS_TRT_RTX
-    // TensorRT-RTX refuses compact execution before it looks at the prefill profile.
-    EXPECT_EQ(capabilities.reason, "TensorRT-RTX engines may run on a GPU other than the one they were built for");
-#else
-    EXPECT_EQ(capabilities.reason, "the engine's prefill profile does not admit compact execution");
-#endif
+    EXPECT_EQ(capabilities.reason, "this backend does not run compact (mixed prefill/decode) steps");
     EXPECT_EQ(capabilities.maxBatchSize, kMaxBatchSize);
     EXPECT_EQ(capabilities.maxInputLength, 32);
     EXPECT_EQ(capabilities.kvPageSize, 128);

@@ -37,6 +37,7 @@
 #include "runtime/decoding/decoderUtils.h"
 #include "runtime/decoding/guidedDecoder.h"
 #include "runtime/decoding/logitBias.h"
+#include "runtime/decoding/penalty.h"
 #include "runtime/decoding/specDecodeUtils.h"
 #include "sampler/sampling.h"
 
@@ -166,7 +167,12 @@ DSparkDecoder::DSparkDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
     mUseTreeScheduler = mUseTree && mSchedulerMode != DSparkSchedulerMode::kOff;
 
     int32_t const maxBatch = deployment.maxRuntimeBatchSize();
-    int32_t const maxSeqForDraft = baseCfg.maxKVCacheCapacity;
+    // A jump-forward grafting round verifies jumpVerifyTokenCount rows and accepts up to jumpMaxPathLength tokens.
+    auto const& specConfig = *deployment.specConfig;
+    int32_t const acceptCapacity = std::max(mVerifyLen, specConfig.jumpMaxPathLength);
+    // Widest target-hidden delta: a prefill suffix, bounded by the input length, or an accepted path.
+    int32_t const maxSeqForDraft
+        = std::max({baseCfg.maxSupportedInputLength, draftCfg.maxSupportedInputLength, acceptCapacity});
 
     ELLM_CHECK(mDraftExecutor != nullptr, "DSpark decoding requires a validated draft engine.");
 
@@ -222,9 +228,9 @@ DSparkDecoder::DSparkDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
     {
         auto& kvMgr = mDraftCacheManager.getKVCacheManager();
         int32_t localAttnIdx = 0;
-        for (int32_t absIdx = 0; absIdx < static_cast<int32_t>(draftCfg.layerTypes.size()); ++absIdx)
+        for (LayerSpec const& spec : draftCfg.layers)
         {
-            if (draftCfg.layerTypes[absIdx] != HybridCacheManager::LayerType::kAttention)
+            if (!spec.isAttention())
             {
                 continue;
             }
@@ -241,9 +247,6 @@ DSparkDecoder::DSparkDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
     mDraftExternalWeightManager = std::move(draftWeights);
     mDraftExternalWeightManager.registerTensorMapEntries(mDraftTensorMap);
 
-    // A jump-forward grafting round verifies jumpVerifyTokenCount rows and accepts up to jumpMaxPathLength tokens.
-    auto const& specConfig = *deployment.specConfig;
-    int32_t const acceptCapacity = std::max(mVerifyLen, specConfig.jumpMaxPathLength);
     mAcceptCapacity = acceptCapacity;
     mDraftTokenIds
         = Tensor({maxBatch, mProposalLen}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "DSpark::draftTokenIds");
@@ -268,8 +271,16 @@ DSparkDecoder::DSparkDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
     mHostDeltaLens = Tensor({maxBatch}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "DSpark::hostDeltaLens");
     mHostProposalLengths
         = Tensor({maxBatch}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "DSpark::hostProposalLengths");
-    mDraftProbabilities = Tensor({maxBatch, mProposalLen, mDraftVocabSize}, DeviceType::kGPU,
-        trt_edgellm::DataType::kFLOAT, "DSpark::draftProbabilities");
+    // Stochastic acceptance runs only on a chain over the full vocabulary; trees and reduced vocabularies refuse
+    // non-greedy sampling.
+    bool const stochasticCapable = !mUseTree && draftCfg.reducedVocabSize == 0;
+    if (stochasticCapable)
+    {
+        mDraftProbabilities = Tensor({maxBatch, mProposalLen, mDraftVocabSize}, DeviceType::kGPU,
+            trt_edgellm::DataType::kFLOAT, "DSpark::draftProbabilities");
+        mTargetProbabilities = Tensor({maxBatch, mVerifyLen, baseCfg.outputVocabSize}, DeviceType::kGPU,
+            trt_edgellm::DataType::kFLOAT, "DSpark::targetProbabilities");
+    }
     mDraftStepLogits
         = Tensor({maxBatch, mDraftVocabSize}, DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "DSpark::stepLogits");
     mMarkovGreedySlots = Tensor(
@@ -284,8 +295,6 @@ DSparkDecoder::DSparkDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
         trt_edgellm::DataType::kFLOAT, "DSpark::draftTopKProbabilities");
     mDraftTopKIndices = Tensor({maxBatch, mProposalLen, kDSparkMaxSparseTopK}, DeviceType::kGPU,
         trt_edgellm::DataType::kINT32, "DSpark::draftTopKIndices");
-    mTargetProbabilities = Tensor({maxBatch, mVerifyLen, baseCfg.outputVocabSize}, DeviceType::kGPU,
-        trt_edgellm::DataType::kFLOAT, "DSpark::targetProbabilities");
     mTargetTopKValues = Tensor({maxBatch * mVerifyLen, kDSparkMaxSparseTopK}, DeviceType::kGPU,
         trt_edgellm::DataType::kFLOAT, "DSpark::targetTopKValues");
     mTargetTopKIndices = Tensor({maxBatch * mVerifyLen, kDSparkMaxSparseTopK}, DeviceType::kGPU,
@@ -317,6 +326,8 @@ DSparkDecoder::DSparkDecoder(DecodingRuntimeContext& runtime, std::filesystem::p
             = Tensor({maxBatch, mVerifyLen}, DeviceType::kGPU, trt_edgellm::DataType::kFLOAT, "DSpark::treeNodeScores");
         int32_t const candidateTopK = mRuntime.deployment.specConfig->draftTopK;
         mValidCounts = Tensor({maxBatch}, DeviceType::kGPU, trt_edgellm::DataType::kINT32, "DSpark::validCounts");
+        mHostValidCounts
+            = Tensor({maxBatch}, DeviceType::kCPU, trt_edgellm::DataType::kINT32, "DSpark::hostValidCounts");
         mAcceptedTokenIndices = Tensor({maxBatch, acceptCapacity}, DeviceType::kGPU, trt_edgellm::DataType::kINT32,
             "DSpark::acceptedTokenIndices");
         size_t const buildWorkspaceSize = kernel::getDDTreeBuildWorkspaceSize(
@@ -1346,6 +1357,10 @@ bool DSparkDecoder::runBaseVerification(DecodingInferenceContext& context)
             mRuntime.logitBias, mRuntime.base.pipelineIO.outputLogits, context, verifyLen, context.stream);
     }
     // GCOVR_EXCL_STOP
+    if (context.hasPenalty)
+    {
+        applyPenaltiesVerify(mRuntime.penalty, mRuntime.base.pipelineIO.outputLogits, context, verify, context.stream);
+    }
 
     if (context.hasGuidedDecoding)
     {
@@ -1391,11 +1406,12 @@ bool DSparkDecoder::runBaseVerification(DecodingInferenceContext& context)
         }
 
         std::optional<decoder_utils::ForcedPathInfo> forcedPath = mJump.forcedPath(mAcceptedTokenIndices);
-        // Tree convention: every non-root node in the verify tree is a proposal, matching DFlash DDTree. A grafting
-        // round proposes the plain round's drafts; its forced tokens are neither drafts nor bonus.
+        decoder_utils::ValidTreeCounts const treeCounts{&mValidCounts, &mHostValidCounts};
+        // Tree convention: every valid non-root node of the drafted tree is a proposal, matching the other DDTree
+        // decoders. A grafting round proposes the plain round's drafts; its forced tokens are neither drafts nor bonus.
         decoder_utils::appendAcceptedTokens(context, mHostAcceptLengths, mHostAcceptedTokenIds, mAcceptLength,
             mAcceptedTokenIds, maxAcceptLength, mRuntime.tokenizer, context.stream, mVerifyLen - 1, nullptr,
-            decoder_utils::forcedAcceptanceLength(mRuntime, context), false, forcedPath ? &*forcedPath : nullptr);
+            decoder_utils::forcedAcceptanceLength(mRuntime, context), &treeCounts, forcedPath ? &*forcedPath : nullptr);
 
         if (context.hasGuidedDecoding)
         {
@@ -1507,7 +1523,7 @@ bool DSparkDecoder::runBaseVerification(DecodingInferenceContext& context)
     decoder_utils::appendAcceptedTokens(context, mHostAcceptLengths, mHostAcceptedTokenIds, mAcceptLength,
         mAcceptedTokenIds, verifyLen, mRuntime.tokenizer, context.stream, mCurrentProposalLen,
         mScheduledProposalLengths.empty() ? nullptr : mScheduledProposalLengths.data(),
-        decoder_utils::forcedAcceptanceLength(mRuntime, context), true, forcedPath ? &*forcedPath : nullptr);
+        decoder_utils::forcedAcceptanceLength(mRuntime, context), nullptr, forcedPath ? &*forcedPath : nullptr);
 
     if (context.hasGuidedDecoding)
     {

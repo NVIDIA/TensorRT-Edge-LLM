@@ -19,6 +19,8 @@
 
 #include "common/checkMacros.h"
 #include "common/logger.h"
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cuda_runtime.h>
 
@@ -216,5 +218,23 @@ private:
     int mPreviousDevice{-1};
     int mTargetDevice{-1};
 };
+
+//! Copies `rows` rows of `rowBytes` bytes from `src` to `dst >= src`, staging each chunk of at most `scratchRows`
+//! rows through `scratch`, last chunk first, so an overlapping range moves intact.
+inline void moveRowsUp(
+    void* dst, void const* src, int64_t rows, size_t rowBytes, void* scratch, int64_t scratchRows, cudaStream_t stream)
+{
+    ELLM_CHECK(scratchRows > 0, "moveRowsUp needs a scratch of at least one row");
+    auto* const dstBytes = static_cast<std::byte*>(dst);
+    auto const* const srcBytes = static_cast<std::byte const*>(src);
+    for (int64_t end = rows; end > 0; end -= scratchRows)
+    {
+        int64_t const begin = std::max<int64_t>(0, end - scratchRows);
+        size_t const offset = static_cast<size_t>(begin) * rowBytes;
+        size_t const bytes = static_cast<size_t>(end - begin) * rowBytes;
+        CUDA_CHECK(cudaMemcpyAsync(scratch, srcBytes + offset, bytes, cudaMemcpyDeviceToDevice, stream));
+        CUDA_CHECK(cudaMemcpyAsync(dstBytes + offset, scratch, bytes, cudaMemcpyDeviceToDevice, stream));
+    }
+}
 
 } // namespace trt_edgellm

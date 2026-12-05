@@ -611,9 +611,9 @@ TEST_F(GuidedDecoderTest, CompletedJsonFinishesWithoutWaitingForEos)
             rt::GuideType::kJsonSchema, R"({"type":"object","properties":{"a":{"type":"integer"}},"required":["a"]})"),
         failReason))
         << failReason;
-    ASSERT_TRUE(decoder.prepareSlot(
-        1, makeGuide(rt::GuideType::kEbnf, R"(root ::= "{" "\"" "a" "\"" ":" "1" "}")"), failReason))
-        << failReason;
+    // MSVC rejects this raw string inside the ASSERT_TRUE macro argument (C2017), so hoist it.
+    std::string const ebnfGuide = R"(root ::= "{" "\"" "a" "\"" ":" "1" "}")";
+    ASSERT_TRUE(decoder.prepareSlot(1, makeGuide(rt::GuideType::kEbnf, ebnfGuide), failReason)) << failReason;
 
     rt::DecodingInferenceContext context;
     context.initialize(/*batchSize=*/2, /*maxSeqLen=*/16, std::nullopt, rt::OptionalInputTensors{}, "", nullptr);

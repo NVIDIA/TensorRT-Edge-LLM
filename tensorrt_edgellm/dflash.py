@@ -14,10 +14,70 @@
 # limitations under the License.
 """Shared checkpoint contract for DFlash frontends."""
 
+import json
 import os
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, Mapping, Tuple
+from typing import Any, Dict, Mapping, Tuple
+
+DFLASH_HC_TAP_STREAM_MEAN = "stream_mean"
+DFLASH_HC_TAP_NEXT_MIX = "next_mix"
+DFLASH_HC_TAP_MODES = (DFLASH_HC_TAP_STREAM_MEAN, DFLASH_HC_TAP_NEXT_MIX)
+
+_NEXT_MIX_BASE_MODEL_TYPES = frozenset((
+    "qwen4_moe",
+    "qwen4_moe_text",
+    "qwen4",
+    "qwen4_text",
+))
+
+
+def load_raw_config_json(model_dir: str) -> Dict[str, Any]:
+    """Read raw ``config.json`` from ``model_dir`` without alias renaming."""
+    if not model_dir:
+        return {}
+    path = os.path.join(model_dir, "config.json")
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    return data if isinstance(data, dict) else {}
+
+
+def resolve_dflash_hc_tap_mode(base_root: Mapping[str, Any],
+                               draft_root: Mapping[str, Any]) -> str:
+    """Resolve how a hyper-connected base emits target features for a DFlash draft.
+
+    ``stream_mean`` averages the ``hc_count`` residual streams at layer ``lid``
+    (Qwen3.8-Flash-Next). ``next_mix`` captures the mixed single-stream input
+    produced by layer ``lid + 1``'s ``attn_hyper_connection`` (Qwen4-35B-A3B).
+    """
+    draft_dflash = draft_root.get("dflash_config") or {}
+    explicit = draft_dflash.get("hc_tap_mode")
+    if explicit is None:
+        explicit = draft_root.get("hc_tap_mode")
+    if explicit is not None:
+        mode = str(explicit)
+        if mode not in DFLASH_HC_TAP_MODES:
+            raise ValueError(f"Unsupported DFlash hc_tap_mode {mode!r}; "
+                             f"supported: {DFLASH_HC_TAP_MODES}")
+        return mode
+
+    base_text = base_root.get("text_config")
+    base_types = (
+        base_root.get("model_type"),
+        base_text.get("model_type") if isinstance(base_text, dict) else None,
+    )
+    if any(model_type in _NEXT_MIX_BASE_MODEL_TYPES
+           for model_type in base_types):
+        return DFLASH_HC_TAP_NEXT_MIX
+
+    specforge = draft_root.get("specforge_artifact")
+    if isinstance(specforge, dict) and specforge.get("format") == "sglang":
+        return DFLASH_HC_TAP_NEXT_MIX
+
+    return DFLASH_HC_TAP_STREAM_MEAN
+
 
 # Last-layer projections of a Qwen3-style draft behind a Gemma4 target that the
 # overflow guard computes in FP32.
@@ -135,10 +195,10 @@ _LILICORR_HEAD_FIELDS = (
 
 
 def _find_is_causal(*scopes: Mapping[str, Any]) -> Any:
-    """Return ``is_causal`` from the first scope that has it, else ``causal``."""
+    """Return ``is_causal`` from the first scope that has a non-null value, else ``causal``."""
     for name in ("is_causal", "causal"):
         for scope in scopes:
-            if name in scope:
+            if name in scope and scope[name] is not None:
                 return scope[name]
     return None
 
@@ -288,18 +348,13 @@ def resolve_dflash_contract(root: Mapping[str, Any],
                 f"DFlash V2 block_size must be in [2, 16], got {block_size}")
         if mask_token_id < 0:
             raise ValueError("DFlash V2 mask_token_id must be non-negative")
-        if is_lilicorr:
-            if not target_layer_ids:
-                raise ValueError(
-                    "LiLiCorr requires at least one target-layer ID")
-        elif len(target_layer_ids) != 5:
-            raise ValueError(
-                "DFlash V2 requires exactly five target-layer IDs")
+        if not target_layer_ids:
+            raise ValueError("DFlash V2 requires at least one target-layer ID")
         if len(set(target_layer_ids)) != len(target_layer_ids):
             raise ValueError("DFlash V2 target-layer IDs must be unique")
-        if is_causal:
+        if is_lilicorr and is_causal:
             raise ValueError(
-                "DFlash V2 draft checkpoint requires is_causal=false")
+                "LiLiCorr draft checkpoint requires is_causal=false")
 
     logit_transform = (_target_logit_transform(fields)
                        if version == DFlashVersion.V2 else (1.0, 0.0))

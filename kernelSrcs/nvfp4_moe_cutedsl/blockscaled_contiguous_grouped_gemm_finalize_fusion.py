@@ -42,6 +42,7 @@ from cute_utils import (
     blk_reduce_bf16,
     blk_reduce_fp16,
     blk_reduce_fp32,
+    blk_store,
     griddepcontrol_launch_dependents,
     griddepcontrol_wait,
     is_power_of_2,
@@ -212,6 +213,7 @@ class Sm100BlockScaledContiguousGroupedGemmFinalizeFusionKernel:
         use_blkred: bool = False,
         raster_along_m: bool = False,
         b_tensor_l_sizes: Optional[Tuple[int, ...]] = None,
+        store_routed_partials: bool = False,
     ):
         """Initializes the configuration for a Blackwell blockscaled dense GEMM kernel.
 
@@ -247,6 +249,9 @@ class Sm100BlockScaledContiguousGroupedGemmFinalizeFusionKernel:
 
         # Block reduce configuration
         self.use_blkred = use_blkred
+        if store_routed_partials and not use_blkred:
+            raise ValueError("Routed partials require the shared-memory epilogue")
+        self.store_routed_partials = store_routed_partials
 
         self.occupancy = 1
         self.epilog_warp_id = (0, 1, 2, 3)
@@ -2222,8 +2227,18 @@ class Sm100BlockScaledContiguousGroupedGemmFinalizeFusionKernel:
                     )
                     if is_valid_row:
                         coord_n = mma_tile_coord_mnl[1] * self.cta_tile_shape_mnk[1]
-                        scatter_out_offset = cute.domain_offset((token_idx, coord_n, 0), out)
-                        if cutlass.const_expr(self.out_dtype == cutlass.BFloat16):
+                        output_row = token_idx
+                        if cutlass.const_expr(self.store_routed_partials):
+                            output_row = expanded_idx
+                        scatter_out_offset = cute.domain_offset((output_row, coord_n, 0), out)
+                        if cutlass.const_expr(self.store_routed_partials):
+                            # Each routed slot has one writer, independent of expert scheduling.
+                            blk_store(
+                                scatter_out_offset,
+                                sC[epi_tidx, None, 0],
+                                cutlass.Int32(self.copy_size),
+                            )
+                        elif cutlass.const_expr(self.out_dtype == cutlass.BFloat16):
                             blk_reduce_bf16(
                                 scatter_out_offset,
                                 sC[epi_tidx, None, 0],
@@ -2839,8 +2854,11 @@ class Sm100BlockScaledContiguousGroupedGemmFinalizeFusionKernel:
                 (32, 4, m // 128, 4, scale_k // 4, 1), order=(2, 1, 4, 0, 3, 5)
             ),
         )
+        output_rows = num_tokens
+        if cutlass.const_expr(self.store_routed_partials):
+            output_rows = num_tokens * top_k
         c = cute.make_tensor(
-            c_ptr, layout=cute.make_ordered_layout((num_tokens, n, 1), order=(1, 0, 2))
+            c_ptr, layout=cute.make_ordered_layout((output_rows, n, 1), order=(1, 0, 2))
         )
 
         # B / alpha tensors for the single expert weight tensor (l_0 == l).

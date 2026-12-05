@@ -49,8 +49,8 @@ SwaRetainedRange activeRange(int32_t endpoint, int32_t pageSize, int32_t windowS
     return SwaRetainedRange{static_cast<int32_t>(windowStart / pageSize), static_cast<int32_t>(retainedEnd)};
 }
 
-SwaRetainedRange retainedRange(
-    int32_t endpoint, int32_t pageSize, int32_t windowSize, SwaRetentionMode retentionMode) noexcept
+SwaRetainedRange retainedRange(int32_t endpoint, int32_t pageSize, int32_t windowSize, SwaRetentionMode retentionMode,
+    int32_t commonEndpoint = -1) noexcept
 {
     SwaRetainedRange const active = activeRange(endpoint, pageSize, windowSize);
     if (retentionMode == SwaRetentionMode::kFullInputRewind)
@@ -58,7 +58,8 @@ SwaRetainedRange retainedRange(
         return active;
     }
 
-    int32_t const publishableEndpoint = endpoint - endpoint % pageSize;
+    int32_t const common = commonEndpoint < 0 ? endpoint : commonEndpoint;
+    int32_t const publishableEndpoint = common - common % pageSize;
     SwaRetainedRange const publishable = activeRange(publishableEndpoint, pageSize, windowSize);
     return SwaRetainedRange{std::max(0, publishable.begin - kSWA_REPLAY_HALO_PAGES), active.end};
 }
@@ -121,6 +122,9 @@ struct BoundedSwaKVPageManager::RequestHandle::Impl
     {
     }
 
+    SwaKVCacheStatus prepareDecodeStep(int32_t appendTokens, ExternalPageLifecycle const& lifecycle,
+        std::vector<int32_t> const* advanceCounts = nullptr);
+
     BoundedSwaKVPageManager* manager{};
     cudaStream_t stream{};
     std::vector<int32_t> inputLengths;
@@ -168,7 +172,10 @@ BoundedSwaKVPageManager::BoundedSwaKVPageManager(HybridCacheManager& baseCache, 
     ELLM_CHECK(kvCache.hasReducedKVCache() && windowSize.has_value(),
         "SWA KV cache manager requires a physically reduced KV pool");
     mWindowSize = *windowSize;
-    int64_t const privatePages = computeSwaPrivatePagesPerSlot(mWindowSize, mPageSize, kSWA_REPLACEMENT_PAGES);
+    mMaxAppendTokens = kvCache.getConfig().maxAppendTokens;
+    mPublicationLag = kvCache.getConfig().publicationLag;
+    int64_t const privatePages = computeSwaPrivatePagesPerSlot(
+        mWindowSize, mPageSize, (static_cast<int64_t>(mMaxAppendTokens) + mPageSize - 1) / mPageSize, mPublicationLag);
     ELLM_CHECK(privatePages > 0 && privatePages <= std::numeric_limits<int32_t>::max(),
         "SWA KV cache private-page reservation exceeds int32 range");
     mPrivatePagesPerSequence = static_cast<int32_t>(privatePages);
@@ -246,7 +253,7 @@ BoundedSwaKVPageManager::BeginRequestResult BoundedSwaKVPageManager::beginReques
 
     auto impl = std::make_unique<RequestHandle::Impl>(*this, stream);
     impl->states.resize(static_cast<size_t>(batchSize));
-    size_t const maxRetainedPages = static_cast<size_t>(computeSwaMaxRetainedPages(mWindowSize, mPageSize));
+    size_t const maxRetainedPages = static_cast<size_t>(mPrivatePagesPerSequence);
     for (size_t sequence = 0; sequence < impl->states.size(); ++sequence)
     {
         SwaKVCacheState& state = impl->states[sequence];
@@ -346,7 +353,7 @@ BoundedSwaKVPageManager::BeginRequestResult BoundedSwaKVPageManager::beginReques
     validateExternalStates(states);
     auto impl = std::make_unique<RequestHandle::Impl>(*this, stream);
     impl->states = std::move(states);
-    size_t const maxRetainedPages = static_cast<size_t>(computeSwaMaxRetainedPages(mWindowSize, mPageSize));
+    size_t const maxRetainedPages = static_cast<size_t>(mPrivatePagesPerSequence);
     for (SwaKVCacheState& state : impl->states)
     {
         state.reservedPages.reserve(static_cast<size_t>(mPrivatePagesPerSequence));
@@ -380,6 +387,7 @@ bool BoundedSwaKVPageManager::advance(
         newExactResidentTokenCount >= state.exactResidentTokenCount, "SWA KV cache endpoint cannot move backward");
 
     int32_t const oldEndpoint = state.exactResidentTokenCount;
+    state.roundOldEndpoint = oldEndpoint;
     if (newExactResidentTokenCount == oldEndpoint)
     {
         state.pendingEndpoint = newExactResidentTokenCount;
@@ -584,8 +592,10 @@ SwaKVCacheStatus BoundedSwaKVPageManager::preparePrefill(
     RequestHandle& request, std::vector<int32_t> const& inputLengths, ExternalPageLifecycle const& lifecycle)
 {
     RequestHandle::Impl& impl = checkedImpl(request);
-    ELLM_CHECK(impl.phase == RequestHandle::Impl::Phase::kAdmitted && !impl.deviceWorkPending,
-        "SWA KV cache prefill preparation requires a newly admitted request");
+    ELLM_CHECK(
+        (impl.phase == RequestHandle::Impl::Phase::kAdmitted || impl.phase == RequestHandle::Impl::Phase::kExecuting)
+            && !impl.deviceWorkPending,
+        "SWA KV cache prefill preparation requires an admitted or completed prefill request");
     ELLM_CHECK(inputLengths.size() == impl.states.size(),
         "SWA KV cache prefill lengths must describe every admitted sequence");
     for (int32_t const inputLength : inputLengths)
@@ -634,26 +644,67 @@ SwaKVCacheStatus BoundedSwaKVPageManager::completePrefill(
 SwaKVCacheStatus BoundedSwaKVPageManager::prepareDecodeStep(
     RequestHandle& request, ExternalPageLifecycle const& lifecycle, std::vector<int32_t> const* advanceCounts)
 {
-    RequestHandle::Impl& impl = checkedImpl(request);
-    ELLM_CHECK(impl.phase == RequestHandle::Impl::Phase::kExecuting && !impl.deviceWorkPending,
+    return checkedImpl(request).prepareDecodeStep(1, lifecycle, advanceCounts);
+}
+
+SwaKVCacheStatus BoundedSwaKVPageManager::prepareDecodeStep(
+    RequestHandle& request, int32_t appendTokens, ExternalPageLifecycle const& lifecycle)
+{
+    ELLM_CHECK(appendTokens > 0 && appendTokens <= mMaxAppendTokens,
+        "SWA append span exceeds the configured physical reservation");
+    return checkedImpl(request).prepareDecodeStep(appendTokens, lifecycle);
+}
+
+SwaKVCacheStatus BoundedSwaKVPageManager::RequestHandle::Impl::prepareDecodeStep(
+    int32_t appendTokens, ExternalPageLifecycle const& lifecycle, std::vector<int32_t> const* advanceCounts)
+{
+    ELLM_CHECK(phase == Phase::kExecuting && !deviceWorkPending,
         "SWA KV cache decode preparation requires terminal prior work");
-    ELLM_CHECK(advanceCounts == nullptr || advanceCounts->size() == impl.states.size(),
+    ELLM_CHECK(advanceCounts == nullptr || advanceCounts->size() == states.size(),
         "SWA KV cache decode preparation needs one advance count per slot");
-    for (size_t slot = 0; slot < impl.states.size(); ++slot)
+    int32_t const pageSize = manager->mPageSize;
+    // Validate every row before changing mappings. Proposal pages coexist with all settled history.
+    for (size_t slot = 0; slot < states.size(); ++slot)
     {
-        SwaKVCacheState& state = impl.states[slot];
-        int32_t const advanceBy = advanceCounts == nullptr ? 1 : (*advanceCounts)[slot];
+        SwaKVCacheState const& state = states[slot];
+        int32_t const advanceBy = advanceCounts == nullptr ? appendTokens : (*advanceCounts)[slot];
         ELLM_CHECK(advanceBy >= 1, "SWA KV cache decode step advances every slot by at least one token");
-        if (state.exactResidentTokenCount > std::numeric_limits<int32_t>::max() - advanceBy
-            || !advance(state, state.exactResidentTokenCount + advanceBy, static_cast<int32_t>(slot), lifecycle))
+        int64_t const endpoint = static_cast<int64_t>(state.exactResidentTokenCount) + advanceBy;
+        int64_t const firstNew = (static_cast<int64_t>(state.exactResidentTokenCount) + pageSize - 1) / pageSize;
+        int64_t const end = (endpoint + pageSize - 1) / pageSize;
+        auto const partial = findBinding(state, state.exactResidentTokenCount / pageSize);
+        bool const invalidPartial = state.exactResidentTokenCount % pageSize != 0
+            && (!partial.has_value() || externallyOwned(lifecycle, static_cast<int32_t>(slot), partial->page));
+        if (state.pendingEndpoint.has_value()
+            || endpoint > manager->mBaseCache.getKVCacheManager().getConfig().maxSequenceLength
+            || end - firstNew > static_cast<int64_t>(state.reservedPages.size()) || invalidPartial)
         {
-            impl.phase = RequestHandle::Impl::Phase::kFinishing;
+            phase = Phase::kFinishing;
             return SwaKVCacheStatus::kRequestFailed;
         }
-        bindNewPages(state, state.resident.slot);
     }
-    mSwaPageTable.uploadDirty(impl.stream);
-    impl.deviceWorkPending = true;
+    for (size_t slot = 0; slot < states.size(); ++slot)
+    {
+        SwaKVCacheState& state = states[slot];
+        int32_t const advanceBy = advanceCounts == nullptr ? appendTokens : (*advanceCounts)[slot];
+        state.roundOldEndpoint = state.exactResidentTokenCount;
+        state.pendingEndpoint = state.exactResidentTokenCount + advanceBy;
+        int32_t const firstNew
+            = static_cast<int32_t>((static_cast<int64_t>(state.exactResidentTokenCount) + pageSize - 1) / pageSize);
+        int32_t const end
+            = static_cast<int32_t>((static_cast<int64_t>(*state.pendingEndpoint) + pageSize - 1) / pageSize);
+        for (int32_t logical = firstNew; logical < end; ++logical)
+        {
+            SwaPageBinding const binding{logical, state.reservedPages.back()};
+            state.reservedPages.pop_back();
+            state.pageBindings.push_back(binding);
+            state.newPageBindings.push_back(binding);
+        }
+        state.retainedLogicalPageEnd = end;
+        manager->bindNewPages(state, state.resident.slot);
+    }
+    deviceWorkPending = true;
+    manager->mSwaPageTable.uploadDirty(stream);
     return SwaKVCacheStatus::kOk;
 }
 
@@ -661,13 +712,58 @@ SwaKVCacheStatus BoundedSwaKVPageManager::completeDecodeStep(
     RequestHandle& request, ExternalPageLifecycle const& lifecycle)
 {
     RequestHandle::Impl& impl = checkedImpl(request);
+    std::vector<SwaCommitFrontier> frontiers;
+    frontiers.reserve(impl.states.size());
+    for (SwaKVCacheState const& state : impl.states)
+    {
+        ELLM_CHECK(state.pendingEndpoint.has_value(), "SWA decode completion requires a prepared endpoint");
+        frontiers.push_back({*state.pendingEndpoint, *state.pendingEndpoint});
+    }
+    return completeDecodeStep(request, frontiers, lifecycle);
+}
+
+SwaKVCacheStatus BoundedSwaKVPageManager::completeDecodeStep(
+    RequestHandle& request, std::vector<SwaCommitFrontier> const& frontiers, ExternalPageLifecycle const& lifecycle)
+{
+    RequestHandle::Impl& impl = checkedImpl(request);
     ELLM_CHECK(impl.phase == RequestHandle::Impl::Phase::kExecuting && impl.deviceWorkPending,
         "SWA KV cache decode completion requires pending model work");
+    ELLM_CHECK(frontiers.size() == impl.states.size(), "SWA accepted frontiers do not match the active batch");
     for (size_t slot = 0; slot < impl.states.size(); ++slot)
     {
-        retire(impl.states[slot], static_cast<int32_t>(slot), lifecycle);
+        auto const& frontier = frontiers[slot];
+        auto const& state = impl.states[slot];
+        ELLM_CHECK(state.pendingEndpoint.has_value() && frontier.physical >= state.roundOldEndpoint
+                && frontier.physical <= *state.pendingEndpoint && frontier.publishable >= 0
+                && frontier.publishable <= frontier.physical
+                && frontier.physical - frontier.publishable <= mPublicationLag,
+            "SWA accepted frontier exceeds the physical reservation or publication lag contract");
     }
-    // Vanilla decoding has already reached its existing host-visible completion point.
+    for (size_t slot = 0; slot < impl.states.size(); ++slot)
+    {
+        auto& state = impl.states[slot];
+        auto const& frontier = frontiers[slot];
+        auto const keep
+            = retainedRange(frontier.physical, mPageSize, mWindowSize, SwaRetentionMode::kLive, frontier.publishable);
+        for (auto it = state.pageBindings.begin(); it != state.pageBindings.end();)
+        {
+            if (it->logicalPage < keep.begin || it->logicalPage >= keep.end)
+            {
+                state.pendingRetireBindings.push_back(*it);
+                it = state.pageBindings.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        state.pendingEndpoint = frontier.physical;
+        state.retainedLogicalPageBegin = keep.begin;
+        state.retainedLogicalPageEnd = keep.end;
+        state.retentionMode = SwaRetentionMode::kLive;
+        retire(state, static_cast<int32_t>(slot), lifecycle);
+    }
+    // Acceptance copies and host-visible accepted lengths have completed on this stream.
     impl.deviceWorkPending = false;
     return SwaKVCacheStatus::kOk;
 }

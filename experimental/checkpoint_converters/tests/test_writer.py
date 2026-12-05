@@ -22,6 +22,8 @@ import torch
 from experimental.checkpoint_converters import writer as writer_module
 from experimental.checkpoint_converters.models.gemma4 import \
     schema as gemma_schema
+from experimental.checkpoint_converters.models.gemma4 import \
+    tokenizer as gemma_tokenizer
 from experimental.checkpoint_converters.models.gemma4.flax_adapter import \
     Gemma4FlaxAdapter
 from experimental.checkpoint_converters.models.gemma4.writer import \
@@ -33,7 +35,7 @@ from experimental.checkpoint_converters.transforms import (MappingPlan,
                                                            TransformKind)
 from experimental.checkpoint_converters.writer import HFCheckpointWriter
 
-from .tokenizer_fixtures import create_conversion_paths
+from .tokenizer_fixtures import create_conversion_paths, reference_variant
 
 
 def _writer(output, max_checkpoint_file_bytes):
@@ -164,7 +166,7 @@ def test_writer_publishes_complete_hf_metadata_and_allowlisted_tokenizer(
         "tokenizer.json",
         "tokenizer_config.json",
     }
-    for name in gemma_schema.TOKENIZER_FILES:
+    for name in gemma_tokenizer.TOKENIZER_FILES:
         assert (output / name).read_bytes() == (tokenizer / name).read_bytes()
 
 
@@ -174,7 +176,7 @@ def test_writer_rejects_extra_tokenizer_assets_without_copying(tmp_path):
     staging = tmp_path / "staging"
     tokenizer.mkdir()
     staging.mkdir()
-    for name in gemma_schema.TOKENIZER_FILES:
+    for name in gemma_tokenizer.TOKENIZER_FILES:
         (tokenizer / name).write_text("{}", encoding="utf-8")
     (tokenizer / "unreviewed.json").write_text("{}", encoding="utf-8")
 
@@ -281,7 +283,7 @@ def test_generated_checkpoint_metadata_loads_through_edge_model_config(
     """Current Edge ModelConfig accepts the converter's generated config and index."""
     from tensorrt_edgellm.config import ModelConfig
 
-    config = Gemma4FlaxAdapter().build_config()
+    config = Gemma4FlaxAdapter(reference_variant()).build_config()
     (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
     (tmp_path / "model.safetensors.index.json").write_text(
         json.dumps({

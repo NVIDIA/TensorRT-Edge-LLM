@@ -27,29 +27,34 @@ namespace trt_edgellm
 namespace rt
 {
 
+class BlockTree;
 class CacheRecordStore;
 class ResourcePools;
 
-//! A non-mutating eviction simulation result.
-struct EvictionPlan
+//! Hybrid eviction plan: base pages are reclaimed individually from tree leaves; non-base resources are reclaimed
+//! via record eviction.
+struct TreeEvictionPlan
 {
     bool feasible{};
-    std::vector<RecordId> victims;
-    ResourceDemand reclaimed;
+    int32_t basePagesToEvict{};
+    std::vector<RecordId> recordVictims;
+    ResourceDemand nonBaseReclaimed;
 };
 
-//! Simulates record-level LRU eviction across all typed resource pools.
+//! Simulates eviction across all typed resource pools without mutating them.
 //!
-//! Planning is read-only. It walks records from LRU to MRU, simulates each cache-reference release, and counts a
-//! resource as reclaimed only when its simulated cache count and real active count both reach zero. This preserves
-//! shared ancestors and returns the shortest victim prefix that satisfies the complete multi-pool demand.
+//! Planning is read-only. Base pages are reclaimed individually from tree leaves first; any residual demand and all
+//! non-base resources are reclaimed by walking records from LRU to MRU, simulating each cache-reference release, and
+//! counting a resource as reclaimed only when its simulated cache count and real active count both reach zero. This
+//! preserves shared ancestors and returns the shortest victim prefix that satisfies the complete multi-pool demand.
 class EvictionPlanner
 {
 public:
-    //! Simulate cache-reference releases without modifying pools or records.
-    //! mruRecord, when present, is visited after every other record so a newly confirmed hit affects this simulation
-    //! without mutating real LRU state before acquisition succeeds.
-    static EvictionPlan plan(ResourceDemand const& demand, ResourcePools const& pools, CacheRecordStore const& records,
+    //! Hybrid planner: base pages evicted from tree leaves, non-base resources evicted via records. mruRecord, when
+    //! present, is visited after every other record so a newly confirmed hit affects this simulation without mutating
+    //! real recency state before acquisition succeeds.
+    static TreeEvictionPlan planWithTree(ResourceDemand const& demand, ResourcePools const& pools,
+        BlockTree const& tree, CacheRecordStore const& records, std::vector<PageId> const& excludePages,
         std::optional<RecordId> mruRecord = std::nullopt);
 };
 

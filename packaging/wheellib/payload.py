@@ -69,6 +69,12 @@ def _arguments(argv=None) -> argparse.Namespace:
         "--compiler-launcher",
         type=Path,
         help="Optional compiler launcher shared by C, C++, and CUDA builds.")
+    parser.add_argument(
+        "--reproducible-build",
+        choices=("ON", "OFF"),
+        help=
+        "Override CMake build normalization; omit to retain its default or cached value."
+    )
     parser.add_argument("--matrix",
                         type=Path,
                         default=REPO_ROOT / "packaging" / "variants.toml")
@@ -258,6 +264,9 @@ def _cmake_configure_command(args: argparse.Namespace, repo_root: Path,
                 f"Compiler launcher is not executable: {launcher}.")
         command.extend(f"-DCMAKE_{language}_COMPILER_LAUNCHER={launcher}"
                        for language in ("C", "CXX", "CUDA"))
+    if args.reproducible_build is not None:
+        command.append(
+            f"-DEDGELLM_REPRODUCIBLE_BUILD={args.reproducible_build}")
     command.extend(_cross_cmake_options(args, row))
     command.extend(str(value) for value in row["cmake_args"])
     return command

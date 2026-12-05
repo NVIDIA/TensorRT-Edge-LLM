@@ -372,7 +372,9 @@ def _write_graph_only(args: argparse.Namespace) -> None:
     from .core.config import BundleConfig
 
     bundle = BundleConfig.from_pretrained(args.model_dir)
-    path = write_graph_for_engines(bundle, args.engine_dir)
+    path = write_graph_for_engines(bundle,
+                                   args.engine_dir,
+                                   streaming=args.streaming)
     if path is not None:
         print(f"Multistage config: {path}")
 
@@ -517,6 +519,13 @@ def _add_build_args(parser: argparse.ArgumentParser) -> None:
         default=1,
         help=("Maximum number of sequences in an engine batch (default: "
               "%(default)s)"))
+    parser.add_argument(
+        "--streaming",
+        action="store_true",
+        help=("Emit a stage graph that streams: past a backbone, each stage "
+              "on a lane past the stages whose chunk streams it reads, the "
+              "backbone and talker publishing and reading the reply as it "
+              "grows; in any graph, a short first vocoder window."))
     parser.add_argument(
         "--reuse-llm-kv-cache",
         choices=("true", "false"),

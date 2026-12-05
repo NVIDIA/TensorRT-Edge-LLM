@@ -22,6 +22,7 @@
 // decoder implements one seating contract, so the expectation that a seated sequence decodes exactly as it does
 // alone is stated once here and called from each of them.
 
+#include "penaltyReference.h"
 #include "substituteEngine.h"
 
 #include "runtime/runtimeSession.h"
@@ -345,14 +346,48 @@ protected:
     void expectJoinerMatchesSolo(std::vector<int32_t> const& residentPrompt, std::vector<int32_t> const& joinerPrompt,
         int32_t residentRoundsBeforeTheJoiner)
     {
-        auto const residentRequest = makeTokenizedRequest(residentPrompt, kSessionGenerateLength);
-        auto const joinerRequest = makeTokenizedRequest(joinerPrompt, kSessionGenerateLength);
+        expectSeatedMatchesSolo(makeTokenizedRequest(residentPrompt, kSessionGenerateLength),
+            markovContinuation(residentPrompt, kSessionGenerateLength),
+            makeTokenizedRequest(joinerPrompt, kSessionGenerateLength),
+            markovContinuation(joinerPrompt, kSessionGenerateLength), residentRoundsBeforeTheJoiner);
+    }
+
+    //! A penalized sequence seated beside an unpenalized resident decodes exactly as it does alone.
+    //!
+    //! Given a resident without penalties, and a joiner with presence and frequency penalties whose substitute
+    //!       continuation repeats a token
+    //! When the joiner is seated while the resident is mid-generation
+    //! Then each produces what it produces alone, the joiner the host's penalized greedy decode: the joiner's
+    //!      penalties reached its own slot and no other
+    void expectPenalizedJoinerMatchesSolo()
+    {
+        std::vector<int32_t> const residentPrompt{5, 9, 17, 33, 21};
+        std::vector<int32_t> const joinerPrompt{4, 5, 6, 15};
+        trt_edgellm::PenaltyParams const params{2.0F, 2.0F, 1.0F};
+        auto joinerRequest = makeTokenizedRequest(joinerPrompt, kSessionGenerateLength);
+        joinerRequest.requests[0].presencePenalty = params.presence;
+        joinerRequest.requests[0].frequencyPenalty = params.frequency;
+        auto const joinerAlone = penalizedGreedy(joinerPrompt, kSessionGenerateLength, params,
+            [](int32_t token, int32_t position) { return fakeLogitRow(markovNext(token, position)); });
+        ASSERT_NE(joinerAlone, markovContinuation(joinerPrompt, kSessionGenerateLength))
+            << "the penalty must change the joiner's decode";
+        expectSeatedMatchesSolo(makeTokenizedRequest(residentPrompt, kSessionGenerateLength),
+            markovContinuation(residentPrompt, kSessionGenerateLength), joinerRequest, joinerAlone,
+            /*residentRoundsBeforeTheJoiner=*/2);
+    }
+
+    //! The body of the two seating expectations above: each request decodes @p residentAlone and @p joinerAlone
+    //! alone, and the same, rounds included, when the joiner is seated beside the resident.
+    void expectSeatedMatchesSolo(rt::LLMGenerationRequest const& residentRequest,
+        std::vector<int32_t> const& residentAlone, rt::LLMGenerationRequest const& joinerRequest,
+        std::vector<int32_t> const& joinerAlone, int32_t residentRoundsBeforeTheJoiner)
+    {
         rt::LLMGenerationResponse const residentBlocking = decodeBlocking(residentRequest);
         rt::LLMGenerationResponse const joinerBlocking = decodeBlocking(joinerRequest);
         ASSERT_EQ(residentBlocking.outputIds.size(), 1U);
         ASSERT_EQ(joinerBlocking.outputIds.size(), 1U);
-        EXPECT_EQ(residentBlocking.outputIds.front(), markovContinuation(residentPrompt, kSessionGenerateLength));
-        EXPECT_EQ(joinerBlocking.outputIds.front(), markovContinuation(joinerPrompt, kSessionGenerateLength));
+        EXPECT_EQ(residentBlocking.outputIds.front(), residentAlone);
+        EXPECT_EQ(joinerBlocking.outputIds.front(), joinerAlone);
 
         rt::LLMInferenceRuntime runtime = makeMarkovRuntime();
         ASSERT_TRUE(runtime.supportsSeatedAdmission());
@@ -403,6 +438,34 @@ protected:
         ASSERT_EQ(driver.outcomes().count(1), 1U);
         EXPECT_EQ(driver.outcomes().at(1).outputIds, residentBlocking.outputIds);
         EXPECT_EQ(driver.outcomes().at(1).specVerifyCounts, residentBlocking.specVerifyCounts);
+    }
+
+    //! A penalized request decodes what the host's penalized greedy decode of the substitute model gives.
+    //!
+    //! Given prompts whose substitute continuations repeat a token, one eight positions apart and one at the very
+    //!       next position, so the repeat can fall within one round's drafts, and presence and frequency penalties
+    //!       strong enough to move the argmax off any generated token
+    //! When each is decoded speculatively
+    //! Then the output is the host's penalized greedy decode, which differs from the unpenalized continuation
+    void expectPenalizedDecodeMatchesTheHostDecode()
+    {
+        trt_edgellm::PenaltyParams const params{2.0F, 2.0F, 1.0F};
+        for (std::vector<int32_t> const& prompt :
+            {std::vector<int32_t>{5, 9, 17, 33, 21}, std::vector<int32_t>{4, 5, 6, 15}})
+        {
+            SCOPED_TRACE(::testing::Message() << "prompt ending in " << prompt.back());
+            auto const expected = penalizedGreedy(prompt, kSessionGenerateLength, params,
+                [](int32_t token, int32_t position) { return fakeLogitRow(markovNext(token, position)); });
+            ASSERT_NE(expected, markovContinuation(prompt, kSessionGenerateLength))
+                << "the penalty must change the decode";
+
+            auto request = makeTokenizedRequest(prompt, kSessionGenerateLength);
+            request.requests[0].presencePenalty = params.presence;
+            request.requests[0].frequencyPenalty = params.frequency;
+            rt::LLMGenerationResponse const response = decodeBlocking(request);
+            ASSERT_EQ(response.outputIds.size(), 1U);
+            EXPECT_EQ(response.outputIds[0], expected);
+        }
     }
 
     //! The seating expectations every speculative decoder meets: a seated joiner with a prompt, and with a

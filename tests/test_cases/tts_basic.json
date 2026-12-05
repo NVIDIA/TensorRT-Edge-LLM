@@ -19,6 +19,17 @@
         {
             "speaker": "aiden",
             "messages": [{"role": "assistant", "content": "今天天气很好。"}]
+        },
+        {
+            "messages": [{"role": "assistant", "content": "The weather is sunny and warm."}]
+        },
+        {
+            "sampling": {"talker_temperature": 0.7},
+            "messages": [{"role": "assistant", "content": "NVIDIA is a leading technology company."}]
+        },
+        {
+            "sampling": {"repetition_penalty": 1.2},
+            "messages": [{"role": "assistant", "content": "NVIDIA is a leading technology company."}]
         }
     ]
 }

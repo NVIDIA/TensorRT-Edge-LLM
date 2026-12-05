@@ -1,5 +1,48 @@
 # Release Notes
 
+## 0.12.1
+
+### Models and generation
+
+- Added support for [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)
+- Added DFlash2 and DDTree speculative decoding for Qwen4-35B-A3B NVFP4 through ONNX export and checkpoint-direct builds
+- Added FP16 LiquidAI LFM2.5-2.6B and LFM3-1.7B support through ONNX export and checkpoint-direct builds
+- Added presence, frequency, and repetition penalties to chat and text completion requests
+- Added streaming speech execution across multi-stage runtime lanes
+- Added bounded sliding-window KV storage for Gemma 4 speculative decoding and reduced speculative decoding memory use
+
+### Runtime and workflows
+
+- Added CUDA graph replay for the Alpamayo action expert
+- Improved Mamba prefill state handling and long-piece BPE tokenization
+- Improved W2A16 MoE performance on Thor
+- Added TensorRT 11 native wheel payloads for Jetson Thor on JetPack 7.2 and DGX Spark alongside TensorRT 10 payloads
+- Added native Windows ARM64 source-build guidance for RTX Spark with TensorRT-RTX
+- Added an interactive performance explorer and a speculative decoding comparison for Jetson AGX Thor
+
+### Safety
+
+- Added InternVL3-1B FP8 Safety runtime support
+- Added end-to-end benchmark reporting to the Safety inference example and TensorRT CPU-only API support for remote-autotuned Safety builds
+
+### Fixes
+
+- Made NVFP4 MoE reduction deterministic on Thor and Blackwell datacenter GPUs. Rebuild existing NVFP4 MoE engines after upgrading
+- Fixed NVFP4 engine builds with TensorRT 10.13 and 10.14
+- Fixed Blackwell GEMM bias tiling and disabled split-K for narrow Marlin dense projections
+- Fixed LoRA adapter binding for FP16 and fused-QKV linear layers
+- Fixed DFlash KV-pool initialization after CUDA graph warm-up and rejected incompatible base/draft target-layer configurations
+- Fixed NaN contamination from padded speculative verification trees and corrected DDTree proposal-count metrics
+- Fixed Gemma 4 Unified image calibration for FP8 and NVFP4, and derived tokenizer metadata from model assets
+- Kept the Gemma 4 E2B shared PLE projection in FP16 by default during checkpoint quantization
+- Fixed Cosmos3 HWC patch-weight preservation during ONNX export
+- Fixed checkpoint-direct n-gram history emission
+- Fixed the TTS server's handling of LLM-only keyword arguments
+
+### Known limitations
+
+- ONNX export for Qwen4-35B-A3B FP16 with DFlash2 is blocked by a per-layer embedding export issue. Use the NVFP4 base model for this path
+
 ## 0.12.0
 
 ### Key features

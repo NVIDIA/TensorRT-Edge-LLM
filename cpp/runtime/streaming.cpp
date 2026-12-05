@@ -471,42 +471,6 @@ void emitChunks(DecodingInferenceContext& context, tokenizer::Tokenizer const& t
     }
 }
 
-void emitTokenCallbackForSlot(DecodingInferenceContext& context, int32_t row)
-{
-    if (!context.onTokenGenerated.has_value())
-    {
-        return;
-    }
-    auto const& slotTokens = context.tokenIds[row];
-    if (slotTokens.empty() || static_cast<size_t>(row) >= context.callbackEmittedTokenCounts.size())
-    {
-        return;
-    }
-
-    auto const& callback = context.onTokenGenerated.value();
-    int32_t emittedCount = context.callbackEmittedTokenCounts[row];
-    emittedCount = std::clamp(emittedCount, 0, static_cast<int32_t>(slotTokens.size()));
-    bool const slotFinished = context.finishedStates[row] != 0;
-    for (int32_t tokenIdx = emittedCount; tokenIdx < static_cast<int32_t>(slotTokens.size()); ++tokenIdx)
-    {
-        bool const isLastNewToken = tokenIdx + 1 == static_cast<int32_t>(slotTokens.size());
-        callback(TokenCallbackInfo{slotTokens[tokenIdx], row, context.generationRound, slotFinished && isLastNewToken});
-    }
-    context.callbackEmittedTokenCounts[row] = static_cast<int32_t>(slotTokens.size());
-}
-
-void emitTokenCallbacks(DecodingInferenceContext& context)
-{
-    if (!context.onTokenGenerated.has_value())
-    {
-        return;
-    }
-    for (int32_t i = 0; i < context.activeBatchSize; ++i)
-    {
-        emitTokenCallbackForSlot(context, i);
-    }
-}
-
 //=============================================================================
 // StreamChannelFinalizer — RAII terminal-chunk guarantee
 //=============================================================================

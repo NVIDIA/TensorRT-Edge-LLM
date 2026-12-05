@@ -98,6 +98,13 @@ pytest --priority=l0_e2e_orin -v
 - **Pipeline Tests** (`test_llm_pipeline.py`, `test_vlm_pipeline.py`) - End-to-end inference
 - **Common Tests** (`test_common.py`) - Build and unit tests
 
+CUDA-stub unit tests also use `test_common.py`, with cases selected by
+`test_lists/cuda_stub.yml` and commands executed by the shared `run_command`
+helper. Build with `EDGELLM_BUILD_CUDA_CHECK_TESTS=ON`, then run
+`python3 -m pytest tests/defs/test_common.py::test_cuda_stub_unit_tests --priority=cuda_stub`
+using the environment setup in the
+[CUDA stub framework README](../unittests/cudaStub/README.md).
+
 ### L0 Model Cases
 
 L0 deployment coverage is organized by base model in `model_configs/l0/`.
@@ -127,6 +134,10 @@ tests/
 ├── test_cases/             # Test input/reference data
 └── conftest.py            # Pytest configuration
 ```
+
+Checkpoint export tests infer `Qwen4-*` checkpoint names as VLMs, including
+quantized variants and MTP exports. Include `vitfp8` when the checkpoint's
+vision encoder uses FP8 so its output is stored under `visual-fp8`.
 
 ### Model Directory Structure
 **ONNX Models (`ONNX_DIR/`):**
@@ -235,3 +246,31 @@ The opt-in server stress suite covers concurrent requests, overload recovery,
 cancellation, sustained load, and process lifecycle on x86 and DGX Spark.
 See [Server stress testing](server_stress/README.md) for setup, pytest commands,
 configuration, result metrics, and the HTTP benchmark CLI.
+
+### Speculative runtime command generation
+
+C++ inference, benchmark, direct-builder runtime, and server commands share the
+chain-mode decision in `defs/utils/command_generation.py`. For MTP, DFlash,
+JetSpec, Domino, and DSpark with `eagle_draft_top_k == 1`, commands omit the
+verify-token argument so the runtime derives it as proposal tokens plus one.
+Tree modes and EAGLE retain the explicit count. C++ commands use `svt`
+(defaulting to `mvts`); server commands use `mvts`.
+
+## Omni streaming QA cases
+
+Append `-streaming` to a `test_inference_multistage` parameter to compare
+whole-utterance speech with streaming speech in an independent case. The
+streaming variant supports text, image, and audio input and requires Talker
+and vocoder engines in the checkpoint-direct bundle. Unsuffixed parameters
+retain their existing text or whole-utterance/windowed checks.
+
+Streaming cases write a private graph under their log directory. Relative
+stage artifact paths resolve through a `bundle` symbolic link created on the
+inference host; the shared engine graph remains unchanged. Keep the engine
+bundle available until inference finishes. An existing link to the same
+bundle is reusable; a conflicting link or directory must be resolved before
+rerunning. Both streaming outputs are scored against the dataset reference.
+
+External test runners must select the inference engine root in `env_config`
+before invoking a case. SDK graph preparation and engine-file checks use that
+configured path directly.

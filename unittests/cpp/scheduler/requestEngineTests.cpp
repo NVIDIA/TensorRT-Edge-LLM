@@ -539,7 +539,7 @@ TEST(RequestEngineTests, RequestsRunOneAtATimeAndInOrder)
 
 TEST(RequestEngineTests, SubmitRejectsWhatIsNotServed)
 {
-    // Per-request LoRA, speech output and trajectory execution carry state only the runtime's
+    // Per-request LoRA and trajectory execution carry state only the runtime's
     // blocking-path assembly fills. The refusal is permanent, so it happens at submit with the
     // alternative named -- deliberately not a SubmitError, which means transient backpressure and
     // invites a retry -- rather than through a second control plane.
@@ -549,10 +549,6 @@ TEST(RequestEngineTests, SubmitRejectsWhatIsNotServed)
     LLMGenerationRequest withLora = makeRequest("hello");
     withLora.loraWeightsName = "adapter-a";
     EXPECT_THROW(engine.submit(std::move(withLora)), std::invalid_argument);
-
-    LLMGenerationRequest audio = makeRequest("speak");
-    audio.generateAudio = true;
-    EXPECT_THROW(engine.submit(std::move(audio)), std::invalid_argument);
 
     LLMGenerationRequest trajectory = makeRequest("act");
     trajectory.requests.front().pastTrajectory = std::vector<PastTrajectoryPoint>{{0.0F, 0.0F, 0.0F}};

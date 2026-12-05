@@ -38,11 +38,17 @@ protected:
     //! Writes a one-request file whose `guided_decoding` is @p guidedDecoding, plus @p extraRequests.
     std::filesystem::path writeRequests(std::string const& guidedDecoding, std::string const& extraRequests = "")
     {
+        return writeFile(R"({"requests": [{"messages": [{"role": "user", "content": "hi"}], "guided_decoding": )"
+            + guidedDecoding + "}" + extraRequests + "]}");
+    }
+
+    //! Writes @p contents as this test's request file.
+    std::filesystem::path writeFile(std::string const& contents)
+    {
         std::string const testName = ::testing::UnitTest::GetInstance()->current_test_info()->name();
         mPath = std::filesystem::temp_directory_path() / ("requestFileParserTest_" + testName + ".json");
         std::ofstream file(mPath);
-        file << R"({"requests": [{"messages": [{"role": "user", "content": "hi"}], "guided_decoding": )"
-             << guidedDecoding << "}" << extraRequests << "]}";
+        file << contents;
         return mPath;
     }
 
@@ -76,6 +82,29 @@ TEST_F(RequestFileParserTest, OverrideTurnsJumpForwardOnForGuidedRequestsOnly)
     ASSERT_EQ(batches.size(), 2U);
     EXPECT_TRUE(batches[0].requests.front().guidedDecoding->jumpForward);
     EXPECT_FALSE(batches[1].requests.front().guidedDecoding.has_value());
+}
+
+// Given top-level penalties and three requests that set none, only repetition_penalty, and all three of their own
+// When parsed
+// Then each request keeps the top-level value of every key it leaves out and its own value of every key it sets
+TEST_F(RequestFileParserTest, PenaltiesOverrideTheTopLevelKeyByKey)
+{
+    auto const path = writeFile(R"({"presence_penalty": 0.5, "frequency_penalty": -0.25, "repetition_penalty": 1.2,
+        "batch_size": 3, "requests": [
+        {"messages": [{"role": "user", "content": "a"}]},
+        {"messages": [{"role": "user", "content": "b"}], "repetition_penalty": 1.5},
+        {"messages": [{"role": "user", "content": "c"}], "presence_penalty": 0, "frequency_penalty": 2,
+         "repetition_penalty": 1}]})");
+    auto const [loraMap, batches] = parseRequestFile(path);
+    ASSERT_EQ(batches.size(), 1U);
+    auto const& requests = batches.front().requests;
+    ASSERT_EQ(requests.size(), 3U);
+    auto const penalties = [](rt::LLMGenerationRequest::Request const& request) {
+        return std::vector<float>{request.presencePenalty, request.frequencyPenalty, request.repetitionPenalty};
+    };
+    EXPECT_EQ(penalties(requests[0]), (std::vector<float>{0.5F, -0.25F, 1.2F}));
+    EXPECT_EQ(penalties(requests[1]), (std::vector<float>{0.5F, -0.25F, 1.5F}));
+    EXPECT_EQ(penalties(requests[2]), (std::vector<float>{0.0F, 2.0F, 1.0F}));
 }
 
 } // namespace

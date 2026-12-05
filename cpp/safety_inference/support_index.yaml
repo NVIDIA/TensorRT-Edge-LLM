@@ -54,6 +54,10 @@ capabilities:
 reused_standard_sources:
   - 3rdParty/nlohmannJson/single_include/nlohmann/json.hpp
   - 3rdParty/nlohmannJson/single_include/nlohmann/json_fwd.hpp
+  # Temporary third-party allowance for example image decoding; design section 4.1.
+  - 3rdParty/stb/stb_image.h
+  # Build-only generator for the example's revision/dirty report fields.
+  - examples/cpp/benchSourceRevision.cmake
 
 boundary_gate:
   version: 1
@@ -72,7 +76,7 @@ boundary_gate:
       artifact_kind: executable
     llm_inference_safe:
       required: false
-      admitted_targets: [llm_inference_safe, edgellmSafetyRuntime, NvInfer_edgellm_plugin_safe]
+      admitted_targets: [llm_inference_safe, edgellmSafetyRuntime, NvInfer_edgellm_plugin_safe, safetyBenchSourceRevision]
       artifact_kind: executable
   source_rules:
     - {id: source-cub, pattern: 'cub/'}

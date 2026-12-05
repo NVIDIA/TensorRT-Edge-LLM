@@ -147,7 +147,9 @@ class MMLUDataset(EdgeLLMDataset):
         if include_answer:
             answer_letter = chr(ord('A') + data["answer"])
             example += f" {answer_letter}\n\n"
-        else:
+        elif self.apply_chat_template is not False:
+            # Without a chat template the model continues right here, and
+            # the few-shot answers carry the space inside the letter token.
             example += " "
 
         return example

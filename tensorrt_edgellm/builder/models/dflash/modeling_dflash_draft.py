@@ -19,6 +19,8 @@ from typing import Dict
 import numpy as np
 import tensorrt as trt
 
+from tensorrt_edgellm.dflash import DFlashVersion
+
 from ...core import config as core_config
 from ...core import quantization
 from ...ops import (GatedMLP, Linear, Module, NetworkModule, RMSNorm,
@@ -149,6 +151,9 @@ class DFlashProposalAttention(TreeAttention):
             qkv_scales=qkv_scales,
             attention_mask=attention_mask,
             attention_pos_id=attention_pos_id,
+            enable_contiguous_query_swa=(self.sliding_window_size > 0 and
+                                         cfg.dflash_version == DFlashVersion.V2
+                                         and cfg.dflash2_is_causal),
         )
         attention = attention.reshape(
             (0, cfg.num_attention_heads * self.head_dim))

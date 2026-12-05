@@ -35,6 +35,7 @@ cd "$REPO_DIR"
 | DFlash | `nvidia/Nemotron-3.5-Bolt-E4B-BF16` | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-DFlash` | One block-8 draft pass |
 | DFlash2 | `Qwen/Qwen3.8-27B` | `z-lab/Qwen3.8-27B-DFlash2` | One selector-guided block-8 draft pass |
 | DFlash2 | `RadixArk/Muse-Glimmer-NVFP4` | `incoai/Muse-Glimmer-30B-DFlash2` | One selector-guided block-16 draft pass |
+| DFlash2 | `RadixArk/Qwen4-35B-A3B-NVFP4` | `RadixArk/Qwen4-35B-A3B-Dflash2` | One causal, sliding-window, selector-guided block-8 draft pass |
 | LiLiCorr | `nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB` | `nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr` | Seven proposed tokens from a top-8 candidate lattice, eight verification positions |
 | DSpark | `Qwen/Qwen3-4B` | `deepseek-ai/dspark_qwen3_4b_block7` | Seven proposed tokens, eight verification positions |
 | JetSpec | `Qwen/Qwen3-8B` | `JetSpec/jetspec-qwen3-8b` | Block-16 draft, top-7 branching tree verification |

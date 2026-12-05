@@ -15,9 +15,25 @@ description: Migrate an existing TensorRT Edge-LLM deployment, integration, or d
 A migration is a tested old-to-new mapping for a real workload. It is not a
 changelog summary and not a blind dependency upgrade.
 
+## Scope check (do this first)
+
+Ask whether a working old deployment or a pinned old revision exists. If there is
+none (a new board, a first conversion, a first run), this skill does not apply:
+do not capture a baseline, run `compare_surfaces.py`, or write a mapping table.
+Answer in a few lines instead: set up the environment with `edge-llm-install`,
+convert the checkpoint with `edge-llm-convert-model` (`trtedge export` then
+`trtedge build`), and run it with `trtedge serve`. Use only `trtedge` commands,
+never the removed `tensorrt-edgellm-*` console scripts.
+
 ## Instructions
 
 Capture the old baseline, compare source-backed surfaces with the helper script, write the old-to-new mapping before editing, then apply and validate incrementally in Phases 1 to 4. Report with Completion.
+
+Before proposing any edit, lay out the baseline capture, the `compare_surfaces.py`
+command, and the old-to-new mapping table. When only the platform stack changes at
+the same revision (JetPack, DriveOS, CUDA, or TensorRT), follow "Platform-stack-only
+migration" below. A first-time install or a conversion is out of scope: hand off to
+`edge-llm-install`, `edge-llm-convert-model`, or the `trtedge` CLI.
 
 ## Inputs
 
@@ -114,9 +130,24 @@ Divergence unexplained by the target changelog is an accuracy issue:
 
 ### Platform-stack-only migration
 
-Confirm the target row in the target revision's support matrix. Reconfigure
-from an empty build directory, regenerate/select CuTe DSL artifacts for the
-target SM/CUDA, and rebuild engines. “The libraries load” is not enough.
+Same Edge-LLM revision, new JetPack, DriveOS, CUDA, or TensorRT. Loaded libraries,
+a passing `trtedge --help`, and reused engines prove nothing here. Do these in order:
+
+1. Do not reuse the old engines or the old build directory. CUDA, TensorRT, the
+   platform SDK, and the target SM are rebuild boundaries.
+2. Confirm the target row (platform release, CUDA, TensorRT) in the target
+   revision's support matrix,
+   `docs/source/user_guide/getting_started/support-matrix.md`. Stop when there is none.
+3. Capture the baseline workload's output on the old stack first (Phase 1), and keep
+   the old artifacts untouched.
+4. Reconfigure from an empty build directory with the documented configure command
+   for the target (`edge-llm-install`), and regenerate or select the CuTe DSL
+   artifacts for the target SM and CUDA version.
+5. Re-export ONNX where the exporter or plugin contract changed, and rebuild every
+   engine (`edge-llm-convert-model`).
+6. Run the baseline workload on the new stack and compare deterministic output.
+   Divergence the target changelog does not explain goes to the few-layer test and
+   then `edge-llm-accuracy-debugging`.
 
 ### Checkpoint family revision
 

@@ -51,6 +51,7 @@ PRE_QUANTIZED_MODELS: frozenset = frozenset({
     "Phi-4-multimodal-instruct-FP8",
     "Muse-Glimmer-NVFP4",
     "nvidia-diffusiongemma-26B-A4B-it-NVFP4",
+    "Qwen3.8-27B-NVFP4",
 })
 
 
@@ -256,8 +257,16 @@ def infer_checkpoint_export_model_type(param_str: str) -> ModelType:
         return ModelType.TTS
     if "omni" in base.lower():
         return ModelType.OMNI
-    if (base == "Qwen3.8-Flash-Next" or "-VL-" in base
-            or base.startswith("InternVL") or base.startswith("Cosmos3-Edge")
+    # Visual-encoder shape tokens (mnit/mxit/mxpiit) are VLM/OMNI/VLA-only
+    # (ParameterSpec in this file). A model name that doesn't match any of
+    # the known VLM naming patterns below but carries one of these tokens
+    # (e.g. a text-primary checkpoint with a VLM build variant, such as
+    # gemma-4/Nemotron-3.5-Bolt-E4B/Qwen3.8-27B) is still a VLM case.
+    if any(part.startswith(("mnit", "mxit", "mxpiit")) for part in parts):
+        return ModelType.VLM
+    if (base.startswith("Qwen4-") or base == "Qwen3.8-Flash-Next"
+            or "-VL-" in base or base.startswith("InternVL")
+            or base.startswith("Cosmos3-Edge")
             or base.startswith("Cosmos-Reason")
             or "multimodal" in base.lower()):
         return ModelType.VLM
@@ -415,6 +424,10 @@ MODEL_NAME_TO_DFLASH_DRAFT_MODELS_MAP = {
     },
 }
 
+# Base models whose DFlash drafts share one base ONNX prefix but need distinct
+# base dirs (``llm-base-dflash-<draft_model_id>-*``).
+_DFLASH_PER_DRAFT_BASE_MODELS = frozenset({"gemma-4-12B-it"})
+
 # Base model + JetSpec ``draft_model_id`` -> draft checkpoint folder name.
 MODEL_NAME_TO_JETSPEC_DRAFT_MODELS_MAP = {
     "Qwen3-8B": {
@@ -482,9 +495,6 @@ GEMMA4_MTP_ASSISTANT_MODELS_MAP = {
 # The public DeepSpec block7 model targets Qwen3-4B and uses a linear block
 # proposal length of 7, therefore runtime specVerifyTokens must be 8.
 MODEL_NAME_TO_DSPARK_DRAFT_MODELS_MAP = {
-    "Qwen3.8-27B": {
-        "block7": "RadixArk/Qwen3.8-27B-DSpark",
-    },
     "Qwen3-4B": {
         "block7": "deepseek-ai/dspark_qwen3_4b_block7",
     },
@@ -505,6 +515,9 @@ MODEL_NAME_TO_DSPARK_DRAFT_MODELS_MAP = {
         "block7": "deepseek-ai/dspark_qwen3_4b_block7",
     },
     "NVIDIA-Nemotron-3.5-Lightning-30B-A3B": {
+        "block8": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4-DSpark",
+    },
+    "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4": {
         "block8": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4-DSpark",
     },
 }
@@ -582,7 +595,6 @@ class TestConfig:
     is_domino_tree: Optional[bool] = None
     is_dspark: Optional[bool] = None
     is_dspark_tree: Optional[bool] = None
-
     # Directory paths
     llm_models_dir: Optional[str] = None
     edgellm_data_dir: Optional[str] = None
@@ -645,6 +657,7 @@ class TestConfig:
     test_case: Optional[str] = None
     input_file: Optional[str] = None
     metric_checks: Optional[dict] = None
+    baseline_required: bool = True
     # Also run multistage_inference on the same engines; its output must match.
     multistage_parity: Optional[bool] = None
 
@@ -683,6 +696,7 @@ class TestConfig:
     vocab_reduction_max_samples: Optional[int] = None
 
     warmup: Optional[int] = None
+    enable_action_cuda_graph: bool = True
 
     # kernel_bench parameters
     bench_mode: Optional[str] = None
@@ -1111,14 +1125,6 @@ class TestConfig:
                 parameters[f"is_{method}"] = True
                 if tree:
                     parameters[f"is_{method}_tree"] = True
-            elif method is not None:
-                raise ValueError(f"Unsupported speculative decoding: {method}")
-            if tree and method not in {
-                    "dflash", "jetspec", "domino", "dspark"
-            }:
-                raise ValueError(
-                    "Tree speculative decoding requires DFlash, JetSpec, "
-                    "Domino, or DSpark")
 
             if (task_type != TaskType.EXPORT
                     and "max_seq_len" not in parameters
@@ -1144,9 +1150,14 @@ class TestConfig:
                 task_type=task_type,
                 llm_precision=llm_precision,
                 lm_head_precision=parameters.pop("lm_head_precision", "fp16"),
+                # E2E_BENCH: only the server path's get_torch_model_dir()
+                # reads this; without it, resolve_checkpoint()'s torch_roots
+                # was empty and direct-alias checkpoints (no HF "/" in the
+                # name) fell through to a Hub download instead of the
+                # mounted NFS.
                 llm_models_dir=(env_config.llm_models_dir if task_type
-                                in (TaskType.EXPORT,
-                                    TaskType.CHECKPOINT_BUILD) else None),
+                                in (TaskType.EXPORT, TaskType.CHECKPOINT_BUILD,
+                                    TaskType.E2E_BENCH) else None),
                 edgellm_data_dir=env_config.edgellm_data_dir,
                 vlmevalkit_data_dir=env_config.vlmevalkit_data_dir,
                 onnx_dir=env_config.onnx_dir,
@@ -1415,20 +1426,24 @@ class TestConfig:
             parsed_params['audio_precision'] = "fp16"
 
         # Create base config object
-        config = cls(param_str=param_str,
-                     model_name=model_name,
-                     model_type=model_type,
-                     task_type=task_type,
-                     llm_precision=llm_precision,
-                     lm_head_precision=lm_head_precision,
-                     llm_models_dir=env_config.llm_models_dir if task_type
-                     in (TaskType.EXPORT, TaskType.CHECKPOINT_BUILD) else None,
-                     edgellm_data_dir=env_config.edgellm_data_dir,
-                     vlmevalkit_data_dir=env_config.vlmevalkit_data_dir,
-                     onnx_dir=env_config.onnx_dir,
-                     engine_dir=env_config.engine_dir
-                     if task_type != TaskType.EXPORT else None,
-                     test_log_dir=env_config.test_log_dir)
+        config = cls(
+            param_str=param_str,
+            model_name=model_name,
+            model_type=model_type,
+            task_type=task_type,
+            llm_precision=llm_precision,
+            lm_head_precision=lm_head_precision,
+            # See the explicit-model-parameters branch above for
+            # why E2E_BENCH is included here.
+            llm_models_dir=env_config.llm_models_dir
+            if task_type in (TaskType.EXPORT, TaskType.CHECKPOINT_BUILD,
+                             TaskType.E2E_BENCH) else None,
+            edgellm_data_dir=env_config.edgellm_data_dir,
+            vlmevalkit_data_dir=env_config.vlmevalkit_data_dir,
+            onnx_dir=env_config.onnx_dir,
+            engine_dir=env_config.engine_dir
+            if task_type != TaskType.EXPORT else None,
+            test_log_dir=env_config.test_log_dir)
 
         # Apply validated parameters to config
         for param_name, value in parsed_params.items():
@@ -1561,6 +1576,8 @@ class TestConfig:
                     self.is_dspark = False
                 if self.is_dspark_tree is None:
                     self.is_dspark_tree = False
+                if self.in_flight_batching is None:
+                    self.in_flight_batching = False
                 if self.draft_llm_precision is not None and self.draft_lm_head_precision is None:
                     self.draft_lm_head_precision = "fp16"
                 if self.eagle_draft_top_k is None:
@@ -1645,8 +1662,6 @@ class TestConfig:
         if self.nvfp4_moe_target and self.llm_precision != "nvfp4":
             raise ValueError(
                 "nvfp4_moe_target is only valid for nvfp4 LLM precision.")
-        if self.max_kv_pool_pages is not None and self.max_kv_pool_pages <= 0:
-            raise ValueError("max_kv_pool_pages must be positive when set.")
         if self.ple_residency not in {None, "resident", "cached"}:
             raise ValueError("ple_residency must be resident or cached.")
         if self.ple_residency == "cached" and self.ple_cache_slots is None:
@@ -2092,6 +2107,20 @@ class TestConfig:
         base_name = self._strip_model_quant_suffixes(self.model_name)
         return MODEL_NAME_TO_DFLASH_DRAFT_MODELS_MAP.get(base_name)
 
+    def _dflash_base_draft_tag(self) -> str:
+        """Draft id for the DFlash base ONNX dir, empty unless the base needs one.
+
+        The base graph carries the draft's ``target_layer_ids``, so drafts that
+        share one ``llm-base-dflash-*`` name overwrite each other's export.
+        Models whose drafts already land in separate dirs (Muse-Glimmer's
+        ``dflash`` vs ``dflash2``) and single-draft models keep the plain name.
+        """
+        if (self.model_name in _DFLASH_PER_DRAFT_BASE_MODELS
+                or self._strip_model_quant_suffixes(
+                    self.model_name) in _DFLASH_PER_DRAFT_BASE_MODELS):
+            return self.draft_model_id or ""
+        return ""
+
     def get_dflash_draft_model_dir(self) -> str:
         """Get DFlash draft checkpoint directory using draft_model_id."""
         if self.draft_checkpoint_dir:
@@ -2456,12 +2485,17 @@ class TestConfig:
         elif self.is_dflash:
             variant = "dflash2" if self.is_dflash2 else "dflash"
             prefix = f"llm-base-{variant}"
+            draft_tag = self._dflash_base_draft_tag()
+            if draft_tag:
+                prefix += f"-{draft_tag}"
         elif self.is_jetspec:
             prefix = f"llm-base-jetspec"
         elif self.is_domino:
             prefix = f"llm-base-domino"
         elif self.is_dspark:
             prefix = f"llm-base-dspark"
+        elif self.is_eagle and self.draft_model_id == "eagle4":
+            prefix = "llm-base-eagle4"
         elif self.is_eagle:
             prefix = "llm-base"
         else:
@@ -2626,6 +2660,30 @@ class TestConfig:
             return local
         return None
 
+    def _pre_quantized_official_block_draft_dir(self) -> Optional[str]:
+        """Official draft dir when it ships pre-quantized under its own name.
+
+        Some official drafts (for example the Lightning DFlash/DSpark and the
+        Bolt LiLiCorr drafts) are published already quantized, so no
+        ``<name>-<quant>`` directory derived from the case ID exists.
+        """
+        try:
+            if self.is_dflash:
+                official = self.get_dflash_draft_model_dir()
+            elif self.is_jetspec:
+                official = self.get_jetspec_draft_model_dir()
+            elif self.is_domino:
+                official = self.get_domino_draft_model_dir()
+            elif self.is_dspark:
+                official = self.get_dspark_draft_model_dir()
+            else:
+                return None
+        except ValueError:
+            return None
+        if os.path.isfile(os.path.join(official, "hf_quant_config.json")):
+            return official
+        return None
+
     def get_block_draft_checkpoint_dir(self) -> str:
         """Resolve the requested precision for DFlash, JetSpec, Domino, or DSpark export."""
         if self.draft_checkpoint_dir:
@@ -2637,8 +2695,14 @@ class TestConfig:
                 return local
             name = self.get_quantized_draft_checkpoint_dir_name()
             if name:
-                return self._resolve_draft_model_dir(
-                    [name], self._draft_hub_search_roots())
+                try:
+                    return self._resolve_draft_model_dir(
+                        [name], self._draft_hub_search_roots())
+                except ValueError:
+                    official = self._pre_quantized_official_block_draft_dir()
+                    if official:
+                        return official
+                    raise
             raise ValueError("Quantized draft checkpoint name required")
         if self.is_dflash:
             return self.get_dflash_draft_model_dir()
@@ -2770,10 +2834,6 @@ class TestConfig:
         """Get CodePredictor engine directory (TTS only). Subdir under LLM engine dir."""
         return os.path.join(self.get_llm_engine_dir(), "code_predictor")
 
-    def get_code2wav_engine_dir(self) -> str:
-        """Get Code2Wav engine directory (TTS only). Subdir under LLM engine dir."""
-        return os.path.join(self.get_llm_engine_dir(), "code2wav")
-
     def get_visual_engine_dir(self) -> str:
         """Get visual engine directory"""
         name = f"visual-{self.visual_precision}"
@@ -2877,6 +2937,8 @@ class TestConfig:
             f"{self.edgellm_data_dir}/updated_datasets/SeedTTS_en_meta/seedtts_en_meta.json",
             "vlm_basic":
             "tests/test_cases/vlm_basic.json",
+            "vlm_video_basic":
+            "tests/test_cases/vlm_video_basic.json",
             "vlm_lora":
             "tests/test_cases/vlm_lora.json",
             "vlm_context_reuse":

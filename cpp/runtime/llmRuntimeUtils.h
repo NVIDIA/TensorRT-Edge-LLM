@@ -26,7 +26,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -111,19 +110,6 @@ class StreamChannel;
 // via `: uint8_t`) so LLMGenerationResponse::finishReasons can carry per-slot
 // reasons; consumers that inspect the enum values include `runtime/streaming.h`.
 enum class FinishReason : uint8_t;
-
-/*! \brief Per-token callback info delivered during Thinker decode */
-struct TokenCallbackInfo
-{
-    int32_t tokenId;        //!< Sampled token ID
-    int32_t batchIdx;       //!< Batch index (0-based)
-    int32_t generationStep; //!< Decode iteration (0-based)
-    bool isFinished;        //!< True when this batch element hit EOS
-};
-
-/*! \brief Per-token callback type for streaming Thinker output.
- *  Invoked inside the decode loop after cudaStreamSynchronize. */
-using TokenCallback = std::function<void(TokenCallbackInfo const&)>;
 
 /*! \brief One top-K log-probability entry for a single generated token.
  *  `piece` is the raw token bytes (Tokenizer::idToPiece), possibly not valid
@@ -215,6 +201,14 @@ struct LLMGenerationRequest
         //! Sparse per-token logit bias map keyed by full tokenizer token ID.
         std::unordered_map<int32_t, float> logitBias;
 
+        //! Subtracted once from the logit of every token already generated; in [-2, 2].
+        float presencePenalty{0.0F};
+        //! Subtracted from a token's logit once per time it was generated; in [-2, 2].
+        float frequencyPenalty{0.0F};
+        //! Divides a positive and multiplies a negative logit of every token in the prompt or the generated output;
+        //! positive, 1 disables it.
+        float repetitionPenalty{1.0F};
+
         //! Optional grammar constraint. Unset means unconstrained generation.
         //! Independent of `logitBias`: that is a soft preference applied to every
         //! step alike, this is a hard per-step constraint recomputed from grammar state.
@@ -272,17 +266,9 @@ struct LLMGenerationRequest
     //! attached to another in-flight request.
     std::vector<std::shared_ptr<StreamChannel>> streamChannels;
 
-    // Audio generation flag (Qwen3-Omni Talker)
-    bool generateAudio{false};
-    //!< Whether to enable hidden states capture for Talker pipeline
-
+    //! Layer index a hidden-state capture registers the engine's accept-layer output under
+    //! (getBaseModelHiddenStates()); 0 is the input embeddings' slot.
     int32_t acceptHiddenLayer{0};
-    //!< Hidden layer index for Talker (from talker_config.accept_hidden_layer)
-
-    //! Optional per-token callback invoked after each decode step.
-    //! Called after cudaStreamSynchronize inside the decode loop.
-    //! When nullopt (default), zero overhead — no callback is invoked.
-    std::optional<TokenCallback> onTokenGenerated;
 
     //! Per-request context-cache lookup behavior. This is effective only when the runtime cache is enabled.
     ContextCacheLookupPolicy contextCacheLookupPolicy{ContextCacheLookupPolicy::kUseCache};
@@ -313,8 +299,6 @@ struct LLMGenerationResponse
     std::vector<std::vector<std::vector<LogprobEntry>>> logprobs;
     //!< Future trajectory waypoints (e.g. accel, kappa) per batch item; populated when action engine is used
     std::vector<std::vector<FutureTrajectoryPoint>> outputTrajectories;
-
-    std::vector<rt::audioUtils::AudioData> outputAudios; //!< Generated audio data (Qwen3-Omni only)
 
     //! Why each request halted (EOS, length, stop string, cancel, error); see `runtime/streaming.h`.
     std::vector<FinishReason> finishReasons;

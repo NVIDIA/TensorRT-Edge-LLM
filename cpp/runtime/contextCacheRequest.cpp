@@ -77,7 +77,7 @@ ContextCacheLookupPolicy ContextCacheRequest::lookupPolicyFor(LLMGenerationReque
     // identity would key on the media token alone, which is every image's placeholder.
     bool const mediaUnreadable = !mediaTokenIds.empty() && !imagesAreIdentified(request, imageDigests);
     bool const requiresBypass = request.contextCacheLookupPolicy == ContextCacheLookupPolicy::kBypass
-        || request.generateAudio || outputThinkerEmbeddings || mediaUnreadable;
+        || outputThinkerEmbeddings || mediaUnreadable;
     return requiresBypass ? ContextCacheLookupPolicy::kBypass : ContextCacheLookupPolicy::kUseCache;
 }
 

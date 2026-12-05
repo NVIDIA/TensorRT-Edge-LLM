@@ -72,6 +72,7 @@ if TYPE_CHECKING:
 from ..checkpoint import checkpoint_utils
 from ..checkpoint.checkpoint_utils import (load_checkpoint_config_dicts,
                                            normalize_rope_scaling_for_runtime)
+from ..checkpoint.model_types import canonical_config
 from ..config import (_MTP_CONFIG_MODEL_TYPES, _QWEN35_EAGLE_BASE_MODEL_TYPES,
                       _is_diffusion_gemma_model_type,
                       set_default_quantize_activations)
@@ -111,6 +112,7 @@ _GEMMA4_ASSISTANT_MODEL_TYPES = frozenset([
 ])
 
 _VLM_MODEL_TYPES = frozenset([
+    "lfm3_vl",
     "qwen3_vl",
     "qwen3_omni",
     "qwen3_omni_moe",
@@ -345,7 +347,7 @@ def _load_config(model_dir: str) -> dict:
         logger.error("config.json not found in %s", model_dir)
         sys.exit(1)
     with open(cfg_path) as f:
-        return json.load(f)
+        return canonical_config(json.load(f))
 
 
 _SKIP_SOFTMAX_DENSE_FLAG_VALUES = ("none", "0")
@@ -1369,11 +1371,10 @@ def _export_llm(model_dir: str,
 
     # Standalone Talker checkpoints route through ``_export_llm`` (not the
     # qwen3_tts ``_export_talker``) because their model_type isn't in the
-    # ``_LLM_COMPONENTS`` Talker-dispatch map. They still need the TTS
-    # config fields (accept_hidden_layer, speaker_id, default_speaker_id,
-    # tts_*_token_id, codec_*_id) that runtime ``Qwen3OmniTTSRuntime``
-    # validates. Without these the engine config has nulls and the C++
-    # runtime falls back to wrong defaults → Talker doesn't EOS properly.
+    # ``_LLM_COMPONENTS`` Talker-dispatch map. They still need the fields the
+    # talker stage reads (codec_*_id, num_code_groups, thinker_hidden_size,
+    # speaker_id, default_speaker_id); without the codec ids and
+    # num_code_groups the talker stage fails to load.
     if model_type in ("qwen3_omni_moe_talker", "qwen3_omni_talker"):
         _patch_tts_config(model_dir, llm_out_dir)
 
@@ -2476,9 +2477,10 @@ def _export_visual(model_dir: str, visual_out_dir: str, weights: dict,
         vis_cfg_out["vision_config"] = dict(vis_cfg_out["vision_config"])
         vis_cfg_out["vision_config"][
             "model_type"] = "qwen3_omni_vision_encoder"
-    if model_type in ("qwen2_5_vl", "qwen3_vl", "qwen3_omni", "qwen3_omni_moe",
-                      "qwen3_omni_next", "qwen3_5", "qwen3_5_moe",
-                      "cosmos3_edge", "muse_glimmer", "qwen4_exp"):
+    if model_type in ("lfm3_vl", "qwen2_5_vl", "qwen3_vl", "qwen3_omni",
+                      "qwen3_omni_moe", "qwen3_omni_next", "qwen3_5",
+                      "qwen3_5_moe", "cosmos3_edge", "muse_glimmer",
+                      "qwen4_exp"):
         # C++ QwenViTRunner reads these token IDs and rope_theta from config.json.
         # For Qwen3-VL the token IDs are at the root level, but vocab_size and
         # rope_theta live inside text_config.  Fall back to text_config for any
@@ -2607,7 +2609,10 @@ def _export_visual(model_dir: str, visual_out_dir: str, weights: dict,
                 pp_dst = os.path.join(visual_out_dir,
                                       "preprocessor_config.json")
                 with open(pp_dst, "w") as _pf:
-                    json.dump(img_proc, _pf, indent=2)
+                    json.dump(
+                        proc_cfg if model_type == "lfm3_vl" else img_proc,
+                        _pf,
+                        indent=2)
                 logger.info(
                     "[Visual] Extracted preprocessor_config.json from "
                     "processor_config.json to %s", visual_out_dir)
@@ -3435,9 +3440,8 @@ def _maybe_stage_hf_quant_config(model_dir: str, tmp_dir: str, key_prefix: str,
 def _patch_tts_config(model_dir: str, out_dir: str) -> None:
     """Patch the exported config.json with TTS-specific fields.
 
-    Reads the input config and injects codec token IDs, TTS token IDs,
-    thinker_hidden_size, and speaker_id mapping into the already-written
-    config.json in *out_dir*.
+    Reads the input config and injects codec token IDs, thinker_hidden_size,
+    and speaker_id mapping into the already-written config.json in *out_dir*.
 
     Accepts two input layouts:
       * HF root config with nested ``talker_config`` (fields under sub-dict).
@@ -3466,13 +3470,12 @@ def _patch_tts_config(model_dir: str, out_dir: str) -> None:
     with open(cfg_path) as f:
         cfg = json.load(f)
 
-    # TTS token IDs and Codec token IDs and runtime knobs:
+    # Codec token IDs and num_code_groups:
     # each lives at top level of the standalone Talker config OR under
     # ``talker_config`` of the HF root config.
-    for key in ("tts_pad_token_id", "tts_bos_token_id", "tts_eos_token_id",
-                "codec_nothink_id", "codec_think_bos_id", "codec_think_eos_id",
+    for key in ("codec_nothink_id", "codec_think_bos_id", "codec_think_eos_id",
                 "codec_pad_id", "codec_bos_id", "codec_eos_token_id",
-                "codec_think_id", "accept_hidden_layer", "num_code_groups"):
+                "codec_think_id", "num_code_groups"):
         v = pick(key)
         if v is not None:
             cfg[key] = v
@@ -3504,8 +3507,8 @@ def _patch_tts_config(model_dir: str, out_dir: str) -> None:
 
     # Speaker ID mapping. Qwen3-TTS stores the name→id dict under ``spk_id``,
     # Qwen3-Omni under ``speaker_id`` (naming convention drift). Accept
-    # either; missing default_speaker_id causes TTS runtime to pick token 0
-    # as speaker → Talker generates garbage / fails to emit codec EOS.
+    # either; without default_speaker_id the talker stage falls back to 2301,
+    # which need not be a speaker of this checkpoint.
     spk_map = pick("speaker_id", "spk_id")
     if isinstance(spk_map, dict) and spk_map:
         cfg["speaker_id"] = spk_map
@@ -3839,8 +3842,7 @@ def _export_omni_next_talker(model_dir: str, out_dir: str) -> None:
     _patch_exported_config(
         out_dir,
         root,
-        copy_from_root=("tts_pad_token_id", "tts_bos_token_id",
-                        "tts_eos_token_id", "max_thinker_to_talker_mm_tokens",
+        copy_from_root=("max_thinker_to_talker_mm_tokens",
                         "talker_language_id",
                         "talker_assistant_prompt_id_mapping"),
         copy_from_talker=(
@@ -3851,7 +3853,6 @@ def _export_omni_next_talker(model_dir: str, out_dir: str) -> None:
             "codec_bos_id",
             "codec_eos_token_id",
             "codec_think_id",
-            "accept_hidden_layer",
             "num_code_groups",
             "thinker_hidden_size",
             # Per-speaker system prompt rows (~13 tokens each):
@@ -3860,7 +3861,7 @@ def _export_omni_next_talker(model_dir: str, out_dir: str) -> None:
             # the speaker instruction from every Talker prompt.
             "speaker_system_prompt_id"),
     )
-    # Friendly speaker aliases ("Ryan" → "m36") consumed by the TTS runtime.
+    # Friendly speaker aliases ("Ryan" → "m36") consumed by the talker stage.
     voice_map_src = os.path.join(model_dir, "voice_map.json")
     if os.path.exists(voice_map_src):
         import shutil

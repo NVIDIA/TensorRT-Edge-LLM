@@ -70,6 +70,13 @@ bool validShape(PluginTensorDesc const* in, PluginTensorDesc const* out, int32_t
         && in[2].dims.d[0] == fc2Words && in[3].dims.nbDims == 1 && in[3].dims.d[0] == scaleWords
         && in[4].dims.nbDims == 1 && in[4].dims.d[0] == scaleWords;
 }
+#ifdef CUTE_DSL_W2A16_MOE_ENABLED
+//! Rows per runner call; enqueue splits longer prompts into consecutive chunks of at most this many tokens.
+int32_t chunkTokens(int64_t numTokens)
+{
+    return static_cast<int32_t>(std::min<int64_t>(numTokens, CuteDslW2A16MoeRunner::kMaxNumTokens));
+}
+#endif
 } // namespace
 
 REGISTER_TENSORRT_PLUGIN(W2A16MoePluginCreator);
@@ -162,14 +169,6 @@ int32_t W2A16MoePlugin::configurePlugin(
     if (in == nullptr || out == nullptr || nbInputs != kInputs || nbOutputs != 1)
         return -1;
 #ifdef CUTE_DSL_W2A16_MOE_ENABLED
-    // The runner sizes its workspace per token count and rejects more than kMaxNumTokens rows, so the whole
-    // profile range must be implementable for getWorkspaceSize() to cover every enqueue.
-    if (in[0].min.d[0] < 1 || in[0].max.d[0] > CuteDslW2A16MoeRunner::kMaxNumTokens)
-    {
-        LOG_ERROR("W2A16MoePlugin: token profile [%ld, %ld] is outside [1, %d]", static_cast<long>(in[0].min.d[0]),
-            static_cast<long>(in[0].max.d[0]), CuteDslW2A16MoeRunner::kMaxNumTokens);
-        return -1;
-    }
     int32_t const smVersion = getSMVersion();
     int32_t const numSms = getDeviceMultiProcessorCount();
     if (!CuteDslW2A16MoeRunner::isHardwareSupported(smVersion, numSms))
@@ -178,9 +177,15 @@ int32_t W2A16MoePlugin::configurePlugin(
             "W2A16MoePlugin: SM%d with %d SMs is not supported by the linked CuTe DSL artifact", smVersion, numSms);
         return -1;
     }
-    if (CuteDslW2A16MoeRunner::getWorkspaceSize(in[0].max.d[0], mNumExperts, mMoeInterSize, smVersion, numSms) == 0)
+    // The runner sizes its workspace per token count and accepts at most kMaxNumTokens rows; enqueue runs longer
+    // prompts as chunks, so the largest chunk must be implementable for getWorkspaceSize() to cover every enqueue.
+    if (in[0].min.d[0] < 1
+        || CuteDslW2A16MoeRunner::getWorkspaceSize(
+               chunkTokens(in[0].max.d[0]), mNumExperts, mMoeInterSize, smVersion, numSms)
+            == 0)
     {
-        LOG_ERROR("W2A16MoePlugin: E=%d I=%d is unsupported", mNumExperts, mMoeInterSize);
+        LOG_ERROR("W2A16MoePlugin: token profile [%ld, %ld] is empty or E=%d I=%d is unsupported",
+            static_cast<long>(in[0].min.d[0]), static_cast<long>(in[0].max.d[0]), mNumExperts, mMoeInterSize);
         return -1;
     }
     std::array<PluginTensorDesc, kInputs> descriptors{};
@@ -204,7 +209,7 @@ size_t W2A16MoePlugin::getWorkspaceSize(DynamicPluginTensorDesc const* in, int32
     if (in == nullptr || nbInputs != kInputs || nbOutputs != 1)
         return 0;
     size_t const bytes = CuteDslW2A16MoeRunner::getWorkspaceSize(
-        in[0].max.d[0], mNumExperts, mMoeInterSize, getSMVersion(), getDeviceMultiProcessorCount());
+        chunkTokens(in[0].max.d[0]), mNumExperts, mMoeInterSize, getSMVersion(), getDeviceMultiProcessorCount());
     return bytes == 0 ? 0 : bytes + kWorkspaceAlignment;
 #else
     return 0;
@@ -220,41 +225,47 @@ int32_t W2A16MoePlugin::enqueue(PluginTensorDesc const* inDesc, PluginTensorDesc
         LOG_ERROR("W2A16MoePlugin: invalid runtime tensor shape for E=%d I=%d", mNumExperts, mMoeInterSize);
         return -1;
     }
+    int32_t const numTokens = inDesc[0].dims.d[0];
     CuteDslW2A16MoeParams params{};
-    params.numTokens = inDesc[0].dims.d[0];
     params.numExperts = mNumExperts;
     params.moeInterSize = mMoeInterSize;
-    params.hiddenStates = in[0];
     params.fc1QWeights = in[1];
     params.fc2QWeights = in[2];
     params.fc1BlocksScale = in[3];
     params.fc2BlocksScale = in[4];
     params.unitScales = static_cast<float const*>(in[5]);
     params.lookupTable = in[6];
-    params.topkIds = static_cast<int32_t const*>(in[7]);
-    params.topkWeights = static_cast<float const*>(in[8]);
-    params.output = out[0];
     int32_t const smVersion = getSMVersion();
     int32_t const numSms = getDeviceMultiProcessorCount();
-    auto const bytes
-        = CuteDslW2A16MoeRunner::getWorkspaceSize(params.numTokens, mNumExperts, mMoeInterSize, smVersion, numSms);
-    if (bytes == 0 || workspace == nullptr)
-    {
-        LOG_ERROR(
-            "W2A16MoePlugin: M=%d is not implementable for E=%d I=%d", params.numTokens, mNumExperts, mMoeInterSize);
-        return -1;
-    }
     auto const address = reinterpret_cast<uintptr_t>(workspace);
     void* aligned
         = reinterpret_cast<void*>((address + kWorkspaceAlignment - 1) / kWorkspaceAlignment * kWorkspaceAlignment);
-    int32_t const status = mRunner.run(params, aligned, bytes, smVersion, numSms, stream);
-    if (status != 0)
+    // Tokens are independent, so prompts beyond the runner limit run as consecutive chunks.
+    for (int32_t first = 0; first < numTokens; first += CuteDslW2A16MoeRunner::kMaxNumTokens)
     {
-        LOG_ERROR("W2A16MoePlugin: runner failed for M=%d E=%d I=%d: CUDA status %d (%s); workspace=%p",
-            params.numTokens, mNumExperts, mMoeInterSize, status, cudaGetErrorString(static_cast<cudaError_t>(status)),
-            workspace);
+        params.numTokens = chunkTokens(numTokens - first);
+        params.hiddenStates = static_cast<uint16_t const*>(in[0]) + int64_t{first} * CuteDslW2A16MoeRunner::kHiddenSize;
+        params.topkIds = static_cast<int32_t const*>(in[7]) + int64_t{first} * CuteDslW2A16MoeRunner::kTopK;
+        params.topkWeights = static_cast<float const*>(in[8]) + int64_t{first} * CuteDslW2A16MoeRunner::kTopK;
+        params.output = static_cast<uint16_t*>(out[0]) + int64_t{first} * CuteDslW2A16MoeRunner::kHiddenSize;
+        auto const bytes
+            = CuteDslW2A16MoeRunner::getWorkspaceSize(params.numTokens, mNumExperts, mMoeInterSize, smVersion, numSms);
+        if (bytes == 0 || workspace == nullptr)
+        {
+            LOG_ERROR("W2A16MoePlugin: M=%d is not implementable for E=%d I=%d", params.numTokens, mNumExperts,
+                mMoeInterSize);
+            return -1;
+        }
+        int32_t const status = mRunner.run(params, aligned, bytes, smVersion, numSms, stream);
+        if (status != 0)
+        {
+            LOG_ERROR("W2A16MoePlugin: runner failed for M=%d (offset %d) E=%d I=%d: CUDA status %d (%s); workspace=%p",
+                params.numTokens, first, mNumExperts, mMoeInterSize, status,
+                cudaGetErrorString(static_cast<cudaError_t>(status)), workspace);
+            return status;
+        }
     }
-    return status;
+    return 0;
 #else
     return -1;
 #endif
@@ -266,13 +277,22 @@ int32_t W2A16MoePlugin::onShapeChange(
     if (nbInputs != kInputs || nbOutputs != 1 || !validShape(in, out, mNumExperts, mMoeInterSize))
         return -1;
 #ifdef CUTE_DSL_W2A16_MOE_ENABLED
+    // Preload the modules for the chunk sizes enqueue will run: full chunks and the remainder.
+    int32_t const numTokens = in[0].dims.d[0];
+    int32_t const tail = numTokens % CuteDslW2A16MoeRunner::kMaxNumTokens;
+    int32_t const smVersion = getSMVersion();
+    int32_t const numSms = getDeviceMultiProcessorCount();
     CuteDslW2A16MoeParams params{};
-    params.numTokens = in[0].dims.d[0];
     params.numExperts = mNumExperts;
     params.moeInterSize = mMoeInterSize;
-    return CuteDslW2A16MoeRunner::ensureKernelModules(params, getSMVersion(), getDeviceMultiProcessorCount(), nullptr)
-        ? 0
-        : -1;
+    params.numTokens = chunkTokens(numTokens);
+    bool loaded = CuteDslW2A16MoeRunner::ensureKernelModules(params, smVersion, numSms, nullptr);
+    if (loaded && tail != 0 && numTokens > CuteDslW2A16MoeRunner::kMaxNumTokens)
+    {
+        params.numTokens = tail;
+        loaded = CuteDslW2A16MoeRunner::ensureKernelModules(params, smVersion, numSms, nullptr);
+    }
+    return loaded ? 0 : -1;
 #else
     return -1;
 #endif

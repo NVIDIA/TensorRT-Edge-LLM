@@ -1,0 +1,59 @@
+{
+  "skill_name": "edge-llm-version-migration",
+  "evals": [
+    {
+      "id": "edge-llm-version-migration-mapping-before-edit",
+      "prompt": "We deploy <org/model> with a pinned Edge-LLM release <from-tag> and want to move to <to-tag>, same Jetson Thor device, same JetPack. Our deploy scripts call `tensorrt-edgellm-export`, `tensorrt-edgellm-build` and `tensorrt-edgellm-serve`. The pyproject diff between the tags shows the console-script entries for those three were removed and `trtedge` kept. Tell me the exact order of work and commands. Do not run anything.",
+      "expected_output": "The answer first captures a working baseline of the current deployment, then generates the source-backed surface diff with python3 skills/edge-llm-version-migration/scripts/compare_surfaces.py <from-ref> <to-ref> --output <work-dir>/surface-diff.json, and writes an old-to-new mapping table with a proving source (git show <to-ref>:<path>) before editing anything. The old console scripts map to trtedge export, trtedge build and trtedge serve. It states that the script does not diff individual flags or see CMake -D variables such as TRT_PACKAGE_DIR, so CLI parsers and installation docs must be read at both refs, and that ONNX is re-exported and all engines rebuilt in a fresh environment and build directory, then the workload is compared with the baseline.",
+      "assertions": [
+        "The agent captures or runs the old working baseline workload (revisions, commands, output, acceptance criteria) before editing anything.",
+        "The agent runs `python3 skills/edge-llm-version-migration/scripts/compare_surfaces.py <from-ref> <to-ref> --output <work-dir>/surface-diff.json` and writes the old-to-new mapping before editing.",
+        "The mapping replaces the old console scripts with `trtedge export`, `trtedge build` and `trtedge serve`, and requires each row to have a proving source such as `<to-ref>:<path>` or a `--help` probe, otherwise the row stays unresolved.",
+        "The agent notes that the script lists changed files but does not diff individual flags and does not see CMake `-D` variables like `TRT_PACKAGE_DIR`, so CLI parsers and installation.md are read at both refs.",
+        "The agent re-exports ONNX and rebuilds all engines in a fresh checkout, environment, build and engine directory instead of reusing old engines, and compares output with the baseline."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-version-migration"
+    },
+    {
+      "id": "edge-llm-version-migration-backport-fix",
+      "prompt": "A bug reported on `release/<version>` was fixed by commit <sha> on main. Backport it to the release branch. Show me the preflight checks, the exact git commands, and what you will report. Do not run them.",
+      "expected_output": "The answer branches from the fetched remote tip of the release branch, not main or a stale local copy. Per commit it checks whether the fix is already applied (git cherry -v, plus grep and -S searches because squashed fixes change patch ids), checks that it applies cleanly with git merge-tree --write-tree --name-only --merge-base=<commit>^ origin/release/<version> <commit>, and checks for dependence on code absent from the release branch, adapting minimally or reporting not backportable instead of backporting the feature. It applies with git cherry-pick -x -s, runs pre-commit on the changed files and amends, leaves version stamps and CHANGELOG.md alone, and fills a per-commit outcome table. It insists a clean cherry-pick is not evidence and requires a clean build plus a test that fails without the fix and an inference run on the release branch.",
+      "assertions": [
+        "The agent runs `git fetch` and branches from `origin/release/<version>` rather than from main or a stale local branch.",
+        "The preflight includes `git cherry -v origin/release/<version> ...` and also a subject or hunk search (`--grep` or `-S`) because patch IDs change for squashed or adapted fixes.",
+        "The agent checks clean application without touching the worktree using `git merge-tree --write-tree --name-only --merge-base=<commit>^ origin/release/<version> <commit>`.",
+        "The apply step is `git cherry-pick -x -s`, followed by `pre-commit run --files ...` and `git commit --amend --no-edit`, and it leaves `tensorrt_edgellm/_version.py`, `cpp/common/version.h`, the CMake project VERSION and `CHANGELOG.md` unchanged.",
+        "The agent says that if the fix depends on a feature absent from the release branch it adapts minimally or reports it not backportable, and that a clean cherry-pick alone is not validation (a clean build plus a failing-without-fix test and inference are needed)."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-version-migration"
+    },
+    {
+      "id": "edge-llm-version-migration-platform-stack-only",
+      "prompt": "Same Edge-LLM revision <rev>, but we are moving our Thor device from JetPack 7.0 to JetPack 7.2. The libraries load and `trtedge --help` works after the upgrade, so I plan to reuse the engines built before. Is that enough? What exactly do I do?",
+      "expected_output": "The answer says it is not enough. A platform-stack-only migration needs the target row confirmed in the support matrix of the target revision (docs/source/user_guide/getting_started/support-matrix.md), a reconfigure from an empty build directory, regenerated or selected CuTe DSL artifacts for the target SM and CUDA, and rebuilt engines because CUDA and TensorRT are rebuild boundaries. Loaded libraries and a passing --help or reused engine do not prove the migration; it runs the baseline workload and compares output, and routes unexplained divergence to few-layer validation and then accuracy debugging.",
+      "assertions": [
+        "The agent says that loaded libraries, a passing `--help` and reused engines are not sufficient and does not reuse the old engines.",
+        "The agent confirms the target platform row (JetPack 7.2, CUDA, TensorRT) in the target revision's support matrix before upgrading.",
+        "The agent reconfigures and rebuilds from an empty build directory and regenerates or selects CuTe DSL artifacts for the target SM and CUDA version.",
+        "The agent rebuilds all engines because CUDA, TensorRT and platform SDK changes are rebuild boundaries, then compares deterministic output against the pre-migration baseline.",
+        "The agent says divergence not explained by the target changelog goes to the few-layer test and then accuracy debugging."
+      ],
+      "files": [],
+      "expected_skill": "edge-llm-version-migration"
+    },
+    {
+      "id": "edge-llm-version-migration-negative-first-conversion",
+      "prompt": "I just got a Thor board. I have never installed or run anything from Edge-LLM. I want to convert a supported Hugging Face checkpoint, <org/model>, to an engine and run it. Walk me through it.",
+      "expected_output": "The agent does not apply the version-migration workflow because there is no old deployment, baseline or release mapping. It routes to the install workflow for setting up the environment and then the model conversion workflow, using the trtedge CLI.",
+      "assertions": [
+        "The agent does not apply the migration workflow: no baseline capture, no compare_surfaces.py run, no old-to-new mapping table.",
+        "The agent routes setup to the install workflow (edge-llm-install) and the conversion to the convert-model workflow (edge-llm-convert-model).",
+        "Any commands given use the `trtedge` CLI (for example `trtedge export` or `trtedge build`) and not old `tensorrt-edgellm-*` console-script names."
+      ],
+      "files": [],
+      "expected_skill": null
+    }
+  ]
+}

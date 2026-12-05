@@ -16,7 +16,6 @@
  */
 
 #include "runtime/exec/engineExecutor.h"
-#include <NvInferRuntime.h>
 #include <gtest/gtest.h>
 
 using namespace trt_edgellm::rt;
@@ -39,10 +38,7 @@ TEST(EngineExecutorTest, BindingSnapshotEquality)
     EngineExecutor::BindingSnapshot s1;
     EngineExecutor::BindingSnapshot s2;
 
-    nvinfer1::Dims dims2d;
-    dims2d.nbDims = 2;
-    dims2d.d[0] = 4;
-    dims2d.d[1] = 128;
+    Coords const dims2d{4, 128};
 
     s1.bindings = {{0x1000, dims2d}, {0x2000, dims2d}};
     s2.bindings = {{0x1000, dims2d}, {0x2000, dims2d}};
@@ -55,10 +51,7 @@ TEST(EngineExecutorTest, BindingSnapshotDifferentAddresses)
     EngineExecutor::BindingSnapshot s1;
     EngineExecutor::BindingSnapshot s2;
 
-    nvinfer1::Dims dims2d;
-    dims2d.nbDims = 2;
-    dims2d.d[0] = 4;
-    dims2d.d[1] = 128;
+    Coords const dims2d{4, 128};
 
     s1.bindings = {{0x1000, dims2d}, {0x2000, dims2d}};
     s2.bindings = {{0x1000, dims2d}, {0x3000, dims2d}};
@@ -71,16 +64,8 @@ TEST(EngineExecutorTest, BindingSnapshotDifferentNbDims)
     EngineExecutor::BindingSnapshot s1;
     EngineExecutor::BindingSnapshot s2;
 
-    nvinfer1::Dims d1;
-    d1.nbDims = 2;
-    d1.d[0] = 4;
-    d1.d[1] = 128;
-
-    nvinfer1::Dims d2;
-    d2.nbDims = 3;
-    d2.d[0] = 4;
-    d2.d[1] = 128;
-    d2.d[2] = 1;
+    Coords const d1{4, 128};
+    Coords const d2{4, 128, 1};
 
     s1.bindings = {{0x1000, d1}};
     s2.bindings = {{0x1000, d2}};
@@ -93,9 +78,7 @@ TEST(EngineExecutorTest, BindingSnapshotDifferentSizes)
     EngineExecutor::BindingSnapshot s1;
     EngineExecutor::BindingSnapshot s2;
 
-    nvinfer1::Dims dims;
-    dims.nbDims = 1;
-    dims.d[0] = 8;
+    Coords const dims{8};
 
     s1.bindings = {{0x1000, dims}};
     s2.bindings = {{0x1000, dims}, {0x2000, dims}};
@@ -108,15 +91,8 @@ TEST(EngineExecutorTest, BindingSnapshotDifferentShapeValues)
     EngineExecutor::BindingSnapshot s1;
     EngineExecutor::BindingSnapshot s2;
 
-    nvinfer1::Dims d1;
-    d1.nbDims = 2;
-    d1.d[0] = 4;
-    d1.d[1] = 128;
-
-    nvinfer1::Dims d2;
-    d2.nbDims = 2;
-    d2.d[0] = 4;
-    d2.d[1] = 1;
+    Coords const d1{4, 128};
+    Coords const d2{4, 1};
 
     s1.bindings = {{0x1000, d1}};
     s2.bindings = {{0x1000, d2}};
@@ -126,11 +102,8 @@ TEST(EngineExecutorTest, BindingSnapshotDifferentShapeValues)
 
 TEST(EngineExecutorTest, GraphKeyIncludesEngineProfileShapesAndAddresses)
 {
-    nvinfer1::Dims dims;
-    dims.nbDims = 1;
-    dims.d[0] = 4;
     EngineExecutor::BindingSnapshot snapshot;
-    snapshot.bindings = {{0x1000, dims}};
+    snapshot.bindings = {{0x1000, Coords{4}}};
 
     size_t const base = computeExecutionGraphKey(0xA0, 0, snapshot);
     EXPECT_NE(base, computeExecutionGraphKey(0xB0, 0, snapshot));
@@ -139,7 +112,7 @@ TEST(EngineExecutorTest, GraphKeyIncludesEngineProfileShapesAndAddresses)
     snapshot.bindings[0].first = 0x2000;
     EXPECT_NE(base, computeExecutionGraphKey(0xA0, 0, snapshot));
     snapshot.bindings[0].first = 0x1000;
-    snapshot.bindings[0].second.d[0] = 8;
+    snapshot.bindings[0].second[0] = 8;
     EXPECT_NE(base, computeExecutionGraphKey(0xA0, 0, snapshot));
 }
 
