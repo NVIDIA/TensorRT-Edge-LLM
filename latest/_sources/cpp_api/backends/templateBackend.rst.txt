@@ -1,0 +1,6 @@
+Template Backend
+================
+
+.. doxygenfunction:: trt_edgellm::backends::template_backend::create
+   :project: TensorRT Edge-LLM
+

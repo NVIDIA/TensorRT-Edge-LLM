@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1041,10 +1060,14 @@
 <p>Install a wheel to run Edge-LLM without downloading or compiling its source code.</p>
 <p>Use GIL CPython 3.10–3.14 on a target listed in the
 <a class="reference internal" href="support-matrix.html#wheel-packaging-matrix"><span class="std std-ref">wheel support matrix</span></a>. Install the
-required NVIDIA driver, CUDA, and TensorRT, including its Python bindings,
-before continuing. See the <a class="reference external" href="https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html">TensorRT installation guide</a>
-for your supported TensorRT version. On Jetson and DRIVE, use the TensorRT
-version supplied by the platform SDK.</p>
+required NVIDIA driver and CUDA for your platform. The Edge-LLM wheel does not
+include TensorRT. Install the TensorRT runtime and matching Python bindings
+before continuing. For rows marked <strong>Platform-provided 10</strong>, use the TensorRT
+package from your platform SDK.</p>
+<p>On Jetson Thor with JetPack 7.2 and on DGX Spark, the same Edge-LLM 0.12.1
+wheel includes native components for both TensorRT 10 and TensorRT 11. Use the
+<a class="reference external" href="https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html">TensorRT installation guide</a>
+to install the version you need for your platform.</p>
 <p>If you extracted TensorRT into a local directory, follow the
 <a class="reference internal" href="#using-tensorrt-from-a-local-sdk-directory">local SDK setup instructions</a>
 to make it available in your Python environment.</p>
@@ -1330,8 +1353,11 @@ cmake<span class="w"> </span>..<span class="w"> </span><span class="se">\</span>
 Replace <code class="docutils literal notranslate"><span class="pre">&lt;YOUR_SM&gt;</span></code> with the numeric compute capability, for example <code class="docutils literal notranslate"><span class="pre">80</span></code>,
 <code class="docutils literal notranslate"><span class="pre">100</span></code>, or <code class="docutils literal notranslate"><span class="pre">120</span></code>.</p>
 </div></blockquote>
-<p><strong>Windows x64 with TensorRT-RTX</strong></p>
-<p>Run CMake from an x64 Native Tools Command Prompt for Visual Studio:</p>
+</section>
+<section id="windows-x64-with-tensorrt-rtx">
+<h4>Windows x64 with TensorRT-RTX<a class="headerlink" href="#windows-x64-with-tensorrt-rtx" title="Link to this heading">#</a></h4>
+<p>Run the following PowerShell commands from Visual Studio Developer PowerShell
+configured for an x64 target, starting in the repository root:</p>
 <div class="highlight-powershell notranslate"><div class="highlight"><pre><span></span><span class="n">py</span> <span class="n">-m</span> <span class="n">venv</span> <span class="p">.</span><span class="n">venv-cutedsl</span>
 <span class="p">.\.</span><span class="n">venv-cutedsl</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">-m</span> <span class="n">pip</span> <span class="n">install</span> <span class="p">`</span>
     <span class="p">-</span><span class="n">-no-cache-dir</span> <span class="p">`</span>
@@ -1371,7 +1397,81 @@ that runs the build, so an engine runs only on GPUs with that compute
 capability. Build engines on the GPU model you deploy to. Targeting a single
 compute capability lets TensorRT-RTX use kernels that only some GPUs support,
 such as MXFP8 block-scaled GEMMs.</p>
-<p><strong>CMake Options:</strong></p>
+</section>
+<section id="windows-on-arm-rtx-spark">
+<h4>Windows on ARM (RTX Spark)<a class="headerlink" href="#windows-on-arm-rtx-spark" title="Link to this heading">#</a></h4>
+<p>This C++ source-build workflow targets native Windows ARM64 on RTX Spark
+(SM121) with TensorRT-RTX. Use the following prerequisites instead of the
+Linux package-installation steps above:</p>
+<ul class="simple">
+<li><p>Install Git, a native-ARM64 CMake and Ninja, and a native-ARM64 CPython
+3.11-3.14 interpreter. The CuTe DSL and CuPy
+wheels have no build for Python 3.15.</p></li>
+<li><p>Install Visual Studio’s <strong>Desktop development with C++</strong> workload, including
+the ARM64 MSVC compiler, linker, librarian (<code class="docutils literal notranslate"><span class="pre">lib.exe</span></code>), and a Windows SDK.
+See <a class="reference external" href="https://learn.microsoft.com/en-us/visualstudio/install/visual-studio-on-arm-devices">Visual Studio on Arm devices</a>.
+Use the VS 2022 ARM64 toolset (MSVC 14.4x): the CUDA 13 <code class="docutils literal notranslate"><span class="pre">nvcc</span></code> does not accept
+the VS 2026 compiler (MSVC 14.5x), which fails with
+<code class="docutils literal notranslate"><span class="pre">Host</span> <span class="pre">compiler</span> <span class="pre">targets</span> <span class="pre">unsupported</span> <span class="pre">OS</span></code> or a <code class="docutils literal notranslate"><span class="pre">cudafe++</span></code> crash
+(<code class="docutils literal notranslate"><span class="pre">0xC0000005</span></code>, ACCESS_VIOLATION). On VS 2026, install the 14.4x toolset
+side-by-side and pass <code class="docutils literal notranslate"><span class="pre">-ccbin</span></code> pointing at its <code class="docutils literal notranslate"><span class="pre">Hostarm64\arm64</span></code> directory.</p></li>
+<li><p>Install the Windows ARM64 CUDA 13 toolkit and the matching NVIDIA GPU driver.
+Ensure <code class="docutils literal notranslate"><span class="pre">nvcc.exe</span></code> is on <code class="docutils literal notranslate"><span class="pre">PATH</span></code> and <code class="docutils literal notranslate"><span class="pre">CUDA_PATH</span></code> names that toolkit’s root. The
+toolkit must include NVRTC (<code class="docutils literal notranslate"><span class="pre">nvrtc.h</span></code> and the NVRTC library), or CMake fails
+in <code class="docutils literal notranslate"><span class="pre">FindNVRTC.cmake</span></code>; configure prints <code class="docutils literal notranslate"><span class="pre">Plugin</span> <span class="pre">NVRTC</span> <span class="pre">JIT</span> <span class="pre">ENABLED</span></code> once it is
+found.</p></li>
+<li><p>Extract the Windows ARM64 TensorRT-RTX SDK, including its ONNX parser and
+runtime DLLs. Its headers and import libraries must be under <code class="docutils literal notranslate"><span class="pre">include</span></code> and
+<code class="docutils literal notranslate"><span class="pre">lib</span></code> in the directory passed as <code class="docutils literal notranslate"><span class="pre">TRT_PACKAGE_DIR</span></code>.</p></li>
+</ul>
+<p>Open Visual Studio Developer PowerShell configured for an ARM64 target.
+Check that <code class="docutils literal notranslate"><span class="pre">cl</span></code> reports an ARM64 target and that <code class="docutils literal notranslate"><span class="pre">python</span></code> is the native ARM64
+interpreter. After cloning the repository, run these commands from its root:</p>
+<div class="highlight-powershell notranslate"><div class="highlight"><pre><span></span><span class="n">git</span> <span class="n">submodule</span> <span class="n">update</span> <span class="p">-</span><span class="n">-init</span> <span class="p">-</span><span class="n">-recursive</span>
+<span class="n">python</span> <span class="n">-c</span> <span class="s2">"import sysconfig; print(sysconfig.get_platform())"</span>
+<span class="n">cl</span>
+<span class="n">nvcc</span> <span class="p">-</span><span class="n">-version</span>
+</pre></div>
+</div>
+<p>The Python check must print <code class="docutils literal notranslate"><span class="pre">win-arm64</span></code>. Generate every CuTe DSL
+kernel group using the
+<span class="xref myst">Windows ARM64 artifact instructions</span>.
+That procedure installs the WoA-specific CuTe DSL <code class="docutils literal notranslate"><span class="pre">4.9.0.dev1</span></code> and CuPy
+<code class="docutils literal notranslate"><span class="pre">14.2.0</span></code> wheels and generates the <code class="docutils literal notranslate"><span class="pre">sm_121</span></code> artifact in the isolated RTX tree.</p>
+<p>Replace the TensorRT-RTX SDK path below with your extracted ARM64 package.
+Use a separate build directory so an x64 CMake cache cannot select the wrong
+compiler or libraries:</p>
+<div class="highlight-powershell notranslate"><div class="highlight"><pre><span></span><span class="nv">$trtRoot</span> <span class="p">=</span> <span class="s2">"C:/SDK/TensorRT-RTX-ARM64"</span>
+<span class="nv">$cudaRoot</span> <span class="p">=</span> <span class="nv">$env:CUDA_PATH</span>
+<span class="nv">$cudaCompiler</span> <span class="p">=</span> <span class="p">(</span><span class="nb">Get-Command</span> <span class="n">nvcc</span><span class="p">.</span><span class="n">exe</span><span class="p">).</span><span class="n">Source</span>
+
+<span class="n">cmake</span> <span class="n">-S</span> <span class="p">.</span> <span class="n">-B</span> <span class="n">build-woa</span> <span class="n">-G</span> <span class="n">Ninja</span> <span class="p">`</span>
+    <span class="n">-DCMAKE_BUILD_TYPE</span><span class="p">=</span><span class="n">Release</span> <span class="p">`</span>
+    <span class="s2">"-DTRT_PACKAGE_DIR=$trtRoot"</span> <span class="p">`</span>
+    <span class="s2">"-DCUDAToolkit_ROOT=$cudaRoot"</span> <span class="p">`</span>
+    <span class="s2">"-DCMAKE_CUDA_COMPILER=$cudaCompiler"</span> <span class="p">`</span>
+    <span class="n">-DCMAKE_CUDA_ARCHITECTURES</span><span class="p">=</span><span class="n">121a</span> <span class="p">`</span>
+    <span class="n">-DENABLE_CUTE_DSL</span><span class="p">=</span><span class="n">ALL</span> <span class="p">`</span>
+    <span class="n">-DCUTE_DSL_ARTIFACT_TAG</span><span class="p">=</span><span class="n">sm_121</span>
+<span class="n">cmake</span> <span class="p">-</span><span class="n">-build</span> <span class="n">build-woa</span> <span class="p">-</span><span class="n">-parallel</span>
+
+<span class="nv">$env:PATH</span> <span class="p">=</span> <span class="s2">"$trtRoot/bin;$cudaRoot/bin;$PWD/build-woa/bin;$env:PATH"</span>
+<span class="p">.\</span><span class="n">build-woa</span><span class="p">\</span><span class="n">bin</span><span class="p">\</span><span class="n">llm_build</span><span class="p">.</span><span class="n">exe</span> <span class="p">-</span><span class="n">-help</span>
+<span class="p">.\</span><span class="n">build-woa</span><span class="p">\</span><span class="n">bin</span><span class="p">\</span><span class="n">llm_inference</span><span class="p">.</span><span class="n">exe</span> <span class="p">-</span><span class="n">-help</span>
+</pre></div>
+</div>
+<p>CMake detects TRT-RTX from the selected SDK through <code class="docutils literal notranslate"><span class="pre">IS_TRT_RTX</span></code>. On Windows
+ARM64 it loads artifacts from
+<code class="docutils literal notranslate"><span class="pre">cpp/kernels/cuteDSLArtifact/rtx/windows/aarch64/sm_121/</span></code>; if they are missing,
+the configure diagnostic prints the generation command. Select the ARM64
+compiler through the developer shell, rather than passing <code class="docutils literal notranslate"><span class="pre">-A</span></code> to Ninja.</p>
+<p>The commands above build the C++ tools and check DLL loading. Continue with
+the <span class="xref myst">C++ examples</span> to build engines from ONNX
+and run inference. Windows source builds are separate from the
+<a class="reference internal" href="support-matrix.html#wheel-packaging-matrix"><span class="std std-ref">published Linux wheel configurations</span></a>.</p>
+</section>
+<section id="cmake-options">
+<h4>CMake options<a class="headerlink" href="#cmake-options" title="Link to this heading">#</a></h4>
 <div class="pst-scrollable-table-container"><table class="table">
 <thead>
 <tr class="row-odd"><th class="head text-left"><p>Option</p></th>
@@ -1385,7 +1485,7 @@ such as MXFP8 block-scaled GEMMs.</p>
 <td class="text-left"><p>N/A</p></td>
 </tr>
 <tr class="row-odd"><td class="text-left"><p><code class="docutils literal notranslate"><span class="pre">CMAKE_TOOLCHAIN_FILE</span></code></p></td>
-<td class="text-left"><p><strong>Required for Edge devices</strong>: Use <code class="docutils literal notranslate"><span class="pre">cmake/aarch64_linux_toolchain.cmake</span></code> for Edge device builds. <strong>Not needed for GPU builds</strong></p></td>
+<td class="text-left"><p>Use <code class="docutils literal notranslate"><span class="pre">cmake/aarch64_linux_toolchain.cmake</span></code> for the Linux Edge device commands above. Native Windows builds use the compiler selected by the Visual Studio developer shell.</p></td>
 <td class="text-left"><p>N/A</p></td>
 </tr>
 <tr class="row-even"><td class="text-left"><p><code class="docutils literal notranslate"><span class="pre">EMBEDDED_TARGET</span></code></p></td>
@@ -1409,7 +1509,7 @@ such as MXFP8 block-scaled GEMMs.</p>
 <td class="text-left"><p>ALL</p></td>
 </tr>
 <tr class="row-odd"><td class="text-left"><p><code class="docutils literal notranslate"><span class="pre">CUTE_DSL_ARTIFACT_TAG</span></code></p></td>
-<td class="text-left"><p>Artifact tag under <code class="docutils literal notranslate"><span class="pre">cpp/kernels/cuteDSLArtifact/&lt;arch&gt;/</span></code> (<code class="docutils literal notranslate"><span class="pre">cpp/kernels/cuteDSLArtifact/windows/&lt;arch&gt;/</span></code> on Windows), for example <code class="docutils literal notranslate"><span class="pre">sm_87</span></code>, <code class="docutils literal notranslate"><span class="pre">sm_110</span></code>, <code class="docutils literal notranslate"><span class="pre">sm_110_sm_120</span></code>, or <code class="docutils literal notranslate"><span class="pre">sm_121</span></code>. Edge targets infer it from <code class="docutils literal notranslate"><span class="pre">EMBEDDED_TARGET</span></code>; pass it explicitly for x86 prebuilt artifacts or when multiple local tags exist for one CPU architecture.</p></td>
+<td class="text-left"><p>Artifact tag under <code class="docutils literal notranslate"><span class="pre">cpp/kernels/cuteDSLArtifact/&lt;arch&gt;/</span></code> (<code class="docutils literal notranslate"><span class="pre">cpp/kernels/cuteDSLArtifact/windows/&lt;arch&gt;/</span></code> on Windows; <code class="docutils literal notranslate"><span class="pre">cpp/kernels/cuteDSLArtifact/rtx/windows/aarch64/</span></code> for TRT-RTX WoA), for example <code class="docutils literal notranslate"><span class="pre">sm_87</span></code>, <code class="docutils literal notranslate"><span class="pre">sm_110</span></code>, <code class="docutils literal notranslate"><span class="pre">sm_110_sm_120</span></code>, or <code class="docutils literal notranslate"><span class="pre">sm_121</span></code>. Edge targets infer it from <code class="docutils literal notranslate"><span class="pre">EMBEDDED_TARGET</span></code>; pass it explicitly for x86 prebuilt artifacts or when multiple local tags exist for one CPU architecture.</p></td>
 <td class="text-left"><p>auto</p></td>
 </tr>
 </tbody>
@@ -1857,6 +1957,9 @@ nvcc<span class="w"> </span>--version
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#system-requirements">System Requirements</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#build-instructions">Build Instructions</a><ul class="nav section-nav flex-column">
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#optional-python-frontend">Optional Python frontend</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#windows-x64-with-tensorrt-rtx">Windows x64 with TensorRT-RTX</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#windows-on-arm-rtx-spark">Windows on ARM (RTX Spark)</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#cmake-options">CMake options</a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#install-and-launch-the-python-server">Install and launch the Python server</a></li>
 </ul>
 </li>
@@ -1974,9 +2077,9 @@ nvcc<span class="w"> </span>--version
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

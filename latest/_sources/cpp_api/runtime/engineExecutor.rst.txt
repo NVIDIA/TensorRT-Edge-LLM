@@ -19,6 +19,9 @@ Engine Executor
 .. doxygenfunction:: trt_edgellm::rt::validateRaggedInferenceDims
    :project: TensorRT Edge-LLM
 
+.. doxygenfunction:: trt_edgellm::rt::validateStepDims
+   :project: TensorRT Edge-LLM
+
 .. doxygenfunction:: trt_edgellm::rt::computeExecutionGraphKey
    :project: TensorRT Edge-LLM
 

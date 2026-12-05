@@ -52,10 +52,11 @@ started.
 | x86_64 | Ubuntu 24.04 | 13 | 86, 100, 120 | 10 |
 | x86_64 | Ubuntu 24.04 | 13 | 80, 86, 100, 120 | 11 |
 | aarch64 | Jetson Orin, JetPack 7.2 | 13 | 87 | Platform-provided 10 |
-| aarch64 | Jetson Thor, JetPack 7.0 / 7.1 / 7.2 | 13 | 110 | Platform-provided 10 |
+| aarch64 | Jetson Thor, JetPack 7.0 / 7.1 | 13 | 110 | Platform-provided 10 |
+| aarch64 | Jetson Thor, JetPack 7.2 (L4T R39.2) | 13 | 110 | 10 or 11 |
 | aarch64 | DRIVE Thor, DriveOS 7.2 | 13 | 110 | Platform-provided 10 |
 | aarch64 | IGX Thor, current platform software | 13 | 110, 120 | Platform-provided 10 |
-| aarch64 | DGX Spark, current platform software | 13 | 121 | Platform-provided 10 |
+| aarch64 | DGX Spark, current platform software | 13 | 121 | 10 or 11 |
 | aarch64 | GB200, Ubuntu 24.04 | 13 | 100 | 11 |
 | aarch64 | GB300, Ubuntu 24.04 | 13 | 103 | 11 |
 

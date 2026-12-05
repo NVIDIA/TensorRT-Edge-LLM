@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1176,9 +1195,20 @@
 <dl class="cpp class">
 <dt class="sig sig-object cpp" id="_CPPv4I0EN11trt_edgellm2rt18MediaStreamChannelE">
 <span id="_CPPv3I0EN11trt_edgellm2rt18MediaStreamChannelE"></span><span id="_CPPv2I0EN11trt_edgellm2rt18MediaStreamChannelE"></span><span class="k"><span class="pre">template</span></span><span class="p"><span class="pre">&lt;</span></span><span class="k"><span class="pre">typename</span></span><span class="w"> </span><span class="sig-name descname sig-name-template"><span class="n"><span class="pre">Chunk</span></span></span><span class="p"><span class="pre">&gt;</span></span><br /><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">MediaStreamChannel</span></span></span><a class="headerlink" href="#_CPPv4I0EN11trt_edgellm2rt18MediaStreamChannelE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Thread-safe MPSC queue carrying media chunks from a pipeline stage to a single consumer. push()/finish() are public (unlike <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1StreamChannel"><span class="std std-ref">StreamChannel</span></a>’s friend-guarded producer API) because producers are pipeline callbacks composed outside the runtime. </p>
+<dd><p>Thread-safe MPSC queue carrying media chunks from a pipeline stage to a single consumer. push()/finish() are public (unlike <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1StreamChannel"><span class="std std-ref">StreamChannel</span></a>’s friend-guarded producer API) because producers are pipeline callbacks composed outside the runtime.</p>
+<p>A channel built with a depth queues that many chunks and keeps that many recycled payload buffers without allocating, so a producer that fills <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a236be990d4a306d7eb49c0050fb353f0"><span class="std std-ref">takeBuffer()</span></a> and a consumer that <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1ad7649eb584cecf6fbedeada57ac64ebf"><span class="std std-ref">recycle()</span></a>s every chunk it pops stream off the heap once the buffers have grown to the largest chunk. The queue grows rather than hold up a producer that runs ahead of its consumer. </p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelEv">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelEv"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelEv"></span><span id="trt_edgellm::rt::MediaStreamChannel::MediaStreamChannel"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a3c26f099c37a68eda6508f5fff259502"></span><span class="sig-name descname"><span class="n"><span class="pre">MediaStreamChannel</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">default</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelE6size_t">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelE6size_t"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelE6size_t"></span><span id="trt_edgellm::rt::MediaStreamChannel::MediaStreamChannel__s"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1ab75f0dfe877d8fdecbdd65e7c782ce11"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="k"><span class="pre">explicit</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">MediaStreamChannel</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">depth</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelE6size_t" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel7waitPopENSt6chrono12millisecondsE">
 <span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel7waitPopENSt6chrono12millisecondsE"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel7waitPopENSt6chrono12millisecondsE"></span><span id="trt_edgellm::rt::MediaStreamChannel::waitPop__std::chrono::milliseconds"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1aad3748450ea647f1b7da4f8aa0a5dadc"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">optional</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4I0EN11trt_edgellm2rt18MediaStreamChannelE" title="trt_edgellm::rt::MediaStreamChannel::Chunk"><span class="n"><span class="pre">Chunk</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">waitPop</span></span></span><span class="sig-paren">(</span>
@@ -1204,7 +1234,13 @@
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel6cancelEv">
 <span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel6cancelEv"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel6cancelEv"></span><span id="trt_edgellm::rt::MediaStreamChannel::cancel"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1aeca9d4ddb4aee2fd74669c9381ce3a06"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">cancel</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel6cancelEv" title="Link to this definition">#</a><br /></dt>
-<dd><p>Wakes a blocked waitPop; producers observe it via isCancelled(). </p>
+<dd><p>Wakes a blocked waitPop and runs the onCancel hook; producers observe it via isCancelled(). </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel8onCancelENSt8functionIFvvEEE">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel8onCancelENSt8functionIFvvEEE"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel8onCancelENSt8functionIFvvEEE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1ac82d3e1aa9dd45b94d88e18d50faf2b4"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">onCancel</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">function</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">void</span></span><span class="p"><span class="pre">(</span></span><span class="p"><span class="pre">)</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">hook</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel8onCancelENSt8functionIFvvEEE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Runs on <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1aeca9d4ddb4aee2fd74669c9381ce3a06"><span class="std std-ref">cancel()</span></a> under the channel lock, or at once if the channel is already cancelled, and may run more than once. Clearing it waits out a call in progress. It must not throw or call into the channel. </p>
 </dd></dl>
 
 <dl class="cpp function">
@@ -1213,9 +1249,33 @@
 <dd></dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel6finishEv">
-<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel6finishEv"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel6finishEv"></span><span id="trt_edgellm::rt::MediaStreamChannel::finish"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1ab13f58c9d59ca07c94ffb8d0041f0f82"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">finish</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel6finishEv" title="Link to this definition">#</a><br /></dt>
-<dd><p>Idempotent end-of-stream marker. </p>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel10takeBufferE6size_t">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel10takeBufferE6size_t"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel10takeBufferE6size_t"></span><span id="trt_edgellm::rt::MediaStreamChannel::takeBuffer__s"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a236be990d4a306d7eb49c0050fb353f0"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">takeBuffer</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">bytes</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel10takeBufferE6size_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>A buffer of <code class="docutils literal notranslate"><span class="pre">bytes</span></code> for a chunk’s payload: one the consumer recycled when there is one, so its contents are stale. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel7recycleENSt6stringE">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel7recycleENSt6stringE"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel7recycleENSt6stringE"></span><span id="trt_edgellm::rt::MediaStreamChannel::recycle__ss"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1ad7649eb584cecf6fbedeada57ac64ebf"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">recycle</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">buffer</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel7recycleENSt6stringE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Hands a popped chunk’s buffer back for <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a236be990d4a306d7eb49c0050fb353f0"><span class="std std-ref">takeBuffer()</span></a>. It is freed instead when the channel already keeps as many as its depth, or when it is smaller than the largest chunk so far, as an empty chunk’s is: <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a236be990d4a306d7eb49c0050fb353f0"><span class="std std-ref">takeBuffer()</span></a> would only replace it. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel5rearmEv">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel5rearmEv"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel5rearmEv"></span><span id="trt_edgellm::rt::MediaStreamChannel::rearm"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1aa39764ce4683369b17b842bf708ee9eb"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">rearm</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel5rearmEv" title="Link to this definition">#</a><br /></dt>
+<dd><p>Readies a finished or cancelled channel for another stream: whatever is still queued is dropped, its buffers recycled, and the onCancel hook cleared. Only between streams, while nothing produces into the channel or consumes from it. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18MediaStreamChannel6finishE12FinishReason">
+<span id="_CPPv3N11trt_edgellm2rt18MediaStreamChannel6finishE12FinishReason"></span><span id="_CPPv2N11trt_edgellm2rt18MediaStreamChannel6finishE12FinishReason"></span><span id="trt_edgellm::rt::MediaStreamChannel::finish__FinishReason"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a01b3a2abfed75ce9da68534d16e2fa71"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">finish</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">FinishReason</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">reason</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="n"><span class="pre">FinishReason</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kEndId</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel6finishE12FinishReason" title="Link to this definition">#</a><br /></dt>
+<dd><p>Idempotent end-of-stream marker: the first reason stands. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18MediaStreamChannel12finishReasonEv">
+<span id="_CPPv3NK11trt_edgellm2rt18MediaStreamChannel12finishReasonEv"></span><span id="_CPPv2NK11trt_edgellm2rt18MediaStreamChannel12finishReasonEv"></span><span id="trt_edgellm::rt::MediaStreamChannel::finishReasonC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a6b2980cdd9051e383e1815b138f491d2"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">FinishReason</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">finishReason</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18MediaStreamChannel12finishReasonEv" title="Link to this definition">#</a><br /></dt>
+<dd><p>kNotFinished until <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1MediaStreamChannel_1a01b3a2abfed75ce9da68534d16e2fa71"><span class="std std-ref">finish()</span></a>. </p>
 </dd></dl>
 
 </div>
@@ -1695,31 +1755,6 @@
 <dd><p>Stage 2 of the per-iter pipeline (after applyStopMatches): push chunks to channels using the pre-computed <code class="docutils literal notranslate"><span class="pre">pendingEmitText</span></code> and finalized <code class="docutils literal notranslate"><span class="pre">terminalReason</span></code>. Non-streaming slots are skipped here — their output is assembled at handleRequest finalization. <code class="docutils literal notranslate"><span class="pre">tokenizer</span></code> is used to resolve the raw token piece for per-token logprobs (<a class="reference internal" href="llmRuntimeUtils.html#structtrt__edgellm_1_1rt_1_1LogprobEntry_1a8491b9a295014d499920f89c788cf33c"><span class="std std-ref">LogprobEntry::piece</span></a>). </p>
 </dd></dl>
 
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt24emitTokenCallbackForSlotER24DecodingInferenceContext7int32_t">
-<span id="_CPPv3N11trt_edgellm2rt24emitTokenCallbackForSlotER24DecodingInferenceContext7int32_t"></span><span id="_CPPv2N11trt_edgellm2rt24emitTokenCallbackForSlotER24DecodingInferenceContext7int32_t"></span><span id="trt_edgellm::rt::emitTokenCallbackForSlot__DecodingInferenceContextR.int32_t"></span><span class="target" id="streaming_8cpp_1a413c7d6fc35a7a2fa5ff987c5203e5b3"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">emitTokenCallbackForSlot</span></span></span><span class="sig-paren">(</span>
-
-<dl>
-<dd><em class="sig-param"><a class="reference internal" href="decodingInferenceContext.html#_CPPv4N11trt_edgellm2rt24DecodingInferenceContextE" title="trt_edgellm::rt::DecodingInferenceContext"><span class="n"><span class="pre">DecodingInferenceContext</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">context</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">row</span></span></em></dd>
-</dl>
-
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt24emitTokenCallbackForSlotER24DecodingInferenceContext7int32_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Fires <code class="docutils literal notranslate"><span class="pre">context.onTokenGenerated</span></code> for every token <code class="docutils literal notranslate"><span class="pre">row</span></code> appended since its previous callback emission. The seated prefill runs it for its one slot, so a sequence’s first token reaches the callback the way every later one does. </p>
-</dd></dl>
-
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18emitTokenCallbacksER24DecodingInferenceContext">
-<span id="_CPPv3N11trt_edgellm2rt18emitTokenCallbacksER24DecodingInferenceContext"></span><span id="_CPPv2N11trt_edgellm2rt18emitTokenCallbacksER24DecodingInferenceContext"></span><span id="trt_edgellm::rt::emitTokenCallbacks__DecodingInferenceContextR"></span><span class="target" id="streaming_8cpp_1a5f829c45b2a23e8be5ffd244e63488fa"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">emitTokenCallbacks</span></span></span><span class="sig-paren">(</span>
-
-<dl>
-<dd><em class="sig-param"><a class="reference internal" href="decodingInferenceContext.html#_CPPv4N11trt_edgellm2rt24DecodingInferenceContextE" title="trt_edgellm::rt::DecodingInferenceContext"><span class="n"><span class="pre">DecodingInferenceContext</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">context</span></span></em></dd>
-</dl>
-
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18emitTokenCallbacksER24DecodingInferenceContext" title="Link to this definition">#</a><br /></dt>
-<dd><p>The batch form: every slot, in slot order. Speculative decoders and DiffusionGemma can accept more than one token in a single decode iteration. </p>
-</dd></dl>
-
 </section>
 
 
@@ -1794,12 +1829,19 @@
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4I0EN11trt_edgellm2rt18MediaStreamChannelE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::MediaStreamChannel</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelEv"><code class="docutils literal notranslate"><span class="pre">MediaStreamChannel()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel18MediaStreamChannelE6size_t"><code class="docutils literal notranslate"><span class="pre">MediaStreamChannel()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel7waitPopENSt6chrono12millisecondsE"><code class="docutils literal notranslate"><span class="pre">waitPop()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18MediaStreamChannel10isFinishedEv"><code class="docutils literal notranslate"><span class="pre">isFinished()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18MediaStreamChannel11isCancelledEv"><code class="docutils literal notranslate"><span class="pre">isCancelled()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel6cancelEv"><code class="docutils literal notranslate"><span class="pre">cancel()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel8onCancelENSt8functionIFvvEEE"><code class="docutils literal notranslate"><span class="pre">onCancel()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel4pushE5Chunk"><code class="docutils literal notranslate"><span class="pre">push()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel6finishEv"><code class="docutils literal notranslate"><span class="pre">finish()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel10takeBufferE6size_t"><code class="docutils literal notranslate"><span class="pre">takeBuffer()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel7recycleENSt6stringE"><code class="docutils literal notranslate"><span class="pre">recycle()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel5rearmEv"><code class="docutils literal notranslate"><span class="pre">rearm()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18MediaStreamChannel6finishE12FinishReason"><code class="docutils literal notranslate"><span class="pre">finish()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18MediaStreamChannel12finishReasonEv"><code class="docutils literal notranslate"><span class="pre">finishReason()</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18AudioStreamChannelE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::AudioStreamChannel</span></code></a></li>
@@ -1874,8 +1916,6 @@
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt9emitChunkER24DecodingInferenceContext7int32_tRKN9tokenizer9TokenizerE"><code class="docutils literal notranslate"><span class="pre">emitChunk()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt21logprobEntriesForStepERK12LogprobsSlot7int32_t7int32_tRKN9tokenizer9TokenizerE"><code class="docutils literal notranslate"><span class="pre">logprobEntriesForStep()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10emitChunksER24DecodingInferenceContextRKN9tokenizer9TokenizerE"><code class="docutils literal notranslate"><span class="pre">emitChunks()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt24emitTokenCallbackForSlotER24DecodingInferenceContext7int32_t"><code class="docutils literal notranslate"><span class="pre">emitTokenCallbackForSlot()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18emitTokenCallbacksER24DecodingInferenceContext"><code class="docutils literal notranslate"><span class="pre">emitTokenCallbacks()</span></code></a></li>
 </ul>
   </nav></div>
 
@@ -1967,9 +2007,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

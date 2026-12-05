@@ -1,6 +1,11 @@
 Refit Weights
 =============
 
+.. doxygenstruct:: trt_edgellm::rt::RefitWeightSpec
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
 .. doxygenstruct:: trt_edgellm::rt::RefitWeightSet
    :project: TensorRT Edge-LLM
    :members:

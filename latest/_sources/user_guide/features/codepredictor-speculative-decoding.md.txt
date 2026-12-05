@@ -42,26 +42,13 @@ depths rather than improving indefinitely.
 
 ## Usage
 
-Speculation is off by default. Enable it by passing a verify window:
+Speculation is off by default. Enable it by passing a verify window to
+`multistage_inference`, which runs Qwen3-Omni and Qwen3-TTS speech from the
+`multistage_config.json` graph in `$ENG`; see
+[Multi-Stage Graph](../../developer_guide/software-design/multi-stage-graph.md):
 
 ```bash
-# Qwen3-Omni
-./build/bin/llm_inference \
-    --engine-dir $ENG/thinker \
-    --multimodal-engine-dir $ENG/multimodal \
-    --enable-audio-output \
-    --talker-engine-dir $ENG/talker \
-    --code2wav-engine-dir $ENG/code2wav \
-    --input-file $WORKSPACE_DIR/input.json \
-    --output-file $WORKSPACE_DIR/output.json \
-    --output-audio-dir $WORKSPACE_DIR/audio \
-    --cp-spec-verify-size 3
-
-# Standalone Qwen3-TTS
-./build/bin/qwen3_tts_inference \
-    --talker-engine-dir $ENG/talker \
-    --code2wav-engine-dir $ENG/code2wav \
-    --tokenizer-dir $ENG/talker \
+./build/bin/multistage_inference --config $ENG \
     --input-file $WORKSPACE_DIR/input.json \
     --output-file $WORKSPACE_DIR/output.json \
     --output-audio-dir $WORKSPACE_DIR/audio \
@@ -128,7 +115,9 @@ exactly; DSpark remains the fallback above the small-vocabulary bound.
 - **Automatic fallback.** The runtime disables speculation, with a warning, when the codebook is
   larger than the small-vocabulary kernels support, when the CodePredictor engine predates the
   widened generation profile, or when the model has fewer than two RVQ depths. An engine built
-  before this feature therefore keeps working, autoregressively.
+  before this feature therefore keeps working, autoregressively. The runtime also disables it
+  when the engine's KV cache cannot hold a full verify window after a frame's last code, which a
+  row that has finished its frame still verifies while the others catch up.
 
 ## See also
 

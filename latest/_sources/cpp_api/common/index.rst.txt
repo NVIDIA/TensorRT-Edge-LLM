@@ -13,6 +13,7 @@ API documentation for the common module.
    cudaMacros
    cudaUtils
    dataType
+   dynamicLibrary
    executionPhase
    fileUtils
    hashUtils

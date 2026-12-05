@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3 current active"><a aria-current="page" class="current reference internal" href="#">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1021,9 +1040,38 @@
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunnerE">
 <span id="_CPPv3N11trt_edgellm2rt10qwen3_omni12TalkerRunnerE"></span><span id="_CPPv2N11trt_edgellm2rt10qwen3_omni12TalkerRunnerE"></span><span id="trt_edgellm::rt::qwen3_omni::TalkerRunner"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">TalkerRunner</span></span></span><span class="w"> </span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="k"><span class="pre">public</span></span><span class="w"> </span><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">multiStage</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../runtime/stage.html#_CPPv4N11trt_edgellm2rt10multiStage6IStageE" title="trt_edgellm::rt::multiStage::IStage"><span class="n"><span class="pre">IStage</span></span></a><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunnerE" title="Link to this definition">#</a><br /></dt>
 <dd><p>Codec generation, behind IStage. </p>
-<p>One step is one codec frame: the frame is appended to the codec port and published before the next step runs, so a cancel lands within a frame rather than at the end of the utterance. The port carries every frame produced so far, which is the shape the vocoder downstream walks with its own cursor.</p>
+<p>A step predicts at most one codec frame and publishes it before the next step runs, so a cancel lands within a frame rather than at the end of the utterance. A frame goes out before the talker decode that feeds it back; the step after the last frame only samples the end. The port carries every frame produced so far, which is the shape the vocoder downstream walks with its own cursor.</p>
 <p>The residual code predictor is a second engine inside this stage, not a stage of its own: it runs once per codec frame from within stepCohort(), on this stage’s stream, over buffers this stage owns.</p>
-<p>Config keys: prefill_builder required, no default. “segments”, “chunked” or “tts”; see PrefillBuilder. code_predictor_artifact required, code predictor engine directory relative to <code class="docutils literal notranslate"><span class="pre">artifact</span></code> code_predictor_checkpoint optional, checkpoint-backed code predictor weights, relative to <code class="docutils literal notranslate"><span class="pre">code_predictor_artifact</span></code> tokenizer_dir directory holding the backbone <code class="docutils literal notranslate"><span class="pre">embedding.safetensors</span></code>; defaults to the parent of <code class="docutils literal notranslate"><span class="pre">artifact</span></code>. Every layout looks its tts tokens up in the tokenizer here, else in <code class="docutils literal notranslate"><span class="pre">artifact</span></code>, and refuses to load with neither; the segments and chunked layouts also look up their chat-template tokens, and segments its media placeholders. A talker with no backbone renders requests with the tokenizer and chat template of the first of the two that has both checkpoint optional, checkpoint-backed weights speaker default speaker name or id; a request may override it via <code class="docutils literal notranslate"><span class="pre">voice</span></code> assistant_instruct style/emotion name resolved through <code class="docutils literal notranslate"><span class="pre">talker_assistant_prompt_id_mapping</span></code> language tts layout language resolved through <code class="docutils literal notranslate"><span class="pre">codec_language_id</span></code>; a request overrides it with the <code class="docutils literal notranslate"><span class="pre">language</span></code> style field talker_language chunked layout language resolved through <code class="docutils literal notranslate"><span class="pre">talker_language_id</span></code>; a request overrides it with the <code class="docutils literal notranslate"><span class="pre">talker_language</span></code> style field max_audio_length default codec-frame cap; a request may raise it up to the KV room left after its prefill temperature / top_k / top_p / repetition_penalty talker sampling cp_temperature / cp_top_k / cp_top_p code predictor sampling cp_spec_verify_size optional, code predictor verify window; 0 (default) keeps the autoregressive RVQ loop clone_encoder_artifact optional, reference-encoder engine directory relative to <code class="docutils literal notranslate"><span class="pre">artifact</span></code> report_codes optional, false by default; true adds the request’s codec frames to its report as <code class="docutils literal notranslate"><span class="pre">rvq_codes</span></code>, one array of codes per frame </p>
+<p>Config keys: prefill_builder required, no default. “segments”, “chunked” or “tts”; see <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5ea5a698081409d01ae1ea9c03bc302e"><span class="std std-ref">PrefillBuilder</span></a>. code_predictor_artifact required, code predictor engine directory relative to <code class="docutils literal notranslate"><span class="pre">artifact</span></code> code_predictor_checkpoint optional, checkpoint-backed code predictor weights, relative to <code class="docutils literal notranslate"><span class="pre">code_predictor_artifact</span></code> tokenizer_dir directory holding the backbone <code class="docutils literal notranslate"><span class="pre">embedding.safetensors</span></code>; defaults to the parent of <code class="docutils literal notranslate"><span class="pre">artifact</span></code>. Every layout looks its tts tokens up in the tokenizer here, else in <code class="docutils literal notranslate"><span class="pre">artifact</span></code>, and refuses to load with neither; the segments and chunked layouts also look up their chat-template tokens, and segments its media placeholders. A talker with no backbone renders requests with the tokenizer and chat template of the first of the two that has both checkpoint optional, checkpoint-backed weights speaker default speaker name or id; a request may override it via <code class="docutils literal notranslate"><span class="pre">voice</span></code> assistant_instruct style/emotion name resolved through <code class="docutils literal notranslate"><span class="pre">talker_assistant_prompt_id_mapping</span></code> language tts layout language resolved through <code class="docutils literal notranslate"><span class="pre">codec_language_id</span></code>; a request overrides it with the <code class="docutils literal notranslate"><span class="pre">language</span></code> style field talker_language chunked layout language resolved through <code class="docutils literal notranslate"><span class="pre">talker_language_id</span></code>; a request overrides it with the <code class="docutils literal notranslate"><span class="pre">talker_language</span></code> style field max_audio_length default codec-frame cap; a request may raise it up to the KV room left after its prefill temperature / top_k / top_p / repetition_penalty talker sampling cp_temperature / cp_top_k / cp_top_p code predictor sampling cp_spec_verify_size optional, code predictor verify window; 0 (default) keeps the autoregressive RVQ loop clone_encoder_artifact optional, reference-encoder engine directory relative to <code class="docutils literal notranslate"><span class="pre">artifact</span></code> report_codes optional, false by default; true adds the request’s codec frames to its report as <code class="docutils literal notranslate"><span class="pre">rvq_codes</span></code>, one array of codes per frame incremental read the reply as the backbone publishes it, so a step waits only for the text it reads; defaults to false, which reads the reply whole in <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1af85d3939ba50ab68954c224db5fa4b0a"><span class="std std-ref">prepare()</span></a>. A talker with no backbone upstream, and the tts layout, ignore it. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-types">Public Types</p>
+<dl class="cpp enum-class">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilderE">
+<span id="_CPPv3N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilderE"></span><span id="_CPPv2N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilderE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5ea5a698081409d01ae1ea9c03bc302e"></span><span class="k"><span class="pre">enum</span></span><span class="w"> </span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">PrefillBuilder</span></span></span><span class="w"> </span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">uint8_t</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilderE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Which prefill layout this deployment assembles. </p>
+<p>The layouts are not interchangeable: they differ in row sequence, in which projection runs over the backbone hidden states, and in how the assistant text reaches the talker (per-frame residual addend versus periodic re-prefill). The config states which one the artifacts were exported for. </p>
+<p><em>Values:</em></p>
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder9kSegmentsE">
+<span id="_CPPv3N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder9kSegmentsE"></span><span id="_CPPv2N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder9kSegmentsE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5ea5a698081409d01ae1ea9c03bc302eab6b27de70458407438ad183470aaced4"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kSegments</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder9kSegmentsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>User segments + restructured assistant preamble; text arrives per frame. </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder8kChunkedE">
+<span id="_CPPv3N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder8kChunkedE"></span><span id="_CPPv2N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder8kChunkedE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5ea5a698081409d01ae1ea9c03bc302ea1dd86aac472e8cb1a9ecb9b52bccb720"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kChunked</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder8kChunkedE" title="Link to this definition">#</a><br /></dt>
+<dd><p>System/user/assistant row plan; text arrives by re-prefill. </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder4kTtsE">
+<span id="_CPPv3N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder4kTtsE"></span><span id="_CPPv2N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder4kTtsE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5ea5a698081409d01ae1ea9c03bc302ea495930f9fc64bbc977d185264acd6af1"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kTts</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder4kTtsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>One assistant turn, no backbone: instruction, reference voice, language. </p>
+</dd></dl>
+
+</dd></dl>
+
+</div>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
 <dl class="cpp function">
@@ -1099,7 +1147,9 @@
 </dl>
 
 <span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner6finishERN10multiStage16StageExecContextEN10multiStage12FinishReasonE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Called for every member on every active stage when run() ends: success, failure and cancellation alike. Emits the terminating chunk and reports metrics. A stage that only cleans up on success is a leak. take() without run() skips it; see <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5b0062252f01a37a2c54b0a4d654dcaf"><span class="std std-ref">reset()</span></a>. </p>
+<dd><p>End one member on this stage: success, failure and cancellation alike. </p>
+<p>Called once for every member on every active stage, on the stage’s own lane, or on the caller’s thread when that lane’s thread could not start, which fails the member. Emits the terminating chunk and reports metrics; a stage that only cleans up on success is a leak. take() without run() skips it; see <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5b0062252f01a37a2c54b0a4d654dcaf"><span class="std std-ref">reset()</span></a>.</p>
+<p>A member whose every stage returned kDone may be finished as soon as the last of them does, while this stage may still step its cohort-mates: <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a7de5ef89f34b57d48ca9086ef8ff2c61"><span class="std std-ref">finish()</span></a> touches only that member’s state, and keeps what a later step or <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a9ecedfe43c3b8c53b457975a205ed8bd"><span class="std std-ref">diagnostics()</span></a> reads of it until <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5b0062252f01a37a2c54b0a4d654dcaf"><span class="std std-ref">reset()</span></a>. Stages on other lanes finish such a member in no set order, whatever its reason, so <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a7de5ef89f34b57d48ca9086ef8ff2c61"><span class="std std-ref">finish()</span></a> must not depend on a producer’s <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a7de5ef89f34b57d48ca9086ef8ff2c61"><span class="std std-ref">finish()</span></a> having run. Once it has finished a member, a stage reads none of that member’s inputs from another lane. Any other member is finished when the cohort is done. </p>
 </dd></dl>
 
 <dl class="cpp function">
@@ -1120,6 +1170,54 @@
 <dd><p>What this stage did on <code class="docutils literal notranslate"><span class="pre">slot's</span></code> request, for that caller’s report. </p>
 <p>Read after <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a7de5ef89f34b57d48ca9086ef8ff2c61"><span class="std std-ref">finish()</span></a> and before <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a5b0062252f01a37a2c54b0a4d654dcaf"><span class="std std-ref">reset()</span></a>. Keys are the stage’s own; the runtime nests them under the stage id and never interprets them. An empty object means the stage has nothing to say, which is the default. Taking the slot is what keeps a cohort’s members from all reporting the same numbers. A throw fails only that request, which keeps the other stages’ reports.</p>
 <p>This is deliberately not gated on profiling: a caller needs to know why generation stopped even when no timing was collected. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner11inputDemandERKN10multiStage11RequestSlotERKNSt6stringE">
+<span id="_CPPv3NK11trt_edgellm2rt10qwen3_omni12TalkerRunner11inputDemandERKN10multiStage11RequestSlotERKNSt6stringE"></span><span id="_CPPv2NK11trt_edgellm2rt10qwen3_omni12TalkerRunner11inputDemandERKN10multiStage11RequestSlotERKNSt6stringE"></span><span id="trt_edgellm::rt::qwen3_omni::TalkerRunner::inputDemand__multiStage::RequestSlotCR.ssCRC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1ade2cfedad91e5847947822ddcbae6bc4"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">inputDemand</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">multiStage</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../runtime/stage.html#_CPPv4N11trt_edgellm2rt10multiStage11RequestSlotE" title="trt_edgellm::rt::multiStage::RequestSlot"><span class="n"><span class="pre">RequestSlot</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">slot</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">input</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner11inputDemandERKN10multiStage11RequestSlotERKNSt6stringE" title="Link to this definition">#</a><br /></dt>
+<dd><p>How many elements of <code class="docutils literal notranslate"><span class="pre">input</span></code> this stage needs before its next step on <code class="docutils literal notranslate"><span class="pre">slot's</span></code> request. </p>
+<p>A producer on another lane with a max_lead is held that far ahead of it. -1, the default, means the stage cannot say, and never holds anyone: a stage that waits for its whole input would otherwise wait forever on a producer waiting on it. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner13failureReasonERKN10multiStage11RequestSlotE">
+<span id="_CPPv3NK11trt_edgellm2rt10qwen3_omni12TalkerRunner13failureReasonERKN10multiStage11RequestSlotE"></span><span id="_CPPv2NK11trt_edgellm2rt10qwen3_omni12TalkerRunner13failureReasonERKN10multiStage11RequestSlotE"></span><span id="trt_edgellm::rt::qwen3_omni::TalkerRunner::failureReason__multiStage::RequestSlotCRC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1aff329750d21c2c2a8bb30efa7bf448a3"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">failureReason</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">multiStage</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../runtime/stage.html#_CPPv4N11trt_edgellm2rt10multiStage11RequestSlotE" title="trt_edgellm::rt::multiStage::RequestSlot"><span class="n"><span class="pre">RequestSlot</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">slot</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner13failureReasonERKN10multiStage11RequestSlotE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Why the last step returned kFailed for <code class="docutils literal notranslate"><span class="pre">slot's</span></code> request, for its Response::error; empty when the stage cannot say. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner12speakerNamesEv">
+<span id="_CPPv3NK11trt_edgellm2rt10qwen3_omni12TalkerRunner12speakerNamesEv"></span><span id="_CPPv2NK11trt_edgellm2rt10qwen3_omni12TalkerRunner12speakerNamesEv"></span><span id="trt_edgellm::rt::qwen3_omni::TalkerRunner::speakerNamesC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a06753921cf08ec677768aa715a7b91f4"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">speakerNames</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner12speakerNamesEv" title="Link to this definition">#</a><br /></dt>
+<dd><p>The speaker names a request’s <code class="docutils literal notranslate"><span class="pre">voice</span></code> may give, aliases aside. </p>
+</dd></dl>
+
+</div>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-static-functions">Public Static Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner15readsStyleFieldE14PrefillBuilderNSt11string_viewE">
+<span id="_CPPv3N11trt_edgellm2rt10qwen3_omni12TalkerRunner15readsStyleFieldE14PrefillBuilderNSt11string_viewE"></span><span id="_CPPv2N11trt_edgellm2rt10qwen3_omni12TalkerRunner15readsStyleFieldE14PrefillBuilderNSt11string_viewE"></span><span id="trt_edgellm::rt::qwen3_omni::TalkerRunner::readsStyleField__PrefillBuilder.std::string_view"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1qwen3__omni_1_1TalkerRunner_1a36a47ac840279379d50513b28680eee3"></span><span class="k"><span class="pre">static</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">readsStyleField</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilderE" title="trt_edgellm::rt::qwen3_omni::TalkerRunner::PrefillBuilder"><span class="n"><span class="pre">PrefillBuilder</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">layout</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string_view</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">field</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner15readsStyleFieldE14PrefillBuilderNSt11string_viewE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Whether a <code class="docutils literal notranslate"><span class="pre">layout</span></code> prefill reads the request style field <code class="docutils literal notranslate"><span class="pre">field</span></code>. </p>
 </dd></dl>
 
 </div>
@@ -1199,6 +1297,12 @@
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunnerE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::qwen3_omni::TalkerRunner</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilderE"><code class="docutils literal notranslate"><span class="pre">PrefillBuilder</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder9kSegmentsE"><code class="docutils literal notranslate"><span class="pre">kSegments</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder8kChunkedE"><code class="docutils literal notranslate"><span class="pre">kChunked</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner14PrefillBuilder4kTtsE"><code class="docutils literal notranslate"><span class="pre">kTts</span></code></a></li>
+</ul>
+</li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner12TalkerRunnerERKN10multiStage16StageInitContextE"><code class="docutils literal notranslate"><span class="pre">TalkerRunner()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunnerD0Ev"><code class="docutils literal notranslate"><span class="pre">~TalkerRunner()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner11preallocateEv"><code class="docutils literal notranslate"><span class="pre">preallocate()</span></code></a></li>
@@ -1209,6 +1313,10 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner6finishERN10multiStage16StageExecContextEN10multiStage12FinishReasonE"><code class="docutils literal notranslate"><span class="pre">finish()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner5resetEv"><code class="docutils literal notranslate"><span class="pre">reset()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner11diagnosticsERKN2rt10multiStage11RequestSlotE"><code class="docutils literal notranslate"><span class="pre">diagnostics()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner11inputDemandERKN10multiStage11RequestSlotERKNSt6stringE"><code class="docutils literal notranslate"><span class="pre">inputDemand()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner13failureReasonERKN10multiStage11RequestSlotE"><code class="docutils literal notranslate"><span class="pre">failureReason()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt10qwen3_omni12TalkerRunner12speakerNamesEv"><code class="docutils literal notranslate"><span class="pre">speakerNames()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni12TalkerRunner15readsStyleFieldE14PrefillBuilderNSt11string_viewE"><code class="docutils literal notranslate"><span class="pre">readsStyleField()</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10qwen3_omni18createTalkerRunnerERKN10multiStage16StageInitContextE"><code class="docutils literal notranslate"><span class="pre">createTalkerRunner()</span></code></a></li>
@@ -1304,9 +1412,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

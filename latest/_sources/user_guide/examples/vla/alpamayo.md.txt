@@ -213,3 +213,43 @@ cd /path/to/TensorRT-Edge-LLM
 ```
 
 Check `output_action.json` for the response. Each entry includes `output_text` (VLM language output) and `output_trajectory` (64 predicted (accel, kappa) acceleration and curvature pairs).
+
+## Action CUDA Graph
+
+For TP=1, Action CUDA Graph is enabled by default. Runtime initialization
+prepares a graph for each supported action batch size after context memory and
+LLM KV pools are ready. Requests update their inputs and replay the graph;
+there is no first-request capture or required warmup option.
+
+Initialization adds capture time and graph storage for the configured action
+batch range. The cached contexts share the existing activation buffer.
+
+To use eager action execution, add `--disable-action-cuda-graph` to your
+`action_inference` command. For C++ integrations, set the deployment option
+before constructing the runtime:
+
+```cpp
+trt_edgellm::rt::DeploymentOptions options{};
+// Set engine paths and other deployment options.
+options.enableActionCudaGraph = false;
+trt_edgellm::rt::LLMInferenceRuntime runtime(std::move(options), stream);
+```
+
+The graph contains the ten-step denoising loop, including timestep transfers
+from runner-owned pinned host buffers and device-to-device trajectory updates.
+RoPE preparation, request metadata updates, and the final output transfer remain
+outside the graph. Prefix page-table contents and KV lengths are copied to
+fixed runner-owned device buffers before replay; attention reads prefix pages
+from the LLM KV pools.
+
+Recoverable initialization capture failures keep the affected batch on eager
+execution. TP configurations outside the supported scope also use eager
+execution. Replacing context memory, changing the execution stream, or changing
+LLM KV-pool addresses invalidates the graphs. Subsequent requests use eager
+execution until graph initialization is explicitly performed again; requests
+never capture a new graph. Unknown CUDA errors and replay errors propagate.
+
+Graph preparation adds initialization time and persistent resources. Measure
+initialization cost separately from steady-state Action and end-to-end latency.
+The action option is independent of LLM decoding CUDA Graph settings.
+Environment variables do not control Action CUDA Graph.

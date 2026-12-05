@@ -416,7 +416,7 @@ window.runMermaid = runMermaid;</script>
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -431,7 +431,7 @@ window.runMermaid = runMermaid;</script>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../../_static/searchtools.js"></script>
@@ -763,6 +763,10 @@ window.runMermaid = runMermaid;</script>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -808,6 +812,11 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../cpp_api/backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../cpp_api/builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/builder/audioBuilder.html">Audio Builder</a></li>
@@ -840,6 +849,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/common/hashUtils.html">Hash Utils</a></li>
@@ -934,6 +944,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -1002,6 +1013,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -1023,6 +1035,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/modelTypes.html">Model Types</a></li>
@@ -1037,6 +1050,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -1093,10 +1107,12 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -1126,6 +1142,8 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -1138,6 +1156,8 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -1147,7 +1167,6 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -1159,6 +1178,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -1168,13 +1188,10 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -1206,6 +1223,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -1277,6 +1295,7 @@ window.runMermaid = runMermaid;</script>
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../cpp_api/sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../cpp_api/sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1386,6 +1405,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
@@ -1393,6 +1413,8 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">shutil</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span><span class="p">,</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">Tuple</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">.model_types</span><span class="w"> </span><span class="kn">import</span> <span class="n">canonical_config</span>
 
 <span class="k">if</span> <span class="n">TYPE_CHECKING</span><span class="p">:</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">..models.default.modeling_default</span><span class="w"> </span><span class="kn">import</span> <span class="n">CausalLM</span>
@@ -1630,11 +1652,31 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">raw</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">_f</span><span class="p">)</span>
         <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="ne">ImportError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
             <span class="k">pass</span>
+    <span class="n">source_raw</span> <span class="o">=</span> <span class="n">raw</span>
+    <span class="n">raw</span> <span class="o">=</span> <span class="n">canonical_config</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span>
 
     <span class="k">try</span><span class="p">:</span>
-        <span class="n">config</span> <span class="o">=</span> <span class="n">AutoConfig</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="n">trust_remote_code</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-        <span class="n">root</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
-    <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">OSError</span><span class="p">,</span> <span class="ne">AttributeError</span><span class="p">)</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"model_type"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"lfm3_vl"</span><span class="p">:</span>
+            <span class="c1"># The bundled provider config requires a newer Transformers version.</span>
+            <span class="n">config</span> <span class="o">=</span> <span class="n">root</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">raw</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">source_raw</span><span class="p">:</span>
+            <span class="c1"># Transformers may not know the checkpoint's own model type.</span>
+            <span class="n">config</span> <span class="o">=</span> <span class="n">AutoConfig</span><span class="o">.</span><span class="n">for_model</span><span class="p">(</span><span class="o">**</span><span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">raw</span><span class="p">))</span>
+            <span class="n">root</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="c1"># local_files_only stops transformers from writing Hub-cache</span>
+            <span class="c1"># bookkeeping into model_dir/.cache, which fails on a</span>
+            <span class="c1"># read-only or NFS-mounted checkpoint.</span>
+            <span class="n">config</span> <span class="o">=</span> <span class="n">AutoConfig</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span>
+                <span class="n">model_dir</span><span class="p">,</span>
+                <span class="n">trust_remote_code</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                <span class="n">local_files_only</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">model_dir</span><span class="p">))</span>
+            <span class="n">root</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">OSError</span><span class="p">,</span> <span class="ne">AttributeError</span><span class="p">,</span> <span class="ne">KeyError</span><span class="p">)</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+        <span class="c1"># Transformers 5.17 expects RoPE for LFM3 convolution layers too.</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">exc</span><span class="p">,</span> <span class="ne">KeyError</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="p">(</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"model_type"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"lfm3"</span>
+                                              <span class="ow">and</span> <span class="n">exc</span><span class="o">.</span><span class="n">args</span> <span class="o">==</span> <span class="p">(</span><span class="s2">"conv"</span><span class="p">,</span> <span class="p">)):</span>
+            <span class="k">raise</span>
         <span class="c1"># Unknown / not-yet-registered model type — fall back to raw JSON.</span>
         <span class="c1"># transformers' RoPE validation raises AttributeError for DeepSpec</span>
         <span class="c1"># Gemma4 drafts that mix scalar and per-layer-type rope_parameters.</span>
@@ -2206,7 +2248,7 @@ window.runMermaid = runMermaid;</script>
         <span class="ow">or</span> <span class="n">attention_layer_types</span> <span class="ow">or</span> <span class="n">config</span><span class="o">.</span><span class="n">indexer_head_dim</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">_emit_kv_table</span><span class="p">:</span>
         <span class="kn">from</span><span class="w"> </span><span class="nn">..config</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span><span class="n">_VALID_ATTENTION_LAYER_TYPES</span><span class="p">,</span> <span class="n">LAYER_ATTN</span><span class="p">,</span>
-                              <span class="n">LAYER_GDN</span><span class="p">,</span> <span class="n">LAYER_MAMBA</span><span class="p">)</span>
+                              <span class="n">LAYER_CONV</span><span class="p">,</span> <span class="n">LAYER_GDN</span><span class="p">,</span> <span class="n">LAYER_MAMBA</span><span class="p">)</span>
 
         <span class="n">gemma4_kv_layer_config</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="k">if</span> <span class="n">attention_layer_types</span><span class="p">:</span>
@@ -2233,6 +2275,9 @@ window.runMermaid = runMermaid;</script>
                         <span class="s2">"head_dim"</span><span class="p">:</span> <span class="n">config</span><span class="o">.</span><span class="n">kv_pool_head_dim</span><span class="p">,</span>
                     <span class="p">}</span>
                 <span class="n">kv_layer_configs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">layer_config</span><span class="p">)</span>
+            <span class="k">elif</span> <span class="n">lt</span> <span class="o">==</span> <span class="n">LAYER_CONV</span><span class="p">:</span>
+                <span class="n">normalized_layer_types</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"conv"</span><span class="p">)</span>
+                <span class="n">kv_layer_configs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>
             <span class="k">elif</span> <span class="n">lt</span> <span class="ow">in</span> <span class="p">(</span><span class="n">LAYER_MAMBA</span><span class="p">,</span> <span class="n">LAYER_GDN</span><span class="p">):</span>
                 <span class="n">normalized_layer_types</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"mamba"</span><span class="p">)</span>
                 <span class="n">kv_layer_configs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>
@@ -2358,6 +2403,8 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">"conv_kernel_size"</span><span class="p">:</span> <span class="n">config</span><span class="o">.</span><span class="n">dflash2_conv_kernel_size</span><span class="p">,</span>
                 <span class="s2">"conv_group_size"</span><span class="p">:</span> <span class="n">config</span><span class="o">.</span><span class="n">dflash2_conv_group_size</span><span class="p">,</span>
             <span class="p">})</span>
+            <span class="k">if</span> <span class="n">config</span><span class="o">.</span><span class="n">dflash_base</span> <span class="ow">and</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="s2">"hc_count"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="n">dflash</span><span class="p">[</span><span class="s2">"hc_tap_mode"</span><span class="p">]</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">dflash_hc_tap_mode</span>
             <span class="k">if</span> <span class="ow">not</span> <span class="n">is_lilicorr</span><span class="p">:</span>
                 <span class="n">dflash</span><span class="o">.</span><span class="n">update</span><span class="p">({</span>
                     <span class="s2">"selector_rank"</span><span class="p">:</span> <span class="n">config</span><span class="o">.</span><span class="n">dflash2_selector_rank</span><span class="p">,</span>
@@ -2480,6 +2527,27 @@ window.runMermaid = runMermaid;</script>
     <span class="c1"># validator cross-checks the config dtype against the engine binding at</span>
     <span class="c1"># init, so a drift would fail loudly at load time; this keeps both sides</span>
     <span class="c1"># pinned to one source.</span>
+    <span class="k">if</span> <span class="n">config</span><span class="o">.</span><span class="n">short_conv_cfg</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">sc</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">short_conv_cfg</span>
+        <span class="n">dtype</span> <span class="o">=</span> <span class="n">_torch_dtype_to_config_str</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">CONV_STATE_DTYPE</span><span class="p">)</span>
+        <span class="n">out</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">num_conv_only_layers</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">num_conv_layers</span><span class="p">,</span>
+                   <span class="n">num_linear_attn_layers</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+                   <span class="n">conv_dim</span><span class="o">=</span><span class="n">sc</span><span class="o">.</span><span class="n">dim</span><span class="p">,</span>
+                   <span class="n">conv_kernel</span><span class="o">=</span><span class="n">sc</span><span class="o">.</span><span class="n">kernel</span><span class="p">,</span>
+                   <span class="n">conv_state_dtype</span><span class="o">=</span><span class="n">dtype</span><span class="p">,</span>
+                   <span class="n">use_rope</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">num_attn_layers</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="n">out</span><span class="p">[</span><span class="s2">"layers"</span><span class="p">]</span> <span class="o">=</span> <span class="p">[{</span>
+            <span class="s2">"states"</span><span class="p">:</span> <span class="p">[{</span>
+                <span class="s2">"kind"</span><span class="p">:</span> <span class="s2">"conv"</span><span class="p">,</span>
+                <span class="s2">"shape"</span><span class="p">:</span> <span class="p">[</span><span class="n">sc</span><span class="o">.</span><span class="n">dim</span><span class="p">,</span> <span class="n">sc</span><span class="o">.</span><span class="n">kernel</span><span class="p">],</span>
+                <span class="s2">"dtype"</span><span class="p">:</span> <span class="n">dtype</span>
+            <span class="p">}]</span>
+        <span class="p">}</span> <span class="k">if</span> <span class="n">layer_type</span> <span class="o">==</span> <span class="s2">"conv"</span> <span class="k">else</span> <span class="p">{</span>
+            <span class="s2">"kv"</span><span class="p">:</span> <span class="n">kv</span><span class="p">,</span>
+            <span class="s2">"states"</span><span class="p">:</span> <span class="p">[]</span>
+        <span class="p">}</span> <span class="k">for</span> <span class="n">layer_type</span><span class="p">,</span> <span class="n">kv</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s2">"layer_types"</span><span class="p">],</span>
+                                    <span class="n">out</span><span class="p">[</span><span class="s2">"kv_layer_configs"</span><span class="p">])]</span>
+
     <span class="k">if</span> <span class="n">out</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"num_linear_attn_layers"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">for</span> <span class="n">attr</span><span class="p">,</span> <span class="n">key</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"RECURRENT_STATE_DTYPE"</span><span class="p">,</span> <span class="s2">"recurrent_state_dtype"</span><span class="p">),</span>
                           <span class="p">(</span><span class="s2">"CONV_STATE_DTYPE"</span><span class="p">,</span> <span class="s2">"conv_state_dtype"</span><span class="p">)):</span>
@@ -2492,6 +2560,58 @@ window.runMermaid = runMermaid;</script>
                     <span class="sa">f</span><span class="s2">"the dtype of the dummy state tensor its export_onnx "</span>
                     <span class="sa">f</span><span class="s2">"builds and the dtype mandated by the plugin schema."</span><span class="p">)</span>
             <span class="n">out</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">_torch_dtype_to_config_str</span><span class="p">(</span><span class="n">torch_dtype</span><span class="p">)</span>
+
+    <span class="c1"># Dense per-layer routing table for a heterogeneous hybrid stack that interleaves standalone</span>
+    <span class="c1"># MLP/MoE layers between the cache-bearing ones (Nemotron-H). The compact layer_types /</span>
+    <span class="c1"># kv_layer_configs above drop those bare layers, so their count no longer equals</span>
+    <span class="c1"># num_hidden_layers and the runtime cannot recover absolute indices to route recurrent state:</span>
+    <span class="c1"># it leaves its derived table empty and the recurrent cache fails to initialize. Emit the dense</span>
+    <span class="c1"># native schema the runtime parses as the source of truth -- one entry per absolute decoder</span>
+    <span class="c1"># layer, a bare {"idx": i} for an MLP/MoE slot -- gated to exactly the stack the compact table</span>
+    <span class="c1"># cannot describe, so pure-attention and pure-recurrent models keep their existing path.</span>
+    <span class="k">if</span> <span class="n">_emit_kv_table</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span>
+            <span class="n">config</span><span class="o">.</span><span class="n">layer_types</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">normalized_layer_types</span><span class="p">):</span>
+        <span class="n">attention_types</span> <span class="o">=</span> <span class="p">(</span><span class="n">LAYER_ATTN</span><span class="p">,</span> <span class="p">)</span> <span class="o">+</span> <span class="n">_VALID_ATTENTION_LAYER_TYPES</span>
+        <span class="c1"># Mamba2 is the only mixer with B/C groups, so a positive group count names the kind; this</span>
+        <span class="c1"># mirrors the runtime's buildLayerSpecs selector and parseStateKind token spellings.</span>
+        <span class="n">mixer_kind</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"mamba2"</span> <span class="k">if</span> <span class="n">out</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"recurrent_state_num_groups"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+                      <span class="k">else</span> <span class="s2">"gdn"</span><span class="p">)</span>
+        <span class="n">dense_layers</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">compact_idx</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">for</span> <span class="n">layer_idx</span><span class="p">,</span> <span class="n">lt</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">config</span><span class="o">.</span><span class="n">layer_types</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">lt</span> <span class="ow">in</span> <span class="n">attention_types</span><span class="p">:</span>
+                <span class="n">dense_layers</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                    <span class="s2">"idx"</span><span class="p">:</span> <span class="n">layer_idx</span><span class="p">,</span>
+                    <span class="s2">"kv"</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">kv_layer_configs</span><span class="p">[</span><span class="n">compact_idx</span><span class="p">]),</span>
+                <span class="p">})</span>
+                <span class="n">compact_idx</span> <span class="o">+=</span> <span class="mi">1</span>
+            <span class="k">elif</span> <span class="n">lt</span> <span class="ow">in</span> <span class="p">(</span><span class="n">LAYER_MAMBA</span><span class="p">,</span> <span class="n">LAYER_GDN</span><span class="p">):</span>
+                <span class="n">dense_layers</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                    <span class="s2">"idx"</span><span class="p">:</span>
+                    <span class="n">layer_idx</span><span class="p">,</span>
+                    <span class="s2">"states"</span><span class="p">:</span> <span class="p">[</span>
+                        <span class="p">{</span>
+                            <span class="s2">"kind"</span><span class="p">:</span>
+                            <span class="n">mixer_kind</span><span class="p">,</span>
+                            <span class="s2">"shape"</span><span class="p">:</span> <span class="p">[</span>
+                                <span class="n">out</span><span class="p">[</span><span class="s2">"recurrent_state_num_heads"</span><span class="p">],</span>
+                                <span class="n">out</span><span class="p">[</span><span class="s2">"recurrent_state_head_dim"</span><span class="p">],</span>
+                                <span class="n">out</span><span class="p">[</span><span class="s2">"recurrent_state_size"</span><span class="p">],</span>
+                            <span class="p">],</span>
+                            <span class="s2">"dtype"</span><span class="p">:</span>
+                            <span class="n">out</span><span class="p">[</span><span class="s2">"recurrent_state_dtype"</span><span class="p">],</span>
+                        <span class="p">},</span>
+                        <span class="p">{</span>
+                            <span class="s2">"kind"</span><span class="p">:</span> <span class="s2">"conv"</span><span class="p">,</span>
+                            <span class="s2">"shape"</span><span class="p">:</span> <span class="p">[</span><span class="n">out</span><span class="p">[</span><span class="s2">"conv_dim"</span><span class="p">],</span> <span class="n">out</span><span class="p">[</span><span class="s2">"conv_kernel"</span><span class="p">]],</span>
+                            <span class="s2">"dtype"</span><span class="p">:</span> <span class="n">out</span><span class="p">[</span><span class="s2">"conv_state_dtype"</span><span class="p">],</span>
+                        <span class="p">},</span>
+                    <span class="p">],</span>
+                <span class="p">})</span>
+                <span class="n">compact_idx</span> <span class="o">+=</span> <span class="mi">1</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">dense_layers</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"idx"</span><span class="p">:</span> <span class="n">layer_idx</span><span class="p">})</span>
+        <span class="n">out</span><span class="p">[</span><span class="s2">"layers"</span><span class="p">]</span> <span class="o">=</span> <span class="n">dense_layers</span>
 
     <span class="k">if</span> <span class="n">world_size</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">tp_size</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
         <span class="c1"># Rank-local fields are emitted throughout this function. Capture</span>
@@ -2720,7 +2840,7 @@ window.runMermaid = runMermaid;</script>
 
     <span class="kn">from</span><span class="w"> </span><span class="nn">tensorrt_edgellm._safetensors_io</span><span class="w"> </span><span class="kn">import</span> <span class="n">save_file</span>
 
-    <span class="kn">from</span><span class="w"> </span><span class="nn">..chat_template</span><span class="w"> </span><span class="kn">import</span> <span class="n">write_chat_template</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">..chat_template</span><span class="w"> </span><span class="kn">import</span> <span class="n">provider_compat_dir</span><span class="p">,</span> <span class="n">write_chat_template</span>
 
     <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">out_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 
@@ -2875,10 +2995,16 @@ window.runMermaid = runMermaid;</script>
             <span class="n">shutil</span><span class="o">.</span><span class="n">copy2</span><span class="p">(</span><span class="n">src</span><span class="p">,</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">out_dir</span><span class="p">,</span> <span class="n">fname</span><span class="p">))</span>
             <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Copied </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">fname</span><span class="p">)</span>
 
+    <span class="n">tok_json_dst</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">out_dir</span><span class="p">,</span> <span class="s2">"tokenizer.json"</span><span class="p">)</span>
+    <span class="n">compat_dir</span> <span class="o">=</span> <span class="n">provider_compat_dir</span><span class="p">(</span><span class="n">model_dir</span><span class="p">)</span> <span class="k">if</span> <span class="n">model_dir</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="p">(</span><span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">tok_json_dst</span><span class="p">)</span> <span class="ow">and</span> <span class="n">compat_dir</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="p">(</span><span class="n">compat_dir</span> <span class="o">/</span> <span class="s2">"tokenizer.json"</span><span class="p">)</span><span class="o">.</span><span class="n">is_file</span><span class="p">()):</span>
+        <span class="n">shutil</span><span class="o">.</span><span class="n">copy2</span><span class="p">(</span><span class="n">compat_dir</span> <span class="o">/</span> <span class="s2">"tokenizer.json"</span><span class="p">,</span> <span class="n">tok_json_dst</span><span class="p">)</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Copied tokenizer.json from </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">compat_dir</span><span class="p">)</span>
+
     <span class="c1"># If tokenizer.json is missing but vocab.json+merges.txt exist (GPT-2</span>
     <span class="c1"># format, used by Qwen3-ASR/TTS), generate tokenizer.json using the</span>
     <span class="c1"># transformers library so the C++ runtime can load it.</span>
-    <span class="n">tok_json_dst</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">out_dir</span><span class="p">,</span> <span class="s2">"tokenizer.json"</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">tok_json_dst</span><span class="p">)</span> <span class="ow">and</span> <span class="n">model_dir</span><span class="p">:</span>
         <span class="n">vocab_src</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="s2">"vocab.json"</span><span class="p">)</span>
         <span class="n">merges_src</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="s2">"merges.txt"</span><span class="p">)</span>
@@ -3015,9 +3141,9 @@ window.runMermaid = runMermaid;</script>
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/471d34d6eaaa56c5806a377f3e5d749ddffa0304">471d34d</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/7a38e79d40db164b11089f115efc10add3656612">7a38e79</a>.</p>
   
 </div></div>
       

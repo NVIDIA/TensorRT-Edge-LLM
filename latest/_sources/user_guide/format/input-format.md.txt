@@ -13,6 +13,9 @@ This guide describes the input JSON format for the LLM inference tool. The forma
     "sampling_seed": 123456789,
     "spec_proposal_sampling": "auto",
     "logit_bias": {"123": -100.0},
+    "presence_penalty": 0.0,
+    "frequency_penalty": 0.0,
+    "repetition_penalty": 1.0,
     "max_generate_length": 256,
     "num_logprobs": 0,
     "apply_chat_template": true,
@@ -60,6 +63,7 @@ This guide describes the input JSON format for the LLM inference tool. The forma
   policy while preserving correct target sampling through rejection
   verification.
 - **`logit_bias`** (optional): Sparse map from token ID to bias value. The top-level map is the default for all requests.
+- **`presence_penalty`**, **`frequency_penalty`** (default: 0.0), **`repetition_penalty`** (default: 1.0): Default penalties for all requests. See [Sampling Penalties](#sampling-penalties).
 - **`max_generate_length`** (default: 256): Maximum tokens to generate
 - **`apply_chat_template`** (default: true): Apply chat template formatting
 - **`add_generation_prompt`** (default: true): Add generation prompt token sequence
@@ -80,6 +84,7 @@ This guide describes the input JSON format for the LLM inference tool. The forma
 - **`lora_name`** (optional): LoRA adapter name from `available_lora_weights`
 - **`disable_spec_decode`** (optional, default: false): Disable EAGLE speculative decoding for this request even if draft engine is loaded
 - **`logit_bias`** (optional): Request-specific sparse logit-bias map. When set, it overrides the top-level `logit_bias` default for this request.
+- **`presence_penalty`**, **`frequency_penalty`**, **`repetition_penalty`** (optional): Each overrides its top-level default for this request.
 - **`num_logprobs`** (optional): Overrides the top-level `num_logprobs` default for this request. Applied batch-uniformly (like `disable_spec_decode`): the batch computes at the maximum value requested by any request in it.
 - **`guided_decoding`** (optional): Constrain the output to a schema, pattern, or grammar. Exactly one mode may be set. Add `"jump_forward": true` to append grammar-forced tokens without forward passes (default: false). Like `logit_bias`, a top-level `guided_decoding` applies to every request unless a request overrides it. See [Guided Decoding](../features/guided-decoding.md).
 - **`stop`** (optional): String or array of strings that halt generation when produced in the output. The stop string itself is excluded from the returned text. Each request in a batch may declare its own list independently. Defaults to no stop strings.
@@ -267,6 +272,45 @@ bias.
 Token IDs use the full tokenizer vocabulary. With a reduced-vocabulary engine,
 a token omitted from the engine vocabulary cannot be restored by positive
 bias; the runtime ignores that entry and logs a warning.
+
+### Sampling Penalties
+
+Penalties lower the logits of tokens that already appeared, so repeats become less likely:
+
+| Key | Default | Range | Counts tokens in | Change to a counted token's logit |
+|---|---|---|---|---|
+| `presence_penalty` | 0.0 | `[-2.0, 2.0]` | Output | Subtract the penalty once |
+| `frequency_penalty` | 0.0 | `[-2.0, 2.0]` | Output | Subtract the penalty once per occurrence |
+| `repetition_penalty` | 1.0 | Greater than 0 | Prompt and output | Divide a positive logit by the penalty; multiply a negative one |
+
+- Output is what this request has generated so far. Tokens appended by [jump-forward](../features/guided-decoding.md#jump-forward) count.
+- Values must be finite; a value out of range is rejected.
+- Negative presence or frequency penalties, or a repetition penalty below 1.0, make repeats more likely.
+
+Like `logit_bias`, a top-level key is the default for every request, and a request-level key overrides it:
+
+```json
+{
+    "repetition_penalty": 1.1,
+    "requests": [
+        {
+            "messages": [
+                {"role": "user", "content": "List ten fruits."}
+            ]
+        },
+        {
+            "messages": [
+                {"role": "user", "content": "Write a short poem."}
+            ],
+            "presence_penalty": 0.5
+        }
+    ]
+}
+```
+
+- Penalties apply after `logit_bias` and before the guided-decoding mask, temperature, top-k, and top-p. Returned log-probabilities include them.
+- With speculative decoding, penalties apply to the base model's logits, not the draft model's, so the acceptance rate can drop.
+- Block-diffusion engines reject non-default values.
 
 ### Guided Decoding
 

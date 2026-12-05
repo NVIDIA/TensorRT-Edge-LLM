@@ -19,3 +19,6 @@ Code Predictor
 .. doxygenfunction:: trt_edgellm::rt::qwen3_omni::prepareRaggedStep
    :project: TensorRT Edge-LLM
 
+.. doxygenfunction:: trt_edgellm::rt::qwen3_omni::cpSpecDecidedDrafts
+   :project: TensorRT Edge-LLM
+

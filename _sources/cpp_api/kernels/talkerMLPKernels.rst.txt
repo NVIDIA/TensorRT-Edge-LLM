@@ -6,6 +6,11 @@ Talker Mlp Kernels
    :members:
    :undoc-members:
 
+.. doxygenstruct:: trt_edgellm::kernel::CodePredictorStepOutputs
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
 .. doxygenfunction:: trt_edgellm::kernel::invokeTalkerMLP
    :project: TensorRT Edge-LLM
 
@@ -28,6 +33,9 @@ Talker Mlp Kernels
    :project: TensorRT Edge-LLM
 
 .. doxygenfunction:: trt_edgellm::kernel::invokeGatherCodecEmbedRows
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::kernel::invokeCodePredictorStepPrologue
    :project: TensorRT Edge-LLM
 
 .. doxygenfunction:: trt_edgellm::kernel::invokeSumCodecEmbeddings

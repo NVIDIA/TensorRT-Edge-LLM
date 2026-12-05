@@ -11,3 +11,8 @@ Hybrid Cache Manager
    :members:
    :undoc-members:
 
+.. doxygenstruct:: trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+

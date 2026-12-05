@@ -7,6 +7,7 @@ This section provides documentation for the TensorRT Edge-LLM C++ API.
    :maxdepth: 2
 
    cpp_api/action/index
+   cpp_api/backends/index
    cpp_api/builder/index
    cpp_api/chatTemplate/index
    cpp_api/common/index

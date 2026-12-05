@@ -9,3 +9,9 @@ Shared Resources
 .. doxygenfunction:: trt_edgellm::rt::allocateZeroBuffer
    :project: TensorRT Edge-LLM
 
+.. doxygenfunction:: trt_edgellm::rt::makeLayerIsAttention
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::makeLayerIsRecurrent
+   :project: TensorRT Edge-LLM
+

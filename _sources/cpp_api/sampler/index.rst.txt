@@ -7,4 +7,5 @@ API documentation for the sampler module.
    :maxdepth: 1
 
    diffusionGemmaSampling
+   penaltyKernels
    sampling

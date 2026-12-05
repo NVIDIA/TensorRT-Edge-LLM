@@ -1,8 +1,6 @@
 Remote Auto Tuning Utils
 ========================
 
-.. doxygenclass:: trt_edgellm::safety::builder::ScopedTensorRTCpuOnlyMode
+.. doxygenfile:: builder/safety/remoteAutoTuningUtils.h
    :project: TensorRT Edge-LLM
-   :members:
-   :undoc-members:
 

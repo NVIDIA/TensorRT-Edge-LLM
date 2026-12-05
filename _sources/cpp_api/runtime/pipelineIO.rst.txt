@@ -25,6 +25,9 @@ Pipeline Io
 .. doxygenfunction:: trt_edgellm::rt::prepareRaggedSwaKVPageTable
    :project: TensorRT Edge-LLM
 
+.. doxygenfunction:: trt_edgellm::rt::prepareTargetPageTables
+   :project: TensorRT Edge-LLM
+
 .. doxygenfunction:: trt_edgellm::rt::prepareRaggedExecutionBindings
    :project: TensorRT Edge-LLM
 

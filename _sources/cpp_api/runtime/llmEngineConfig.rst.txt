@@ -1,6 +1,16 @@
 LLM Engine Config
 =================
 
+.. doxygenclass:: trt_edgellm::rt::ModelView
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenclass:: trt_edgellm::rt::ExecutorModelView
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
 .. doxygenstruct:: trt_edgellm::rt::Gemma4MTPKVSharingEntry
    :project: TensorRT Edge-LLM
    :members:
@@ -40,6 +50,9 @@ LLM Engine Config
    :project: TensorRT Edge-LLM
 
 .. doxygenfunction:: trt_edgellm::rt::formatEngineConfig
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::validateAgainstModel
    :project: TensorRT Edge-LLM
 
 .. doxygenfunction:: trt_edgellm::rt::validateAgainstEngine

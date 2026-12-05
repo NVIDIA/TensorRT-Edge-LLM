@@ -26,3 +26,8 @@ Swa KV Cache State
    :members:
    :undoc-members:
 
+.. doxygenstruct:: trt_edgellm::rt::SwaCommitFrontier
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+

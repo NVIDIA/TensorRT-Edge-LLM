@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1053,16 +1072,55 @@
 <dd><p>Admit one request as a new resident. </p>
 <p>Validation, chat templating / tokenization or the encoder preprocess, the generate-budget check, the context-cache lease (when reuse is on) and the seat commit. The sequence’s context step is not run here: the caller schedules it as the next <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1a243dcb5daf5bdce313d9df5d2d63571d"><span class="std std-ref">execute()</span></a> – it must be the next one, since the admission staging buffers stay valid only until the next admission’s preprocess. A second <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1ac227de27aaceb9853d68c3af5bc1ae64"><span class="std std-ref">admit()</span></a> before that step is a contract violation. Under compact execution (<a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1a8e740121acd0855b1b0a64fd4f5b7de8"><span class="std std-ref">capabilities()</span></a>.compact) any admitted sequence may have an unfinished prompt, advanced by the prompt chunks the caller schedules in any later steps.</p>
 <p>A request that must have the session to itself (see requiresExclusiveAdmission) is admitted only into an empty session and refuses company while resident; a caller admitting into or beside one violates the contract. Whether two requests may share the session at all – adapter, cache policies, and sampling parameters on a decoder that requires uniform sampling (requiresUniformSampling) – is the caller’s decision (BatchCompatibility), taken before this call; the session verifies the parameters agree and fails loudly when they do not.</p>
+<p>Like handleRequest(), templating leaves the rendered prompt in the request’s mutable formattedRequests, also when a later check refuses it.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>cancelToken</strong> – The request’s cancellation bit, polled by the runtime before the sequence’s context step and at every step it takes part in; null when the caller cancels through the stream channel only. </p>
 </dd>
 <dt class="field-even">Throws<span class="colon">:</span></dt>
 <dd class="field-even"><ul class="simple">
-<li><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – for a request this session never serves (per-request LoRA, speech output, the legacy system-prompt capture, trajectory execution, more than one sequence). Nothing is modified. </p></li>
+<li><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – for a request this session never serves (per-request LoRA, trajectory execution, more than one sequence). Nothing is modified. </p></li>
 <li><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">runtime_error</span></span></span> – when validation, templating, tokenization or the encoder preprocess fails with the session’s stream healthy, or when the prompt exceeds the KV capacity or its uncached part exceeds the engine’s input length (the EDGELLM_INPUT_TOO_LONG marker rides in the message). Nothing is modified. </p></li>
 <li><p><span><span class="cpp-expr sig sig-inline cpp"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt16SessionLostErrorE" title="trt_edgellm::rt::SessionLostError"><span class="n">SessionLostError</span></a></span></span> – when the encoder preprocess fails leaving the session’s stream in error, when the reservation itself fails inside the runtime (a device failure in the context-cache lease), or when staging the reserved media fails on the device (a failed CUDA call or a stream in error). The session’s state is then unknown: the caller fails it, residents included, and does not drive it further. </p></li>
 </ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget">
+<span id="_CPPv3N11trt_edgellm2rt14RuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget"></span><span id="_CPPv2N11trt_edgellm2rt14RuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget"></span><span id="trt_edgellm::rt::RuntimeSession::admitWithCapture__LLMGenerationRequestCR.RequestId.std::shared_ptr:std::atomic:b:C:.HiddenCaptureTargetCR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1RuntimeSession_1a63011c5315f12bc9cc23a39790fb09a9"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt15AdmissionResultE" title="trt_edgellm::rt::AdmissionResult"><span class="n"><span class="pre">AdmissionResult</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">admitWithCapture</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="llmRuntimeUtils.html#_CPPv4N11trt_edgellm2rt20LLMGenerationRequestE" title="trt_edgellm::rt::LLMGenerationRequest"><span class="n"><span class="pre">LLMGenerationRequest</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">request</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">RequestId</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">requestId</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">shared_ptr</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">atomic</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">bool</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">cancelToken</span></span></em>,</dd>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTargetE" title="trt_edgellm::rt::HiddenCaptureTarget"><span class="n"><span class="pre">HiddenCaptureTarget</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">capture</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget" title="Link to this definition">#</a><br /></dt>
+<dd><p><a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1ac227de27aaceb9853d68c3af5bc1ae64"><span class="std std-ref">admit()</span></a>, and have the sequence’s context step write its prompt’s hidden states into <code class="docutils literal notranslate"><span class="pre">capture's</span></code> window. </p>
+<p>The sequence bypasses the context cache and the visual-token pruner, either of which would leave prompt positions without a row. Bypassing the pruner also means its media does not make it exclusive, which <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1a922170ea29b2fe0319a1944f8a3ff492"><span class="std std-ref">requiresExclusiveAdmission()</span></a> cannot tell. Everything else is <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1ac227de27aaceb9853d68c3af5bc1ae64"><span class="std std-ref">admit()</span></a>’s contract. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Throws<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – from a session that cannot capture (this default, or one that executes compact steps), for an engine that emits no accept-layer output, or for a window of another width or with fewer rows than the prompt – the last only after templating and the engine’s input limit, like <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RuntimeSession_1ac227de27aaceb9853d68c3af5bc1ae64"><span class="std std-ref">admit()</span></a>’s own refusals. The session is not modified. </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt14RuntimeSession9promptIdsE11ResidentRef">
+<span id="_CPPv3NK11trt_edgellm2rt14RuntimeSession9promptIdsE11ResidentRef"></span><span id="_CPPv2NK11trt_edgellm2rt14RuntimeSession9promptIdsE11ResidentRef"></span><span id="trt_edgellm::rt::RuntimeSession::promptIds__ResidentRefC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1RuntimeSession_1a59696d8a5b6edcea3d1109cbef4e8c9a"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">int32_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">promptIds</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="scheduledStep.html#_CPPv4N11trt_edgellm2rt11ResidentRefE" title="trt_edgellm::rt::ResidentRef"><span class="n"><span class="pre">ResidentRef</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">ref</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt14RuntimeSession9promptIdsE11ResidentRef" title="Link to this definition">#</a><br /></dt>
+<dd><p>The prompt of resident <code class="docutils literal notranslate"><span class="pre">ref</span></code> as the runtime tokenized it (chat template applied, media expanded), valid until the next admit or step. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Throws<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – for a ref that is not resident, or from a session that does not report prompts (this default). </p>
 </dd>
 </dl>
 </dd></dl>
@@ -1151,7 +1209,7 @@
 </dl>
 
 <span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt14RuntimeSession26requiresExclusiveAdmissionERK20LLMGenerationRequest" title="Link to this definition">#</a><br /></dt>
-<dd><p>Whether <code class="docutils literal notranslate"><span class="pre">request</span></code> would require the session to itself: a grammar-constrained request, one with a token callback, media under an active visual-token pruner, or, in a compact session, media whose token layout only its encoder determines. Pure; the caller asks before deciding to admit. </p>
+<dd><p>Whether <code class="docutils literal notranslate"><span class="pre">request</span></code> would require the session to itself: a grammar-constrained request, media under an active visual-token pruner, or, in a compact session, media whose token layout only its encoder determines. Pure; the caller asks before deciding to admit. </p>
 </dd></dl>
 
 <dl class="cpp function">
@@ -1221,16 +1279,55 @@
 <dd><p>Admit one request as a new resident. </p>
 <p>Validation, chat templating / tokenization or the encoder preprocess, the generate-budget check, the context-cache lease (when reuse is on) and the seat commit. The sequence’s context step is not run here: the caller schedules it as the next <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a68fff5d2884c9eccb3382f07d5448302"><span class="std std-ref">execute()</span></a> – it must be the next one, since the admission staging buffers stay valid only until the next admission’s preprocess. A second <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a1177c81947550cfa8e7ac3bc57ecef69"><span class="std std-ref">admit()</span></a> before that step is a contract violation. Under compact execution (<a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a6de9455695ecaf30ead939ac0a529fba"><span class="std std-ref">capabilities()</span></a>.compact) any admitted sequence may have an unfinished prompt, advanced by the prompt chunks the caller schedules in any later steps.</p>
 <p>A request that must have the session to itself (see requiresExclusiveAdmission) is admitted only into an empty session and refuses company while resident; a caller admitting into or beside one violates the contract. Whether two requests may share the session at all – adapter, cache policies, and sampling parameters on a decoder that requires uniform sampling (requiresUniformSampling) – is the caller’s decision (BatchCompatibility), taken before this call; the session verifies the parameters agree and fails loudly when they do not.</p>
+<p>Like handleRequest(), templating leaves the rendered prompt in the request’s mutable formattedRequests, also when a later check refuses it.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>cancelToken</strong> – The request’s cancellation bit, polled by the runtime before the sequence’s context step and at every step it takes part in; null when the caller cancels through the stream channel only. </p>
 </dd>
 <dt class="field-even">Throws<span class="colon">:</span></dt>
 <dd class="field-even"><ul class="simple">
-<li><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – for a request this session never serves (per-request LoRA, speech output, the legacy system-prompt capture, trajectory execution, more than one sequence). Nothing is modified. </p></li>
+<li><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – for a request this session never serves (per-request LoRA, trajectory execution, more than one sequence). Nothing is modified. </p></li>
 <li><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">runtime_error</span></span></span> – when validation, templating, tokenization or the encoder preprocess fails with the session’s stream healthy, or when the prompt exceeds the KV capacity or its uncached part exceeds the engine’s input length (the EDGELLM_INPUT_TOO_LONG marker rides in the message). Nothing is modified. </p></li>
 <li><p><span><span class="cpp-expr sig sig-inline cpp"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt16SessionLostErrorE" title="trt_edgellm::rt::SessionLostError"><span class="n">SessionLostError</span></a></span></span> – when the encoder preprocess fails leaving the session’s stream in error, when the reservation itself fails inside the runtime (a device failure in the context-cache lease), or when staging the reserved media fails on the device (a failed CUDA call or a stream in error). The session’s state is then unknown: the caller fails it, residents included, and does not drive it further. </p></li>
 </ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18RankRuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget">
+<span id="_CPPv3N11trt_edgellm2rt18RankRuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget"></span><span id="_CPPv2N11trt_edgellm2rt18RankRuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget"></span><span id="trt_edgellm::rt::RankRuntimeSession::admitWithCapture__LLMGenerationRequestCR.RequestId.std::shared_ptr:std::atomic:b:C:.HiddenCaptureTargetCR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a03bf6934652375e30ac2cdcf3ba29c00"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt15AdmissionResultE" title="trt_edgellm::rt::AdmissionResult"><span class="n"><span class="pre">AdmissionResult</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">admitWithCapture</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="llmRuntimeUtils.html#_CPPv4N11trt_edgellm2rt20LLMGenerationRequestE" title="trt_edgellm::rt::LLMGenerationRequest"><span class="n"><span class="pre">LLMGenerationRequest</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">request</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">RequestId</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">requestId</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">shared_ptr</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">atomic</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">bool</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">cancelToken</span></span></em>,</dd>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTargetE" title="trt_edgellm::rt::HiddenCaptureTarget"><span class="n"><span class="pre">HiddenCaptureTarget</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">capture</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18RankRuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget" title="Link to this definition">#</a><br /></dt>
+<dd><p><a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a1177c81947550cfa8e7ac3bc57ecef69"><span class="std std-ref">admit()</span></a>, and have the sequence’s context step write its prompt’s hidden states into <code class="docutils literal notranslate"><span class="pre">capture's</span></code> window. </p>
+<p>The sequence bypasses the context cache and the visual-token pruner, either of which would leave prompt positions without a row. Bypassing the pruner also means its media does not make it exclusive, which <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a5e9c74af072c0a5624cb79106b15e196"><span class="std std-ref">requiresExclusiveAdmission()</span></a> cannot tell. Everything else is <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a1177c81947550cfa8e7ac3bc57ecef69"><span class="std std-ref">admit()</span></a>’s contract. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Throws<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – from a session that cannot capture (this default, or one that executes compact steps), for an engine that emits no accept-layer output, or for a window of another width or with fewer rows than the prompt – the last only after templating and the engine’s input limit, like <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a1177c81947550cfa8e7ac3bc57ecef69"><span class="std std-ref">admit()</span></a>’s own refusals. The session is not modified. </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18RankRuntimeSession9promptIdsE11ResidentRef">
+<span id="_CPPv3NK11trt_edgellm2rt18RankRuntimeSession9promptIdsE11ResidentRef"></span><span id="_CPPv2NK11trt_edgellm2rt18RankRuntimeSession9promptIdsE11ResidentRef"></span><span id="trt_edgellm::rt::RankRuntimeSession::promptIds__ResidentRefC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1RankRuntimeSession_1a4e95cf4a178a77b77aaa677c818b172b"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">int32_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">promptIds</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="scheduledStep.html#_CPPv4N11trt_edgellm2rt11ResidentRefE" title="trt_edgellm::rt::ResidentRef"><span class="n"><span class="pre">ResidentRef</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">ref</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18RankRuntimeSession9promptIdsE11ResidentRef" title="Link to this definition">#</a><br /></dt>
+<dd><p>The prompt of resident <code class="docutils literal notranslate"><span class="pre">ref</span></code> as the runtime tokenized it (chat template applied, media expanded), valid until the next admit or step. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Throws<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">invalid_argument</span></span></span> – for a ref that is not resident, or from a session that does not report prompts (this default). </p>
 </dd>
 </dl>
 </dd></dl>
@@ -1319,7 +1416,7 @@
 </dl>
 
 <span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18RankRuntimeSession26requiresExclusiveAdmissionERK20LLMGenerationRequest" title="Link to this definition">#</a><br /></dt>
-<dd><p>Whether <code class="docutils literal notranslate"><span class="pre">request</span></code> would require the session to itself: a grammar-constrained request, one with a token callback, media under an active visual-token pruner, or, in a compact session, media whose token layout only its encoder determines. Pure; the caller asks before deciding to admit. </p>
+<dd><p>Whether <code class="docutils literal notranslate"><span class="pre">request</span></code> would require the session to itself: a grammar-constrained request, media under an active visual-token pruner, or, in a compact session, media whose token layout only its encoder determines. Pure; the caller asks before deciding to admit. </p>
 </dd></dl>
 
 <dl class="cpp function">
@@ -1427,6 +1524,33 @@
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt10TokenDelta8tokenIdsE">
 <span id="_CPPv3N11trt_edgellm2rt10TokenDelta8tokenIdsE"></span><span id="_CPPv2N11trt_edgellm2rt10TokenDelta8tokenIdsE"></span><span id="trt_edgellm::rt::TokenDelta::tokenIds__std::vector:int32_t:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1TokenDelta_1a941a016ee9c15fb4715e1649e3805557"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">int32_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">tokenIds</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt10TokenDelta8tokenIdsE" title="Link to this definition">#</a><br /></dt>
 <dd></dd></dl>
+
+</div>
+</dd></dl>
+
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt19HiddenCaptureTargetE">
+<span id="_CPPv3N11trt_edgellm2rt19HiddenCaptureTargetE"></span><span id="_CPPv2N11trt_edgellm2rt19HiddenCaptureTargetE"></span><span id="trt_edgellm::rt::HiddenCaptureTarget"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HiddenCaptureTarget"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">HiddenCaptureTarget</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTargetE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Where a sequence’s prompt-time hidden states go, for a consumer that reads them while the sequence decodes. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget6windowE">
+<span id="_CPPv3N11trt_edgellm2rt19HiddenCaptureTarget6windowE"></span><span id="_CPPv2N11trt_edgellm2rt19HiddenCaptureTarget6windowE"></span><span id="trt_edgellm::rt::HiddenCaptureTarget::window__rt::TensorP"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HiddenCaptureTarget_1a61b255e912eecf83af17cd86758110fc"></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">window</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="k"><span class="pre">nullptr</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget6windowE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Caller-owned {rows, hiddenSize} FP16 device tensor. The context step writes the accept-layer output at prompt position p into row p, on the session’s stream, and only when the step’s <a class="reference internal" href="#structtrt__edgellm_1_1rt_1_1StepResult_1a62c08bac977bc7a5d71abc761c53d12d"><span class="std std-ref">StepResult::execution</span></a> names the sequence: a step that retires it unprefilled (a cancel that landed first) writes no row. The caller keeps the window alive, and does not write it, until that work has completed on the stream. </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget11acceptLayerE">
+<span id="_CPPv3N11trt_edgellm2rt19HiddenCaptureTarget11acceptLayerE"></span><span id="_CPPv2N11trt_edgellm2rt19HiddenCaptureTarget11acceptLayerE"></span><span id="trt_edgellm::rt::HiddenCaptureTarget::acceptLayer__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HiddenCaptureTarget_1a0202ecf8ebf4ff733d298e027aba39df"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">acceptLayer</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="o"><span class="pre">-</span></span><span class="m"><span class="pre">1</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget11acceptLayerE" title="Link to this definition">#</a><br /></dt>
+<dd><p>The engine’s accept layer; 0, the input-embedding slot, is refused. </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget13restorePrefixE">
+<span id="_CPPv3N11trt_edgellm2rt19HiddenCaptureTarget13restorePrefixE"></span><span id="_CPPv2N11trt_edgellm2rt19HiddenCaptureTarget13restorePrefixE"></span><span id="trt_edgellm::rt::HiddenCaptureTarget::restorePrefix__b"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HiddenCaptureTarget_1a22317dd8939c0339b4b2a64ef8d8877b"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">restorePrefix</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="k"><span class="pre">false</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget13restorePrefixE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Also fill rows a reused prefix covers. Not supported yet: a capture sequence bypasses the context cache, so its prefix is always computed. </p>
+</dd></dl>
 
 </div>
 </dd></dl>
@@ -1603,6 +1727,8 @@
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RuntimeSessionE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::RuntimeSession</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RuntimeSessionD0Ev"><code class="docutils literal notranslate"><span class="pre">~RuntimeSession()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RuntimeSession5admitERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEE"><code class="docutils literal notranslate"><span class="pre">admit()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget"><code class="docutils literal notranslate"><span class="pre">admitWithCapture()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt14RuntimeSession9promptIdsE11ResidentRef"><code class="docutils literal notranslate"><span class="pre">promptIds()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RuntimeSession7executeERKNSt6vectorI27ScheduledSequenceDescriptorEE"><code class="docutils literal notranslate"><span class="pre">execute()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt14RuntimeSession11materializeERK11BatchResultRKNSt6vectorINSt6stringEEE"><code class="docutils literal notranslate"><span class="pre">materialize()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt14RuntimeSession9residentsEv"><code class="docutils literal notranslate"><span class="pre">residents()</span></code></a></li>
@@ -1621,6 +1747,8 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18RankRuntimeSession18RankRuntimeSessionERK18RankRuntimeSession"><code class="docutils literal notranslate"><span class="pre">RankRuntimeSession()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18RankRuntimeSessionaSERK18RankRuntimeSession"><code class="docutils literal notranslate"><span class="pre">operator=()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18RankRuntimeSession5admitERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEE"><code class="docutils literal notranslate"><span class="pre">admit()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18RankRuntimeSession16admitWithCaptureERK20LLMGenerationRequest9RequestIdNSt10shared_ptrIKNSt6atomicIbEEEERK19HiddenCaptureTarget"><code class="docutils literal notranslate"><span class="pre">admitWithCapture()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18RankRuntimeSession9promptIdsE11ResidentRef"><code class="docutils literal notranslate"><span class="pre">promptIds()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18RankRuntimeSession7executeERKNSt6vectorI27ScheduledSequenceDescriptorEE"><code class="docutils literal notranslate"><span class="pre">execute()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18RankRuntimeSession11materializeERK11BatchResultRKNSt6vectorINSt6stringEEE"><code class="docutils literal notranslate"><span class="pre">materialize()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18RankRuntimeSession9residentsEv"><code class="docutils literal notranslate"><span class="pre">residents()</span></code></a></li>
@@ -1650,6 +1778,12 @@
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10TokenDeltaE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::TokenDelta</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10TokenDelta8tokenIdsE"><code class="docutils literal notranslate"><span class="pre">tokenIds</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTargetE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::HiddenCaptureTarget</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget6windowE"><code class="docutils literal notranslate"><span class="pre">window</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget11acceptLayerE"><code class="docutils literal notranslate"><span class="pre">acceptLayer</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt19HiddenCaptureTarget13restorePrefixE"><code class="docutils literal notranslate"><span class="pre">restorePrefix</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt10StepResultE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::StepResult</span></code></a><ul class="nav section-nav flex-column">
@@ -1766,9 +1900,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

@@ -76,6 +76,7 @@ API documentation for the kernels module.
    int4PluginV1Repack
    int4QkvScaleConcat
    int4SourceAccessors
+   iq2XxsDecode
    iq2XxsRepack
    kernel
    kernel_selector
@@ -144,6 +145,7 @@ API documentation for the kernels module.
    utilKernels
    vectorizedTypes
    videoSparseAttentionRunner
+   w2a16SelectorTable
    w2a16SmallMGemm
    w2a16SmallMMoe
    xqaKernelSupport

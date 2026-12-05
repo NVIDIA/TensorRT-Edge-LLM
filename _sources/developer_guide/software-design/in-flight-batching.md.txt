@@ -456,7 +456,7 @@ image content digests, encoders) synchronizes between steps, not inside one.
 - Media under a visual-token pruner and grammar-constrained (guided) requests are exclusive
   residents that keep single-cohort steps on a compact deployment: the pruner gates on an empty
   base KV and runs a whole-prompt prefill, and the guided decoder's matchers follow execution
-  rows. A request with a token callback is also exclusive (see the request-level matrix).
+  rows.
 - Media whose token layout only its encoder determines (`MultimodalRunner::tokenLayoutNeedsEncoder`)
   is an exclusive resident with single-cohort steps on a compact deployment too, its encoder run
   at admission as on a deployment without compact execution. A Nemotron-Omni video is such media:
@@ -514,12 +514,17 @@ refuse each request with a message naming the flag;
 | Vision / audio **input** (multimodal) | served | Encoders run at admission; see the visual-token-pruner row below. |
 | Speculative decoding (EAGLE, MTP, Gemma4 MTP, DFlash, JetSpec, Domino, DSpark) | served | Single-cohort steps only (see [Speculative decoding](#speculative-decoding)), with or without a context cache. |
 | Diffusion backbone | blocking path | Cannot be seated mid-request; same construction-time refusal. |
-| Bounded sliding-window KV storage | blocking path | Its request backend has no live-slot admission; same construction-time refusal. Full KV storage (`swaKVCacheMode=full`) is served. |
+| Sliding-window attention (SWA) | served with full KV storage | The server and Python API select full-capacity storage before loading executors, without changing SWA attention semantics. Bounded storage has no live-slot admission and remains on the blocking path. |
 | Hybrid Mamba (Nemotron-H) | served | Admitted sequences prefill in place and no per-slot state is relocated. Validated in `mixed` on B100 and SM120 against a `singleCohort` run of the same engine with the IFB trace checker's tolerance (top-2 near-ties, centered logit cosine of at least 0.999): batched SSD and conv kernels are not bit-exact with single-request runs. |
-| Speech **output**, Qwen3-Omni bundle | **text-only** | The Thinker is a text runtime the engine serves, so the deployment starts under IFB with the Talker/code2wav engines unloaded; `/v1/audio/speech` and audio output on chat are refused per request with a message naming the flag, and the capabilities report no speech. The Talker pipeline calls the runtime beyond `handleRequest`, which the actor does not mediate. |
+| Speech **output**, Qwen3-Omni bundle | **text-only** | The Thinker is a text runtime the engine serves, so the deployment starts under IFB with the Talker/code2wav engines unloaded; `/v1/audio/speech` and audio output on chat are refused per request with a message naming the flag, and the capabilities report no speech. The `llm.backbone` stage of the [speech graph](multi-stage-graph.md) calls the Thinker runtime directly and reads the prompt ids and hidden states it captures, which the actor does not mediate. |
 | Speech **output**, standalone Qwen3-TTS model | blocking path | No request engine exists for a TTS-only runtime; the flag is refused at startup. |
 | Context cache (prefix reuse) | served | The session opens one cache request for its life; every sequence, full-attention or attention-plus-recurrent hybrid, leases its pages at admission and returns them when it retires. A hybrid sequence restores only its resident recurrent slot, and cache visibility commits with the step that produced it. Under compact execution several sequences may be in admission at once and publish at their final chunk. |
 | Compact execution (`mixed`, multi-request `prefillFirst`) | served where the static preconditions hold and every layer kind has phase-8 kernels on this GPU | Text and multimodal deployments whose plugins run phase 8 on this GPU (for example Qwen3, Qwen3.5 and Gemma4 E2B with full sliding-window KV storage on SM100). TensorRT-RTX engines, engines with `maxBatchSize < 2` or without a phase-8 prefill profile, n-gram-embedding and Gemma4 vision-bidirectional deployments, cached Gemma4 per-layer embedding storage with fewer than `min(PLE table rows, B x S_in) + 1` slots, vision or audio encoders whose output is not FP16 `[rows, hidden size]`, runs with the layer debugger, and engines with a layer kind or shape the compact capability table refuses on this GPU use `prefillFirst` with single-cohort execution; requesting `mixed` there fails at construction. Speculative, diffusion and bounded sliding-window deployments stay on the blocking path (rows above). |
+
+For direct C++ `RequestEngine` use, set `DeploymentOptions::requiresSeatedAdmission`
+to `true` before constructing the runtime. If you load `ModelArtifacts` separately,
+pass the same value to `ModelArtifacts::loadFromEngineDir`. Storage policy must match
+before executors capture their KV geometry; runtime assembly rejects a mismatch.
 
 ### Request level (what `submit()` does with a request)
 
@@ -533,8 +538,6 @@ refuse each request with a message naming the flag;
 | `priority` | served | Ordering under `schedulingPolicy=priority`; ignored with one warning under `fcfs`. Not a batch-compatibility field. |
 | Media under an active visual-token pruner | exclusive | Pruning gates on an empty base KV; a sequence seated beside residents would silently skip it. It runs a whole-prompt prefill with single-cohort steps even on a compact deployment. |
 | Nemotron-Omni video, compact deployment | exclusive | Its token layout comes from the encoder (EVS), so it cannot be laid out before its slot is reserved; it runs its encoder at admission and a whole-prompt prefill with single-cohort steps. Served like other media without compact execution. |
-| `onTokenGenerated` (token callback) | exclusive | The context holds one callback for the whole batch, so a callback-bearing request runs as the session's only resident; its first token reaches the callback from the context step like every later one. |
-| `generateAudio` (speech output) | **rejected** | Response state is assembled only by the blocking path. Use the blocking path. |
 | `pastTrajectory` (trajectory execution) | **rejected** | Trajectory execution carries blocking-path response state. Use the blocking path. |
 | Per-request LoRA (`loraWeightsName`) | **rejected** | Adapter weights are engine-wide today. |
 | More than one sequence per request | **rejected** | The engine batches across requests, not within one. |
@@ -720,8 +723,8 @@ The remaining work is ordered by runtime dependency on the session:
    the GDN group only for the SMs that carry them.
 3. CUDA graphs for steps with prompt chunks (piecewise capture), if the measured eager host
    overhead of compact steps justifies it.
-4. Speech output: assemble the Talker/TTS response inside the session so `generateAudio`
-   requests can be admitted.
+4. Speech output: run the speech graph's `llm.backbone` stage through the request engine, so that an
+   Omni deployment under IFB also loads its talker and vocoder.
 5. Trajectory execution as session state.
 6. Speculative decoding under IFB, beyond single-cohort steps: speculative rows in compact
    steps, chunked draft prefill, per-sequence sampling with rejection sampling, and a per-step

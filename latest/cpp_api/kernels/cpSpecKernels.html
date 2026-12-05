@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1017,6 +1036,164 @@
                   
   <section id="cp-spec-kernels">
 <h1>Cp Spec Kernels<a class="headerlink" href="#cp-spec-kernels" title="Link to this heading">#</a></h1>
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameStateE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameStateE"></span><span id="trt_edgellm::kernel::CpSpecFrameState"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">CpSpecFrameState</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE" title="Link to this definition">#</a><br /></dt>
+<dd><p>One frame’s speculative rounds, kept on the device so that a round only reads its committed counts back. Every array is indexed by cohort row. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState6statusE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState6statusE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState6statusE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::status__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1ab531598edfee4e97c9afb55bbd3e57df"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">status</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState6statusE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[1] 0, or kCpSpecAcceptLengthOutOfRange </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState9committedE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState9committedE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState9committedE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::committed__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1ab6a6e038fa05580fd28c04577ae92838"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">committed</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState9committedE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] codes committed so far, code_1 included </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState11baseLengthsE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState11baseLengthsE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState11baseLengthsE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::baseLengths__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1aafc9dc8c64e81a887fd0d7779452ef8f"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">baseLengths</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState11baseLengthsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] KV rows the next verify pass appends onto </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState10frameCodesE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState10frameCodesE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState10frameCodesE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::frameCodes__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1a143f54e385fc26a056b482ba0d2dfc66"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">frameCodes</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState10frameCodesE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch, numRvqLayers] code_1, code_2, … in commit order </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState13verifyCodeIdsE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState13verifyCodeIdsE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState13verifyCodeIdsE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::verifyCodeIds__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1ae90601333a2d5462623a966cf9e759e8"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">verifyCodeIds</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState13verifyCodeIdsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch, verifyStride] the last committed code, then the drafts </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState3ctxE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState3ctxE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState3ctxE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::ctx__halfP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1a172b90e8ae95ef400fdf988d10aca918"></span><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">ctx</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState3ctxE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch, cpHidden] hidden state that produced the last committed code </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12codecHiddensE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState12codecHiddensE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState12codecHiddensE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::codecHiddens__halfP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1ab96b361eccbff1a793f7856fadee93ec"></span><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">codecHiddens</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12codecHiddensE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch, numRvqLayers + 1, talkerHidden] codec-hidden window; row p holds code_p embedded through codec table p - 1, and its first and last rows are not written here. </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState11codecTablesE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState11codecTablesE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState11codecTablesE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::codecTables__halfCPCP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1a7c5d2e189a83a13c22e8f7152da6c397"></span><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">codecTables</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState11codecTablesE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[numRvqLayers] device pointers to the [codebook, talkerHidden] tables </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12verifyStrideE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState12verifyStrideE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState12verifyStrideE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::verifyStride__int32_t"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1ac836799031748da013513f938e544716"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">verifyStride</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12verifyStrideE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState8cpHiddenE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState8cpHiddenE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState8cpHiddenE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::cpHidden__int32_t"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1ad097ef51a89cbef370d9fa69ddfb19cd"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">cpHidden</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState8cpHiddenE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12talkerHiddenE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState12talkerHiddenE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState12talkerHiddenE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::talkerHidden__int32_t"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1a8b041614b5d00fb78c2a5db357bdc102"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">talkerHidden</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12talkerHiddenE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12numRvqLayersE">
+<span id="_CPPv3N11trt_edgellm6kernel16CpSpecFrameState12numRvqLayersE"></span><span id="_CPPv2N11trt_edgellm6kernel16CpSpecFrameState12numRvqLayersE"></span><span id="trt_edgellm::kernel::CpSpecFrameState::numRvqLayers__int32_t"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecFrameState_1abc58f4340ebc69519d94c855569a8df2"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numRvqLayers</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12numRvqLayersE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+</div>
+</dd></dl>
+
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanesE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanesE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanesE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">CpSpecRoundPlanes</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanesE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Where a round’s host-free indices go, each a device array. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11draftHiddenE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes11draftHiddenE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes11draftHiddenE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::draftHidden__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1aa8d66d1e1e9c3d1ca8fd7f56f29c0805"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">draftHidden</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11draftHiddenE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch * n] hidden row each draft reads </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9draftHeadE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes9draftHeadE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes9draftHeadE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::draftHead__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1aef776bc2522083f727034109afff860d"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">draftHead</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9draftHeadE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch * n] lm_head that scores it </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes12verifyHiddenE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes12verifyHiddenE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes12verifyHiddenE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::verifyHidden__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1ac1936d13c9529d00598323d2382acfb6"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">verifyHidden</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes12verifyHiddenE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch * seqLen] verify hidden row each position reads </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes10verifyHeadE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes10verifyHeadE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes10verifyHeadE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::verifyHead__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a6a68c6b77d4ee6dcf4cabda68d2aa134"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">verifyHead</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes10verifyHeadE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch * seqLen] lm_head that scores it </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11verifyTableE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes11verifyTableE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes11verifyTableE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::verifyTable__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a92d794c874ced19cd8e7562bfb753403"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">verifyTable</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11verifyTableE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch * seqLen] codec table its input code is embedded through </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9proposalsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes9proposalsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes9proposalsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::proposals__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a10611e9b7cfbdbba0c76937d9ffc33e0"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">proposals</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9proposalsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] drafts the verifier may accept </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9positionsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes9positionsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes9positionsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::positions__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1ace58792d91fd6d3eb25fd0f891fe529b"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">positions</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9positionsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch * seqLen] then the verify pass’s token-major metadata </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11queryStartsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes11queryStartsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes11queryStartsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::queryStarts__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a07ec5fbfc52b6003dcb34edf5da54cf2"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">queryStarts</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11queryStartsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch + 1] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes12queryLengthsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes12queryLengthsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes12queryLengthsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::queryLengths__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a4ff4357a8b322d289f45af714e0b418e"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">queryLengths</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes12queryLengthsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11pastLengthsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes11pastLengthsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes11pastLengthsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::pastLengths__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a93358a0151b62c0157489db57bb073b7"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">pastLengths</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11pastLengthsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes16attentionLengthsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes16attentionLengthsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes16attentionLengthsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::attentionLengths__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1a2e2a6f1c6d09eb0146d506fca68e067e"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">attentionLengths</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes16attentionLengthsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes10logitsRowsE">
+<span id="_CPPv3N11trt_edgellm6kernel17CpSpecRoundPlanes10logitsRowsE"></span><span id="_CPPv2N11trt_edgellm6kernel17CpSpecRoundPlanes10logitsRowsE"></span><span id="trt_edgellm::kernel::CpSpecRoundPlanes::logitsRows__int64_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CpSpecRoundPlanes_1afd5b37d42ee36a8dc189631b433a8872"></span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">logitsRows</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes10logitsRowsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+</div>
+</dd></dl>
+
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel19cpSpecSupportsVocabE7int32_t">
 <span id="_CPPv3N11trt_edgellm6kernel19cpSpecSupportsVocabE7int32_t"></span><span id="_CPPv2N11trt_edgellm6kernel19cpSpecSupportsVocabE7int32_t"></span><span id="trt_edgellm::kernel::cpSpecSupportsVocab__int32_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1a6cba7c811e19647f640499bfaa6a8f19"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecSupportsVocab</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">vocabSize</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel19cpSpecSupportsVocabE7int32_t" title="Link to this definition">#</a><br /></dt>
@@ -1044,8 +1221,8 @@
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecSampleRows__rt::TensorCR.floatCP.rt::TensorR.int32_t.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1adff3c8c681a29ad937fe5a5f22bd48c7"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecSampleRows</span></span></span><span class="sig-paren">(</span>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t7int32_t7int32_t">
+<span id="_CPPv3N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t7int32_t7int32_t"></span><span id="_CPPv2N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t7int32_t7int32_t"></span><span id="trt_edgellm::kernel::cpSpecSampleRows__rt::TensorCR.floatCP.rt::TensorR.int32_t.int32_t.cudaStream_t.int32_t.int32_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1a62279fe74e214fc5c39af36a68c81686"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecSampleRows</span></span></span><span class="sig-paren">(</span>
 
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">probabilities</span></span></em>,</dd>
@@ -1053,16 +1230,19 @@
 <dd><em class="sig-param"><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">tokenIds</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">rows</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">vocabSize</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">rowsPerGroup</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">1</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">groupStride</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">1</span></span></em></dd>
 </dl>
 
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Sample one token per row: tokenIds[r] ~ probabilities[r], driven by uniforms[r]. </p>
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t7int32_t7int32_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Sample one token per row from probabilities[r], driven by uniforms[r]. </p>
+<p>Row r writes tokenIds[(r / rowsPerGroup) * groupStride + r % rowsPerGroup], so each group of rows can land in its own row of a wider buffer; the defaults pack the tokens. </p>
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecProbabilisticAccept__rt::TensorCR.rt::TensorCR.rt::TensorCR.rt::TensorCR.floatCP.rt::TensorR.rt::TensorR.int32_t.int32_t.int32_t.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1abb51007fe6db40dec7eb45dde012ab02"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecProbabilisticAccept</span></span></span><span class="sig-paren">(</span>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecProbabilisticAccept__rt::TensorCR.rt::TensorCR.rt::TensorCR.rt::TensorCR.floatCP.rt::TensorR.rt::TensorR.int32_t.int32_t.int32_t.int32_t.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1a6ae1562989717f4f17f26d366044c433"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecProbabilisticAccept</span></span></span><span class="sig-paren">(</span>
 
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">targetProbabilities</span></span></em>,</dd>
@@ -1074,14 +1254,90 @@
 <dd><em class="sig-param"><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">acceptLength</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchSize</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">draftStride</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">draftTokenStride</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">verifyProposalLen</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">vocabSize</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
 </dl>
 
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
 <dd><p>Speculative-sampling verifier over dense target/draft rows. </p>
-<p>Drop-in for dsparkProbabilisticAccept with identical tensor layouts and accept/residual/bonus semantics. </p>
+<p>Accept/residual/bonus semantics and the probability and uniform layouts match dsparkProbabilisticAccept. Draft tokens sit at their own row stride, <code class="docutils literal notranslate"><span class="pre">draftTokenStride</span></code>, so they can be read in place from a wider buffer. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16cpSpecBeginFrameERK16CpSpecFrameStatePK4half7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel16cpSpecBeginFrameERK16CpSpecFrameStatePK4half7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel16cpSpecBeginFrameERK16CpSpecFrameStatePK4half7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecBeginFrame__CpSpecFrameStateCR.halfCP.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1abd847049740d2ec2d952de434130c239"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecBeginFrame</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE" title="trt_edgellm::kernel::CpSpecFrameState"><span class="n"><span class="pre">CpSpecFrameState</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">state</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">prefillHidden</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchSize</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16cpSpecBeginFrameERK16CpSpecFrameStatePK4half7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Start a frame’s rounds from its prefill. </p>
+<p>Every row’s context is the prefill’s hidden row 2b + 1 of <code class="docutils literal notranslate"><span class="pre">prefillHidden</span></code> ([batch * 2, cpHidden]), its KV holds the two prefill rows, and it counts code_1 as committed; cpSpecCommitCodeOne records which code that is. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel19cpSpecCommitCodeOneERK16CpSpecFrameStatePK7int32_t7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel19cpSpecCommitCodeOneERK16CpSpecFrameStatePK7int32_t7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel19cpSpecCommitCodeOneERK16CpSpecFrameStatePK7int32_t7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecCommitCodeOne__CpSpecFrameStateCR.int32_tCP.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1ae69295393ea65c88abdc359918001ec9"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecCommitCodeOne</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE" title="trt_edgellm::kernel::CpSpecFrameState"><span class="n"><span class="pre">CpSpecFrameState</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">state</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">codeOne</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchSize</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel19cpSpecCommitCodeOneERK16CpSpecFrameStatePK7int32_t7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Record every row’s code_1, which <code class="docutils literal notranslate"><span class="pre">codeOne</span></code> holds: as its first frame code, as the code its first verify pass starts from, and embedded into codec-hidden row 1. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel16cpSpecBeginRoundERK16CpSpecFrameStateRK17CpSpecRoundPlanes7int32_t7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel16cpSpecBeginRoundERK16CpSpecFrameStateRK17CpSpecRoundPlanes7int32_t7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel16cpSpecBeginRoundERK16CpSpecFrameStateRK17CpSpecRoundPlanes7int32_t7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecBeginRound__CpSpecFrameStateCR.CpSpecRoundPlanesCR.int32_t.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1a98dd415e7a6811886244647d4ce4e3d3"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecBeginRound</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE" title="trt_edgellm::kernel::CpSpecFrameState"><span class="n"><span class="pre">CpSpecFrameState</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">state</span></span></em>,</dd>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanesE" title="trt_edgellm::kernel::CpSpecRoundPlanes"><span class="n"><span class="pre">CpSpecRoundPlanes</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">planes</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">n</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchSize</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel16cpSpecBeginRoundERK16CpSpecFrameStateRK17CpSpecRoundPlanes7int32_t7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Write a round’s selectors, proposals and verify metadata for <code class="docutils literal notranslate"><span class="pre">n</span></code> drafts per row. </p>
+<p>Producing code_k scores hidden k-1 through lm_head k-1 and embeds its input through codec table k-2, each index clamped to the tables there are. Row b’s verify positions follow its committed context. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel17cpSpecCommitRoundERK16CpSpecFrameStatePK7int32_tPK7int32_tPK4half7int32_t7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel17cpSpecCommitRoundERK16CpSpecFrameStatePK7int32_tPK7int32_tPK4half7int32_t7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel17cpSpecCommitRoundERK16CpSpecFrameStatePK7int32_tPK7int32_tPK4half7int32_t7int32_t12cudaStream_t"></span><span id="trt_edgellm::kernel::cpSpecCommitRound__CpSpecFrameStateCR.int32_tCP.int32_tCP.halfCP.int32_t.int32_t.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1a9c16fbdc10d4e284f27fc4260843bfd5"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">cpSpecCommitRound</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE" title="trt_edgellm::kernel::CpSpecFrameState"><span class="n"><span class="pre">CpSpecFrameState</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">state</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">acceptLength</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">acceptedIds</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">verifyHidden</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">n</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchSize</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel17cpSpecCommitRoundERK16CpSpecFrameStatePK7int32_tPK7int32_tPK4half7int32_t7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Commit a round of <code class="docutils literal notranslate"><span class="pre">n</span></code> drafts. </p>
+<p>Each row keeps the accepted codes it still needs, moves its context and committed code to the last one kept, and embeds the kept codes into its codec-hidden window. A round without drafts commits exactly its bonus code; an accept length outside [0, n + 1] raises kCpSpecAcceptLengthOutOfRange and leaves the row as it was.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>acceptedIds</strong> – [batch, n + 1] codes the round committed, packed </p></li>
+<li><p><strong>verifyHidden</strong> – [batch * (n + 1), cpHidden] hidden state of each verify position </p></li>
+</ul>
+</dd>
+</dl>
 </dd></dl>
 
 </section>
@@ -1135,10 +1391,44 @@
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameStateE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::kernel::CpSpecFrameState</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState6statusE"><code class="docutils literal notranslate"><span class="pre">status</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState9committedE"><code class="docutils literal notranslate"><span class="pre">committed</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState11baseLengthsE"><code class="docutils literal notranslate"><span class="pre">baseLengths</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState10frameCodesE"><code class="docutils literal notranslate"><span class="pre">frameCodes</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState13verifyCodeIdsE"><code class="docutils literal notranslate"><span class="pre">verifyCodeIds</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState3ctxE"><code class="docutils literal notranslate"><span class="pre">ctx</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12codecHiddensE"><code class="docutils literal notranslate"><span class="pre">codecHiddens</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState11codecTablesE"><code class="docutils literal notranslate"><span class="pre">codecTables</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12verifyStrideE"><code class="docutils literal notranslate"><span class="pre">verifyStride</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState8cpHiddenE"><code class="docutils literal notranslate"><span class="pre">cpHidden</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12talkerHiddenE"><code class="docutils literal notranslate"><span class="pre">talkerHidden</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16CpSpecFrameState12numRvqLayersE"><code class="docutils literal notranslate"><span class="pre">numRvqLayers</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanesE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::kernel::CpSpecRoundPlanes</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11draftHiddenE"><code class="docutils literal notranslate"><span class="pre">draftHidden</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9draftHeadE"><code class="docutils literal notranslate"><span class="pre">draftHead</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes12verifyHiddenE"><code class="docutils literal notranslate"><span class="pre">verifyHidden</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes10verifyHeadE"><code class="docutils literal notranslate"><span class="pre">verifyHead</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11verifyTableE"><code class="docutils literal notranslate"><span class="pre">verifyTable</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9proposalsE"><code class="docutils literal notranslate"><span class="pre">proposals</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes9positionsE"><code class="docutils literal notranslate"><span class="pre">positions</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11queryStartsE"><code class="docutils literal notranslate"><span class="pre">queryStarts</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes12queryLengthsE"><code class="docutils literal notranslate"><span class="pre">queryLengths</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes11pastLengthsE"><code class="docutils literal notranslate"><span class="pre">pastLengths</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes16attentionLengthsE"><code class="docutils literal notranslate"><span class="pre">attentionLengths</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17CpSpecRoundPlanes10logitsRowsE"><code class="docutils literal notranslate"><span class="pre">logitsRows</span></code></a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel19cpSpecSupportsVocabE7int32_t"><code class="docutils literal notranslate"><span class="pre">cpSpecSupportsVocab()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel19cpSpecTopKTopPProbsERKN2rt6TensorERN2rt6TensorE7int32_t7int32_tf7int32_tf12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecTopKTopPProbs()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecSampleRows()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecProbabilisticAccept()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16cpSpecSampleRowsERKN2rt6TensorEPKfRN2rt6TensorE7int32_t7int32_t12cudaStream_t7int32_t7int32_t"><code class="docutils literal notranslate"><span class="pre">cpSpecSampleRows()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel25cpSpecProbabilisticAcceptERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorEPKfRN2rt6TensorERN2rt6TensorE7int32_t7int32_t7int32_t7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecProbabilisticAccept()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16cpSpecBeginFrameERK16CpSpecFrameStatePK4half7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecBeginFrame()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel19cpSpecCommitCodeOneERK16CpSpecFrameStatePK7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecCommitCodeOne()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel16cpSpecBeginRoundERK16CpSpecFrameStateRK17CpSpecRoundPlanes7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecBeginRound()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17cpSpecCommitRoundERK16CpSpecFrameStatePK7int32_tPK7int32_tPK4half7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">cpSpecCommitRound()</span></code></a></li>
 </ul>
   </nav></div>
 
@@ -1230,9 +1520,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

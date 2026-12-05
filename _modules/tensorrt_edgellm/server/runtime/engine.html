@@ -416,7 +416,7 @@ window.runMermaid = runMermaid;</script>
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -431,7 +431,7 @@ window.runMermaid = runMermaid;</script>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../../../_static/searchtools.js"></script>
@@ -763,6 +763,10 @@ window.runMermaid = runMermaid;</script>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -808,6 +812,11 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../cpp_api/backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../../cpp_api/builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/builder/audioBuilder.html">Audio Builder</a></li>
@@ -840,6 +849,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/common/hashUtils.html">Hash Utils</a></li>
@@ -934,6 +944,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -1002,6 +1013,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -1023,6 +1035,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/modelTypes.html">Model Types</a></li>
@@ -1037,6 +1050,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -1093,10 +1107,12 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -1126,6 +1142,8 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -1138,6 +1156,8 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -1147,7 +1167,6 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -1159,6 +1178,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -1168,13 +1188,10 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -1206,6 +1223,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -1277,6 +1295,7 @@ window.runMermaid = runMermaid;</script>
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../../../cpp_api/sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../../../cpp_api/sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1415,6 +1434,7 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">from</span><span class="w"> </span><span class="nn">..config</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span><span class="n">DEFAULT_MAX_QUEUED_REQUESTS</span><span class="p">,</span> <span class="n">IFB_SCHEDULING_DEFAULTS</span><span class="p">,</span>
                       <span class="n">ContextCacheConfig</span><span class="p">,</span> <span class="n">PleRuntimeConfig</span><span class="p">,</span> <span class="n">ServerConfigError</span><span class="p">,</span>
                       <span class="n">validate_ifb_scheduling_options</span><span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">..parsing</span><span class="w"> </span><span class="kn">import</span> <span class="n">tool_calling</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">..parsing.tool_calling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span><span class="n">ToolConfig</span><span class="p">,</span> <span class="n">parse_assistant_output</span><span class="p">,</span>
                                     <span class="n">validate_tool_request</span><span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.engine_layout</span><span class="w"> </span><span class="kn">import</span> <span class="n">BundleLayout</span><span class="p">,</span> <span class="n">EngineType</span><span class="p">,</span> <span class="n">inspect_bundle</span>
@@ -1454,6 +1474,8 @@ window.runMermaid = runMermaid;</script>
     <span class="c1"># encoder, so exclude them before matching the Qwen visual prefixes.</span>
     <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">tag</span> <span class="ow">in</span> <span class="n">model_type</span> <span class="k">for</span> <span class="n">tag</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"audio"</span><span class="p">,</span> <span class="s2">"code2wav"</span><span class="p">,</span> <span class="s2">"asr"</span><span class="p">)):</span>
         <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">model_type</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"lfm3_vl"</span><span class="p">,</span> <span class="s2">"lfm3_vl_vision"</span><span class="p">):</span>
+        <span class="k">return</span> <span class="s2">"lfm3"</span>
     <span class="k">if</span> <span class="s2">"internvl"</span> <span class="ow">in</span> <span class="n">model_type</span><span class="p">:</span>
         <span class="k">return</span> <span class="s2">"internvl"</span>
     <span class="k">if</span> <span class="n">model_type</span> <span class="o">==</span> <span class="s2">"muse_glimmer_vision"</span><span class="p">:</span>
@@ -1491,6 +1513,11 @@ window.runMermaid = runMermaid;</script>
     <span class="n">priority</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span>
     <span class="n">stop</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">list</span><span class="p">)</span>
     <span class="n">logit_bias</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">dict</span><span class="p">)</span>
+    <span class="c1"># Presence and frequency penalize tokens already generated, repetition</span>
+    <span class="c1"># tokens in the prompt or generated; the defaults leave logits unchanged.</span>
+    <span class="n">presence_penalty</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">frequency_penalty</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">repetition_penalty</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">1.0</span>
     <span class="c1"># Low-level grammar constraint as (guide_type, guide_text); see</span>
     <span class="c1"># _normalize_guided_decoding. None means unconstrained.</span>
     <span class="n">guided_decoding</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span>
@@ -1622,14 +1649,29 @@ window.runMermaid = runMermaid;</script>
 <span class="c1">#: Sample rate of Omni Code2Wav PCM output.</span>
 <span class="n">OMNI_AUDIO_SAMPLE_RATE</span> <span class="o">=</span> <span class="mi">24000</span>
 
+<span class="c1">#: AudioParams fields the stage graph fixes for every request: its vocoder</span>
+<span class="c1">#: window and the reply length its talker starts on.</span>
+<span class="n">_GRAPH_AUDIO_PARAMS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"codec_chunk_frames"</span><span class="p">,</span> <span class="s2">"talker_prefill_threshold"</span><span class="p">)</span>
+<span class="n">_warned_graph_audio_params</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_native_audio_params</span><span class="p">(</span><span class="n">rt</span><span class="p">,</span> <span class="n">audio</span><span class="p">:</span> <span class="s2">"AudioParams"</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Convert the AudioParams dataclass to the nanobind OmniAudioParams."""</span>
     <span class="n">omni_params</span> <span class="o">=</span> <span class="n">rt</span><span class="o">.</span><span class="n">OmniAudioParams</span><span class="p">()</span>
     <span class="n">omni_params</span><span class="o">.</span><span class="n">speaker_name</span> <span class="o">=</span> <span class="n">audio</span><span class="o">.</span><span class="n">voice</span>
+    <span class="n">defaults</span> <span class="o">=</span> <span class="n">AudioParams</span><span class="p">()</span>
     <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">asdict</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-        <span class="k">if</span> <span class="n">name</span> <span class="o">!=</span> <span class="s2">"voice"</span><span class="p">:</span>
-            <span class="nb">setattr</span><span class="p">(</span><span class="n">omni_params</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"voice"</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">_GRAPH_AUDIO_PARAMS</span><span class="p">:</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">value</span> <span class="o">!=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">defaults</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+                    <span class="ow">and</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">_warned_graph_audio_params</span><span class="p">):</span>
+                <span class="n">_warned_graph_audio_params</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                    <span class="s2">"</span><span class="si">%s</span><span class="s2"> is ignored: the stage graph sets it for every "</span>
+                    <span class="s2">"request"</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+            <span class="k">continue</span>
+        <span class="nb">setattr</span><span class="p">(</span><span class="n">omni_params</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">omni_params</span>
 
 
@@ -1795,14 +1837,11 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
                 <span class="n">audio</span><span class="p">:</span> <span class="s2">"AudioParams"</span><span class="p">,</span>
                 <span class="n">sem</span><span class="p">,</span>
-                <span class="n">infer_guard</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
                 <span class="n">ensure_open</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="s2">"StreamDelta"</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Run one standalone TTS request; yields audio-only StreamDeltas.</span>
 
-<span class="sd">    ``runtime`` is any nanobind object exposing ``handle_request_tts``</span>
-<span class="sd">    (LLMRuntime with the Omni stack loaded, or the TTS-only TTSRuntime).</span>
-<span class="sd">    ``infer_guard`` serializes against text inference sharing the same CUDA</span>
-<span class="sd">    stream (unused by the TTS-only runtime, which serves no text).</span>
+<span class="sd">    ``runtime`` is the nanobind TTSRuntime, or an LLMRuntime with its speech</span>
+<span class="sd">    graph loaded.</span>
 <span class="sd">    """</span>
     <span class="n">state</span> <span class="o">=</span> <span class="p">{}</span>
 
@@ -1824,11 +1863,7 @@ window.runMermaid = runMermaid;</script>
                 <span class="k">raise</span>
 
         <span class="k">def</span><span class="w"> </span><span class="nf">_run</span><span class="p">():</span>
-            <span class="k">if</span> <span class="n">infer_guard</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="n">runtime</span><span class="o">.</span><span class="n">handle_request_tts</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">omni_params</span><span class="p">,</span> <span class="n">audio_channel</span><span class="p">)</span>
-                <span class="k">return</span>
-            <span class="k">with</span> <span class="n">infer_guard</span><span class="p">:</span>
-                <span class="n">runtime</span><span class="o">.</span><span class="n">handle_request_tts</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">omni_params</span><span class="p">,</span> <span class="n">audio_channel</span><span class="p">)</span>
+            <span class="n">runtime</span><span class="o">.</span><span class="n">handle_request_tts</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">omni_params</span><span class="p">,</span> <span class="n">audio_channel</span><span class="p">)</span>
 
         <span class="n">stream</span> <span class="o">=</span> <span class="n">_pump_channels</span><span class="p">(</span><span class="n">rt</span><span class="p">,</span> <span class="n">_run</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="n">audio_channel</span><span class="p">,</span> <span class="n">sem</span><span class="o">=</span><span class="n">sem</span><span class="p">)</span>
         <span class="n">state</span><span class="p">[</span><span class="s2">"stream"</span><span class="p">]</span> <span class="o">=</span> <span class="n">stream</span>
@@ -2006,15 +2041,14 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    The deployment-level half of the IFB support matrix, decided in one place</span>
 <span class="sd">    and once, at load time: the request engine drives one text runtime, so a</span>
-<span class="sd">    deployment whose runtime is reached beyond ``handleRequest`` (standalone</span>
-<span class="sd">    TTS) cannot honour the flag. A speculative deployment is served: its</span>
+<span class="sd">    deployment without one (standalone TTS) cannot honour the flag. A speculative deployment is served: its</span>
 <span class="sd">    draft engine travels into the request engine, and what the runtime</span>
 <span class="sd">    cannot seat into a running batch (bounded-SWA KV storage) the engine</span>
 <span class="sd">    refuses at construction with its own reason. A Qwen3-Omni</span>
 <span class="sd">    bundle is not refused: its Thinker is a text runtime the engine serves,</span>
 <span class="sd">    so the deployment runs text-only and the speech endpoints refuse per</span>
 <span class="sd">    request (``speech_available``). Request-level refusals (per-request LoRA,</span>
-<span class="sd">    speech output, trajectories) live in the engine's ``submit()``.</span>
+<span class="sd">    trajectories) live in the engine's ``submit()``.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">model_type</span> <span class="o">==</span> <span class="s2">"qwen3_tts"</span><span class="p">:</span>
         <span class="k">return</span> <span class="p">(</span><span class="s2">"standalone TTS models are not supported under in-flight "</span>
@@ -2647,23 +2681,20 @@ window.runMermaid = runMermaid;</script>
                     <span class="ow">and</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"_engine"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_load_omni_runtime</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Load the Qwen3-Omni audio-output stack when its engines exist."""</span>
+<span class="w">        </span><span class="sd">"""Load the bundle's speech stage graph when its engines exist."""</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">has_speech</span><span class="p">:</span>
             <span class="k">return</span>
         <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"_engine"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="c1"># Text-only mode: the Talker pipeline drives the runtime outside</span>
-            <span class="c1"># handleRequest, which the engine's actor does not mediate, so the</span>
-            <span class="c1"># speech engines stay unloaded and the speech endpoints refuse.</span>
+            <span class="c1"># Text-only mode: the speech graph's llm.backbone stage drives the</span>
+            <span class="c1"># runtime directly, which the engine's actor does not mediate, so</span>
+            <span class="c1"># the speech engines stay unloaded and the speech endpoints refuse.</span>
             <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">"Omni speech-output engines not loaded: </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span>
                            <span class="n">_IFB_TEXT_ONLY_MESSAGE</span><span class="p">)</span>
             <span class="k">return</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Auto-detected Omni engines: talker=</span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span>
                     <span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">talker_dir</span><span class="p">)</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">_runtime</span><span class="o">.</span><span class="n">load_omni</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">talker_dir</span><span class="p">,</span>
-                                <span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">code_predictor_dir</span><span class="p">,</span>
-                                <span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">code2wav_dir</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_bundle_dir</span><span class="p">,</span>
-                                <span class="bp">self</span><span class="o">.</span><span class="n">_model_dir</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_runtime</span><span class="o">.</span><span class="n">load_omni</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_bundle_dir</span><span class="p">)</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Omni audio output ready."</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_visual_config</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
@@ -2684,7 +2715,7 @@ window.runMermaid = runMermaid;</script>
         <span class="k">return</span> <span class="n">cfg</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_video_model_family</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Frame-sampling family ("qwen" / "internvl" / "muse" / "nemotron")</span>
+<span class="w">        </span><span class="sd">"""Frame-sampling family ("qwen" / "internvl" / "muse" / "nemotron" / "lfm3")</span>
 <span class="sd">        from the visual engine's model_type. Types without a video path (phi4mm,</span>
 <span class="sd">        gemma, ...) are rejected: their runners read only the first frame."""</span>
         <span class="n">cached</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"_video_family_cache"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
@@ -2706,7 +2737,7 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">" in this runtime bundle; supported families: Qwen-VL "</span>
                 <span class="s2">"(qwen2_vl/qwen2_5_vl/qwen3_vl/qwen3_5/qwen3_omni), "</span>
                 <span class="s2">"Cosmos3-Edge, InternVL, "</span>
-                <span class="s2">"Nemotron-Omni, and Muse-Glimmer"</span><span class="p">)</span>
+                <span class="s2">"Nemotron-Omni, Muse-Glimmer, and LFM3-VL"</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_video_family_cache</span> <span class="o">=</span> <span class="n">family</span>
         <span class="k">return</span> <span class="n">family</span>
 
@@ -2783,6 +2814,9 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">"internvl_patch_size"</span><span class="p">:</span>
                 <span class="n">_internvl_geometry</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="s2">"patch_size"</span><span class="p">),</span>
             <span class="p">}</span>
+        <span class="k">if</span> <span class="n">limits</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"model_type"</span><span class="p">)</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"lfm3_vl"</span><span class="p">,</span> <span class="s2">"lfm3_vl_vision"</span><span class="p">):</span>
+            <span class="n">limits</span><span class="p">[</span><span class="s2">"image_processor"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pre</span>
+            <span class="n">limits</span><span class="p">[</span><span class="s2">"video_processor"</span><span class="p">]</span> <span class="o">=</span> <span class="n">video_processor</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_video_limits_cache</span> <span class="o">=</span> <span class="n">limits</span>
         <span class="k">return</span> <span class="n">limits</span>
 
@@ -2794,6 +2828,8 @@ window.runMermaid = runMermaid;</script>
         <span class="n">image_buffers</span> <span class="o">=</span> <span class="n">_load_image_buffers</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_rt</span><span class="p">,</span> <span class="n">messages</span><span class="p">,</span>
                                             <span class="bp">self</span><span class="o">.</span><span class="n">_video_model_family</span><span class="p">,</span>
                                             <span class="bp">self</span><span class="o">.</span><span class="n">_video_frame_limits</span><span class="p">)</span>
+        <span class="n">messages</span> <span class="o">=</span> <span class="n">tool_calling</span><span class="o">.</span><span class="n">normalize_tool_history</span><span class="p">(</span><span class="n">messages</span><span class="p">,</span>
+                                                       <span class="bp">self</span><span class="o">.</span><span class="n">_model_dir</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">_convert_messages_to_cpp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_rt</span><span class="p">,</span> <span class="n">messages</span><span class="p">),</span> <span class="n">image_buffers</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_make_generation_request</span><span class="p">(</span>
@@ -2835,6 +2871,9 @@ window.runMermaid = runMermaid;</script>
         <span class="n">req</span><span class="o">.</span><span class="n">stop_strings</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">stop</span>
         <span class="n">req</span><span class="o">.</span><span class="n">sampling_seed</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">seed</span>
         <span class="n">req</span><span class="o">.</span><span class="n">logit_bias</span> <span class="o">=</span> <span class="n">normalized_logit_bias</span>
+        <span class="n">req</span><span class="o">.</span><span class="n">presence_penalty</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">presence_penalty</span>
+        <span class="n">req</span><span class="o">.</span><span class="n">frequency_penalty</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">frequency_penalty</span>
+        <span class="n">req</span><span class="o">.</span><span class="n">repetition_penalty</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">repetition_penalty</span>
         <span class="k">if</span> <span class="n">params</span><span class="o">.</span><span class="n">guided_decoding</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">guide_type</span><span class="p">,</span> <span class="n">guide</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">guided_decoding</span>
             <span class="n">req</span><span class="o">.</span><span class="n">guided_decoding</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rt</span><span class="o">.</span><span class="n">GuidedDecodingParams</span><span class="p">(</span>
@@ -3554,10 +3593,9 @@ window.runMermaid = runMermaid;</script>
         <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
         <span class="n">audio_params</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">AudioParams</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">StreamDelta</span><span class="p">]:</span>
-<span class="w">        </span><span class="sd">"""Standalone TTS on the Omni stack: synthesize ``text`` directly.</span>
+<span class="w">        </span><span class="sd">"""Say ``text`` with the Omni talker, without a thinker pass.</span>
 
-<span class="sd">        No Thinker generation pass — the input text goes straight to the</span>
-<span class="sd">        Talker. Yields audio-only StreamDeltas.</span>
+<span class="sd">        Yields audio-only StreamDeltas.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">has_speech</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"TTS not available: Omni audio components "</span>
@@ -3571,7 +3609,6 @@ window.runMermaid = runMermaid;</script>
                            <span class="n">text</span><span class="p">,</span>
                            <span class="n">audio_params</span> <span class="ow">or</span> <span class="n">AudioParams</span><span class="p">(),</span>
                            <span class="n">sem</span><span class="p">,</span>
-                           <span class="n">infer_guard</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_infer_guard</span><span class="p">(),</span>
                            <span class="n">ensure_open</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_ensure_open</span><span class="p">)</span></div>
 
 
@@ -3844,6 +3881,12 @@ window.runMermaid = runMermaid;</script>
         <span class="n">max_batch_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">_DEFAULT_MAX_BATCH_SIZE</span><span class="p">,</span>
         <span class="n">max_kv_cache_capacity</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">_DEFAULT_MAX_KV_CACHE_CAPACITY</span><span class="p">,</span>
         <span class="n">build_options</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="s2">"BuildOptions"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="c1"># ServerConfig.llm_kwargs() is shared across every runtime_kind and</span>
+        <span class="c1"># always includes the LLM-only options below (speculative decoding,</span>
+        <span class="c1"># image tokens, IFB scheduling); TTS supports none of them, so they</span>
+        <span class="c1"># are accepted and discarded here rather than raising a TypeError</span>
+        <span class="c1"># on every TTS server launch.</span>
+        <span class="o">**</span><span class="n">_unused_llm_only_kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">model</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"'model' must be provided"</span><span class="p">)</span>
@@ -3878,13 +3921,7 @@ window.runMermaid = runMermaid;</script>
         <span class="bp">self</span><span class="o">.</span><span class="n">_bundle_dir</span> <span class="o">=</span> <span class="n">prepared</span><span class="o">.</span><span class="n">bundle_dir</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_rt</span> <span class="o">=</span> <span class="n">_import_runtime</span><span class="p">()</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Loading TTS runtime from </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">prepared</span><span class="o">.</span><span class="n">bundle_dir</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_runtime</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rt</span><span class="o">.</span><span class="n">TTSRuntime</span><span class="p">(</span>
-            <span class="n">talker_engine_dir</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">talker_dir</span><span class="p">,</span>
-            <span class="n">code_predictor_engine_dir</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">code_predictor_dir</span><span class="p">,</span>
-            <span class="n">code2wav_engine_dir</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">code2wav_dir</span><span class="p">,</span>
-            <span class="n">tokenizer_dir</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_layout</span><span class="o">.</span><span class="n">talker_dir</span><span class="p">,</span>
-            <span class="n">checkpoint_dir</span><span class="o">=</span><span class="n">prepared</span><span class="o">.</span><span class="n">model_dir</span><span class="p">,</span>
-        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_runtime</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rt</span><span class="o">.</span><span class="n">TTSRuntime</span><span class="p">(</span><span class="n">config_dir</span><span class="o">=</span><span class="n">prepared</span><span class="o">.</span><span class="n">bundle_dir</span><span class="p">)</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"TTS runtime ready"</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_admission_sem</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Semaphore</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_close_lock</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>
@@ -3991,7 +4028,9 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">model_type</span> <span class="o">==</span> <span class="s2">"qwen3_tts"</span><span class="p">:</span>
         <span class="n">runtime_class</span> <span class="o">=</span> <span class="n">TTS</span>
         <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"draft_top_k"</span><span class="p">,</span> <span class="s2">"draft_step"</span><span class="p">,</span> <span class="s2">"proposal_tokens"</span><span class="p">,</span>
-                     <span class="s2">"verify_tokens"</span><span class="p">):</span>
+                     <span class="s2">"verify_tokens"</span><span class="p">,</span> <span class="s2">"max_spec_verify_tokens"</span><span class="p">,</span>
+                     <span class="s2">"max_spec_draft_tokens"</span><span class="p">,</span> <span class="s2">"max_image_tokens"</span><span class="p">,</span>
+                     <span class="s2">"max_image_tokens_per_image"</span><span class="p">):</span>
             <span class="k">if</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
                 <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                     <span class="sa">f</span><span class="s2">"standalone TTS models do not support </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
@@ -4221,7 +4260,7 @@ window.runMermaid = runMermaid;</script>
     <span class="k">else</span><span class="p">:</span>
         <span class="n">model_type</span> <span class="o">=</span> <span class="n">limits</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"model_type"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
         <span class="n">family</span> <span class="o">=</span> <span class="n">_visual_model_family</span><span class="p">(</span><span class="n">model_type</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">family</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"internvl"</span><span class="p">,</span> <span class="s2">"muse"</span><span class="p">,</span> <span class="s2">"qwen"</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">family</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"internvl"</span><span class="p">,</span> <span class="s2">"muse"</span><span class="p">,</span> <span class="s2">"qwen"</span><span class="p">,</span> <span class="s2">"lfm3"</span><span class="p">):</span>
             <span class="c1"># Image-only runners with different resize rules retain their C++</span>
             <span class="c1"># validation until a matching server-side estimator is available.</span>
             <span class="n">family</span> <span class="o">=</span> <span class="s2">"qwen"</span>
@@ -4465,9 +4504,9 @@ window.runMermaid = runMermaid;</script>
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/471d34d6eaaa56c5806a377f3e5d749ddffa0304">471d34d</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/7a38e79d40db164b11089f115efc10add3656612">7a38e79</a>.</p>
   
 </div></div>
       

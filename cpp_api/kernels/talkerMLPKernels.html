@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1034,6 +1053,63 @@
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel14PrefillRowDesc4srcBE">
 <span id="_CPPv3N11trt_edgellm6kernel14PrefillRowDesc4srcBE"></span><span id="_CPPv2N11trt_edgellm6kernel14PrefillRowDesc4srcBE"></span><span id="trt_edgellm::kernel::PrefillRowDesc::srcB__halfCP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1PrefillRowDesc_1abc5ed2e4df393e1615750f08fbcaa957"></span><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">srcB</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel14PrefillRowDesc4srcBE" title="Link to this definition">#</a><br /></dt>
 <dd><p>Optional addend row [hiddenDim]; nullptr = copy srcA only. </p>
+</dd></dl>
+
+</div>
+</dd></dl>
+
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputsE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputsE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputsE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">CodePredictorStepOutputs</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Where one autoregressive CodePredictor step’s inputs go, each indexed by cohort row. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs6embedsE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs6embedsE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs6embedsE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::embeds__halfP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1ab7b256e744c697127a505763a8374fd1"></span><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">embeds</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs6embedsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch, hiddenDim] codec embedding of each row’s last code </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs12codecHiddensE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs12codecHiddensE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs12codecHiddensE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::codecHiddens__halfP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1a4b685fac094b09554bd3416f58f9aba5"></span><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">codecHiddens</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs12codecHiddensE" title="Link to this definition">#</a><br /></dt>
+<dd><p>row b’s embedding is also copied to codecHiddens + b * codecHiddenStride; may be null </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs17codecHiddenStrideE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs17codecHiddenStrideE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs17codecHiddenStrideE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::codecHiddenStride__int64_t"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1a9d2f92ec7c5a4e99153d13b4c509e8df"></span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">codecHiddenStride</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs17codecHiddenStrideE" title="Link to this definition">#</a><br /></dt>
+<dd><p>elements between two rows’ copies in codecHiddens </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs9positionsE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs9positionsE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs9positionsE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::positions__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1ac68557902096dc239def4115d7c50f44"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">positions</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs9positionsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs11pastLengthsE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs11pastLengthsE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs11pastLengthsE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::pastLengths__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1a0c1cd9cf09756641ba585cbb3ae8964e"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">pastLengths</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs11pastLengthsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs16attentionLengthsE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs16attentionLengthsE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs16attentionLengthsE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::attentionLengths__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1ae37ad11afd6786e753930464bd65b7df"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">attentionLengths</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs16attentionLengthsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs8ropeRowsE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs8ropeRowsE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs8ropeRowsE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::ropeRows__floatP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1aa6de9488221b611850fbc7f3b1e02a4c"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">ropeRows</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs8ropeRowsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[batch, rotaryDim] </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs9lmHeadIdxE">
+<span id="_CPPv3N11trt_edgellm6kernel24CodePredictorStepOutputs9lmHeadIdxE"></span><span id="_CPPv2N11trt_edgellm6kernel24CodePredictorStepOutputs9lmHeadIdxE"></span><span id="trt_edgellm::kernel::CodePredictorStepOutputs::lmHeadIdx__int32_tP"></span><span class="target" id="structtrt__edgellm_1_1kernel_1_1CodePredictorStepOutputs_1a60b3525b9a9b7b58ca96386a45f89b7d"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">lmHeadIdx</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs9lmHeadIdxE" title="Link to this definition">#</a><br /></dt>
+<dd><p>[1] </p>
 </dd></dl>
 
 </div>
@@ -1270,8 +1346,8 @@
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_tPK7int32_t">
-<span id="_CPPv3N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_tPK7int32_t"></span><span id="_CPPv2N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_tPK7int32_t"></span><span id="trt_edgellm::kernel::invokeGatherCodecEmbedRows__rt::TensorCR.halfCPCP.int32_tCP.int32_t.int32_t.int32_t.int32_t.rt::TensorR.cudaStream_t.int32_tCP"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1afff127e9d3095f8f042b8b5f378bf935"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">invokeGatherCodecEmbedRows</span></span></span><span class="sig-paren">(</span>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t"></span><span id="trt_edgellm::kernel::invokeGatherCodecEmbedRows__rt::TensorCR.halfCPCP.int32_tCP.int32_t.int32_t.int32_t.int32_t.rt::TensorR.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1ab59e995ac49ff12ee769ea5fff222ec9"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">invokeGatherCodecEmbedRows</span></span></span><span class="sig-paren">(</span>
 
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">codeIds</span></span></em>,</dd>
@@ -1282,11 +1358,10 @@
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">codeStride</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">hiddenDim</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">output</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">outputRowIndices</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">nullptr</span></span></em></dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
 </dl>
 
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_tPK7int32_t" title="Link to this definition">#</a><br /></dt>
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t" title="Link to this definition">#</a><br /></dt>
 <dd><p>Gather one codec embedding per verify position, each from its own RVQ table. </p>
 <p>output[b][i] = tables[tableIndices[b][i]][codeIds[b][i * … ]] for i in [0, rows). Collapses the per-position embeddingLookup + copy chain the CodePredictor verify window would otherwise issue, in the same spirit as invokeResidualConnection.</p>
 <p>tableIndices is a per-row selector rather than a base+offset pair so a tree-shaped verify window can pass its node depths unchanged.</p>
@@ -1300,9 +1375,40 @@
 <li><p><strong>rows</strong> – Verify positions per batch </p></li>
 <li><p><strong>codeStride</strong> – Column stride of codeIds </p></li>
 <li><p><strong>hiddenDim</strong> – Embedding width </p></li>
-<li><p><strong>output</strong> – Output [batch, rows, hiddenDim] (FP16), or the scatter target when outputRowIndices is supplied </p></li>
+<li><p><strong>output</strong> – Output [batch, rows, hiddenDim] (FP16) </p></li>
 <li><p><strong>stream</strong> – CUDA stream </p></li>
-<li><p><strong>outputRowIndices</strong> – Optional per-row destination selector [batch, rows] (INT32, device). nullptr packs the rows contiguously; a negative entry drops its row, which lets one launch cover a ragged per-batch row count. </p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm6kernel31invokeCodePredictorStepPrologueEPK7int32_t7int32_tPK4half7int32_t7int32_t7int32_t7int32_tPKf7int32_tRK24CodePredictorStepOutputs12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm6kernel31invokeCodePredictorStepPrologueEPK7int32_t7int32_tPK4half7int32_t7int32_t7int32_t7int32_tPKf7int32_tRK24CodePredictorStepOutputs12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm6kernel31invokeCodePredictorStepPrologueEPK7int32_t7int32_tPK4half7int32_t7int32_t7int32_t7int32_tPKf7int32_tRK24CodePredictorStepOutputs12cudaStream_t"></span><span id="trt_edgellm::kernel::invokeCodePredictorStepPrologue__int32_tCP.int32_t.halfCP.int32_t.int32_t.int32_t.int32_t.floatCP.int32_t.CodePredictorStepOutputsCR.cudaStream_t"></span><span class="target" id="namespacetrt__edgellm_1_1kernel_1a7a0da1f202b6d184f891e1f83d5ba89d"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">invokeCodePredictorStepPrologue</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">codes</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchSize</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">half</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">codecTable</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">codebookSize</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">hiddenDim</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">position</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">lmHeadIndex</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">ropeTable</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">rotaryDim</span></span></em>,</dd>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputsE" title="trt_edgellm::kernel::CodePredictorStepOutputs"><span class="n"><span class="pre">CodePredictorStepOutputs</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">outputs</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm6kernel31invokeCodePredictorStepPrologueEPK7int32_t7int32_tPK4half7int32_t7int32_t7int32_t7int32_tPKf7int32_tRK24CodePredictorStepOutputs12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Write one autoregressive CodePredictor step’s inputs from the codes sampled so far, in one launch. </p>
+<p>Row b’s step embeds codes[b] through <code class="docutils literal notranslate"><span class="pre">codecTable</span></code>; a code outside the table embeds to zeros, as embeddingLookup gives. Every row sits at <code class="docutils literal notranslate"><span class="pre">position</span></code>, which is also its past length, so its RoPE row is row <code class="docutils literal notranslate"><span class="pre">position</span></code> of <code class="docutils literal notranslate"><span class="pre">ropeTable</span></code>, its attention spans position + 1 tokens, and the engine scores it through lm_head <code class="docutils literal notranslate"><span class="pre">lmHeadIndex</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>codes</strong> – Device [batch] codes the step consumes (INT32) </p></li>
+<li><p><strong>codecTable</strong> – Device [codebookSize, hiddenDim] codec embedding table (FP16) </p></li>
+<li><p><strong>ropeTable</strong> – Device RoPE cache, rotaryDim floats per position </p></li>
 </ul>
 </dd>
 </dl>
@@ -1499,6 +1605,17 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel14PrefillRowDesc4srcBE"><code class="docutils literal notranslate"><span class="pre">srcB</span></code></a></li>
 </ul>
 </li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputsE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::kernel::CodePredictorStepOutputs</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs6embedsE"><code class="docutils literal notranslate"><span class="pre">embeds</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs12codecHiddensE"><code class="docutils literal notranslate"><span class="pre">codecHiddens</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs17codecHiddenStrideE"><code class="docutils literal notranslate"><span class="pre">codecHiddenStride</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs9positionsE"><code class="docutils literal notranslate"><span class="pre">positions</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs11pastLengthsE"><code class="docutils literal notranslate"><span class="pre">pastLengths</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs16attentionLengthsE"><code class="docutils literal notranslate"><span class="pre">attentionLengths</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs8ropeRowsE"><code class="docutils literal notranslate"><span class="pre">ropeRows</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24CodePredictorStepOutputs9lmHeadIdxE"><code class="docutils literal notranslate"><span class="pre">lmHeadIdx</span></code></a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel15invokeTalkerMLPERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERN2rt6TensorERN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeTalkerMLP()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel17invokeLinearLayerERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeLinearLayer()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel12invokeGatherERKN2rt6TensorERKN2rt6TensorERN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeGather()</span></code></a></li>
@@ -1506,7 +1623,8 @@
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel23invokeAssistantPreambleERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorE7int32_t7int32_t7int32_t7int32_t7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeAssistantPreamble()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24invokePrefillRowAssembleEPK14PrefillRowDesc7int32_t7int32_tRN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokePrefillRowAssemble()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel23invokeGroupedHeadLinearEPK4halfRKN2rt6TensorEPK7int32_tPK7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeGroupedHeadLinear()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_tPK7int32_t"><code class="docutils literal notranslate"><span class="pre">invokeGatherCodecEmbedRows()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel26invokeGatherCodecEmbedRowsERKN2rt6TensorEPPCK4halfPK7int32_t7int32_t7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeGatherCodecEmbedRows()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel31invokeCodePredictorStepPrologueEPK7int32_t7int32_tPK4half7int32_t7int32_t7int32_t7int32_tPKf7int32_tRK24CodePredictorStepOutputs12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeCodePredictorStepPrologue()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24invokeSumCodecEmbeddingsEPK7int64_tPPCK4half7int32_t7int32_t7int32_tRN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeSumCodecEmbeddings()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel20invokeCastFp32ToFp16EPKfP4half7int64_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeCastFp32ToFp16()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm6kernel24invokeResidualConnectionERKN2rt6TensorERKN2rt6TensorERKN2rt6TensorE7int32_t7int32_tPK4halfRN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">invokeResidualConnection()</span></code></a></li>
@@ -1603,9 +1721,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

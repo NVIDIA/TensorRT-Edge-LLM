@@ -311,8 +311,7 @@ builder limits, warmup count, and runtime environment for both measurements.
 - TP2 is the initial supported topology.
 - Tensor-parallel speculative decoding is not supported.
 - Context reuse is not supported with TP greater than one.
-- Qwen3-Omni audio output and Thinker-Talker streaming are not supported with
-  TP greater than one.
+- Qwen3-Omni speech output is not supported with TP greater than one.
 - The supported cross-system topology is Dual DGX Spark. Other multi-host
   hardware requires separate validation.
 

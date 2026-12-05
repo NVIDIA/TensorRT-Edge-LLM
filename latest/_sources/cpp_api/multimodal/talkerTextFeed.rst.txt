@@ -1,0 +1,13 @@
+Talker Text Feed
+================
+
+.. doxygenclass:: trt_edgellm::rt::qwen3_omni::TalkerTextFeed
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenstruct:: trt_edgellm::rt::qwen3_omni::TalkerTextFeed::Config
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+

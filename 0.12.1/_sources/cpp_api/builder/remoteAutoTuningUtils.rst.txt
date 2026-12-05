@@ -1,0 +1,6 @@
+Remote Auto Tuning Utils
+========================
+
+.. doxygenfile:: builder/safety/remoteAutoTuningUtils.h
+   :project: TensorRT Edge-LLM
+

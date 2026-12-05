@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1143,13 +1162,22 @@ trtedge<span class="w"> </span><span class="nb">export</span><span class="w"> </
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">audio_build</span></code> writes the Code2Wav engine to <code class="docutils literal notranslate"><span class="pre">$ENG/code2wav</span></code>. Use <code class="docutils literal notranslate"><span class="pre">--engine-dir</span> <span class="pre">$ENG</span></code>; passing <code class="docutils literal notranslate"><span class="pre">$ENG/code2wav</span></code> would create an extra nested directory.</p>
 <blockquote>
-<div><p><strong>Note:</strong> Use <code class="docutils literal notranslate"><span class="pre">--max-batch-size</span> <span class="pre">1</span></code> for the current Qwen3-TTS runtime.</p>
+<div><p><strong>Note:</strong> To run several requests together with <code class="docutils literal notranslate"><span class="pre">multistage_inference</span> <span class="pre">--batch-size</span></code>,
+raise <code class="docutils literal notranslate"><span class="pre">--max-batch-size</span></code> on the Talker and CodePredictor builds; the smaller of
+the two caps a batch.</p>
 </div></blockquote>
 <p>Build time: &lt; 5 minutes</p>
 </section>
 <hr class="docutils" />
 <section id="part-3-run-inference">
 <h2>Part 3: Run Inference<a class="headerlink" href="#part-3-run-inference" title="Link to this heading">#</a></h2>
+<blockquote>
+<div><p><strong>Note:</strong> Speech output runs only through <code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code>. The
+<code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code> binary is removed, and <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> does not output
+speech.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> runs the engines from Part 2 as one stage graph and
+reads the request file that this section describes.</p>
 <section id="input-file-format">
 <h3>Input File Format<a class="headerlink" href="#input-file-format" title="Link to this heading">#</a></h3>
 <p>Each request specifies a <code class="docutils literal notranslate"><span class="pre">messages</span></code> array and an optional per-request <code class="docutils literal notranslate"><span class="pre">speaker</span></code>. If omitted, the top-level <code class="docutils literal notranslate"><span class="pre">speaker</span></code> default is used.</p>
@@ -1277,7 +1305,7 @@ TensorRT engines</strong> — export emits them automatically for Base checkpoin
 └── speech_tokenizer_encoder.onnx  # 24kHz wav (static 40s bucket) -&gt; RVQ codes [T, 16]
 </pre></div>
 </div>
-<p>Build them alongside the other engines:</p>
+<p>Build them alongside the other engines, before you write the graph in <a class="reference internal" href="#run">Run</a>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>trtexec<span class="w"> </span>--onnx<span class="o">=</span><span class="nv">$ONNX</span>/clone_encoders/speaker_encoder.onnx<span class="w"> </span>--fp16<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--minShapes<span class="o">=</span>wav:1x24000<span class="w"> </span>--optShapes<span class="o">=</span>wav:1x240000<span class="w"> </span>--maxShapes<span class="o">=</span>wav:1x960000<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--saveEngine<span class="o">=</span><span class="nv">$ENG</span>/clone_encoders/speaker_encoder.engine
@@ -1285,8 +1313,9 @@ trtexec<span class="w"> </span>--onnx<span class="o">=</span><span class="nv">$O
 <span class="w">    </span>--saveEngine<span class="o">=</span><span class="nv">$ENG</span>/clone_encoders/speech_tokenizer_encoder.engine
 </pre></div>
 </div>
-<p>Pass <code class="docutils literal notranslate"><span class="pre">--clone-encoder-dir=$ENG/clone_encoders</span></code> to <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code> and reference audio
-directly in requests (<code class="docutils literal notranslate"><span class="pre">ref_audio</span></code> / <code class="docutils literal notranslate"><span class="pre">ref_text</span></code>, top-level default and/or per-request):</p>
+<p>The graph includes the clone encoders when it finds them in <code class="docutils literal notranslate"><span class="pre">$ENG/clone_encoders</span></code>. Pass
+reference audio directly in requests (<code class="docutils literal notranslate"><span class="pre">ref_audio</span></code> / <code class="docutils literal notranslate"><span class="pre">ref_text</span></code>, top-level default and/or
+per-request):</p>
 <div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
 <span class="w">    </span><span class="nt">"requests"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
 <span class="w">        </span><span class="p">{</span><span class="nt">"ref_audio"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/path/to/reference.wav"</span><span class="p">,</span>
@@ -1312,25 +1341,46 @@ the reference implementation’s hardcoded <code class="docutils literal notrans
 </section>
 <section id="run">
 <h3>Run<a class="headerlink" href="#run" title="Link to this heading">#</a></h3>
+<ol class="arabic">
+<li><p>On the device, write the graph file, <code class="docutils literal notranslate"><span class="pre">multistage_config.json</span></code>, into <code class="docutils literal notranslate"><span class="pre">$ENG</span></code>.
+This step builds nothing and reads the checkpoint’s configuration files, not
+its weights; <code class="docutils literal notranslate"><span class="pre">--model-dir</span></code> takes a local copy of the checkpoint that you
+exported in Part 1.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>/path/to/TensorRT-Edge-LLM
 <span class="nb">export</span><span class="w"> </span><span class="nv">WORKSPACE_DIR</span><span class="o">=</span><span class="nv">$HOME</span>/tensorrt-edgellm-workspace
 <span class="nb">export</span><span class="w"> </span><span class="nv">MODEL_ROOT</span><span class="o">=</span><span class="nv">$WORKSPACE_DIR</span>/Qwen3-TTS-12Hz-1.7B-CustomVoice
 <span class="nb">export</span><span class="w"> </span><span class="nv">ENG</span><span class="o">=</span><span class="nv">$MODEL_ROOT</span>/engines
 
-./build/bin/qwen3_tts_inference<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--talker-engine-dir<span class="w">   </span><span class="nv">$ENG</span>/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--code2wav-engine-dir<span class="w"> </span><span class="nv">$ENG</span>/code2wav<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--tokenizer-dir<span class="w">      </span><span class="nv">$ENG</span>/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--input-file<span class="w">         </span>input.json<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--output-file<span class="w">        </span>output.json<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--output-audio-dir<span class="w">    </span>./audio_output
+trtedge<span class="w"> </span>build<span class="w"> </span>--graph-only<span class="w"> </span>--model-dir<span class="w"> </span>/path/to/checkpoint<span class="w"> </span>--engine-dir<span class="w"> </span><span class="nv">$ENG</span>
 </pre></div>
 </div>
-<p>Generated <code class="docutils literal notranslate"><span class="pre">.wav</span></code> files are named <code class="docutils literal notranslate"><span class="pre">audio_req{N}.wav</span></code> (one per request). The output JSON records per-request metadata: audio file path, sample count, duration, and RVQ code file path.</p>
+<p>Add <code class="docutils literal notranslate"><span class="pre">--streaming</span></code> to this command for a graph that streams speech; see
+<a class="reference internal" href="#vocoder-windows-and-streaming">Vocoder Windows and Streaming</a>.</p>
+</li>
+<li><p>Run the request file:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/bin/multistage_inference<span class="w"> </span>--config<span class="w"> </span><span class="nv">$ENG</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--input-file<span class="w"> </span>input.json<span class="w"> </span>--output-file<span class="w"> </span>output.json<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--output-audio-dir<span class="w"> </span>./audio_output
+</pre></div>
+</div>
+</li>
+</ol>
+<p>The speech for request <code class="docutils literal notranslate"><span class="pre">&lt;i&gt;</span></code>, counting from 0, is written to
+<code class="docutils literal notranslate"><span class="pre">./audio_output/audio_req&lt;i&gt;.wav</span></code>, and its RVQ codes to
+<code class="docutils literal notranslate"><span class="pre">./audio_output/rvq_req&lt;i&gt;.safetensors</span></code>. <code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> loads the
+tokenizer from beside the Talker engine and the clone encoders from the
+directory that the graph names. To speak one line without a request file, pass
+<code class="docutils literal notranslate"><span class="pre">--prompt</span> <span class="pre">&quot;Hello&quot;</span> <span class="pre">--voice</span> <span class="pre">ryan</span> <span class="pre">--out-audio</span> <span class="pre">hello.wav</span></code> instead of the
+request-file flags. For batching and the graph file, see
+<a class="reference internal" href="../../developer_guide/software-design/multi-stage-graph.html"><span class="std std-doc">Multi-Stage Graph</span></a>.</p>
 </section>
 <section id="output-json-example">
 <h3>Output JSON Example<a class="headerlink" href="#output-json-example" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">output.json</span></code> records each request’s audio file, sample count, duration, and
+RVQ code file. Each response also reports host wall-clock timings and
+per-stage details in <code class="docutils literal notranslate"><span class="pre">stages</span></code>, which this example omits:</p>
 <div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
+<span class="w">  </span><span class="nt">"input_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"input.json"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"responses"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
 <span class="w">    </span><span class="p">{</span>
 <span class="w">      </span><span class="nt">"request_idx"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
@@ -1339,107 +1389,36 @@ the reference implementation’s hardcoded <code class="docutils literal notrans
 <span class="w">      </span><span class="nt">"audio_samples"</span><span class="p">:</span><span class="w"> </span><span class="mi">120960</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"audio_sample_rate"</span><span class="p">:</span><span class="w"> </span><span class="mi">24000</span><span class="p">,</span>
 <span class="w">      </span><span class="nt">"audio_duration_ms"</span><span class="p">:</span><span class="w"> </span><span class="mi">5040</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"rvq_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"./audio_output/rvq_req0.safetensors"</span>
+<span class="w">      </span><span class="nt">"rvq_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"./audio_output/rvq_req0.safetensors"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span>
 <span class="w">    </span><span class="p">}</span>
 <span class="w">  </span><span class="p">]</span>
 <span class="p">}</span>
 </pre></div>
 </div>
 </section>
-<section id="streaming-mode-audio-output">
-<h3>Streaming Mode (audio output)<a class="headerlink" href="#streaming-mode-audio-output" title="Link to this heading">#</a></h3>
-<p>Pass <code class="docutils literal notranslate"><span class="pre">--streaming</span> <span class="pre">--chunk-frames=&lt;N&gt;</span></code> to vocode RVQ codes inline as the Talker generates
-them, rather than waiting for the full sequence. Each request receives its own
-<code class="docutils literal notranslate"><span class="pre">onChunkReady</span></code> callback inside the runtime (<code class="docutils literal notranslate"><span class="pre">bs</span> <span class="pre">&gt;=</span> <span class="pre">1</span></code> supported, per-batch independent);
-the CLI synchronously vocodes each chunk via Code2Wav and appends the PCM to a
-per-request WAV buffer.</p>
-<p>Streaming behavior:</p>
+<section id="vocoder-windows-and-streaming">
+<h3>Vocoder Windows and Streaming<a class="headerlink" href="#vocoder-windows-and-streaming" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> vocodes RVQ codes in windows while the Talker runs. Each
+window holds <code class="docutils literal notranslate"><span class="pre">--chunk-frames</span></code> codec frames, 25 by default, and is vocoded
+together with the preceding left-context frames that the Code2Wav configuration
+names, which keeps window seams clean.</p>
 <ul class="simple">
-<li><p><strong>RVQ codes are bit-exact</strong> vs the non-streaming path for every chunk size — streaming
-is purely an emission-layer change; WER is unchanged.</p></li>
-<li><p><strong>Waveforms may differ slightly at chunk boundaries</strong>: each chunk is vocoded
-independently and Code2Wav resets its context per call, so a small amount of boundary
-context is lost. Acceptable for streaming playback; use non-streaming for offline
-comparison against reference audio.</p></li>
-<li><p>Time-to-first-codec-token is invariant to <code class="docutils literal notranslate"><span class="pre">chunkFrames</span></code>; time-to-first-playable-audio
-grows with it (one chunk must accumulate before the first Code2Wav call, ≈ <code class="docutils literal notranslate"><span class="pre">N</span> <span class="pre">/</span> <span class="pre">12.5</span></code> s
-of audio content plus vocode time).</p></li>
-</ul>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/bin/qwen3_tts_inference<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--talker-engine-dir<span class="w">   </span><span class="nv">$ENG</span>/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--code2wav-engine-dir<span class="w"> </span><span class="nv">$ENG</span>/code2wav<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--tokenizer-dir<span class="w">      </span><span class="nv">$ENG</span>/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--input-file<span class="w">         </span>input.json<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--output-audio-dir<span class="w">    </span>out/<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--streaming<span class="w"> </span>--chunk-frames<span class="o">=</span><span class="m">25</span>
-</pre></div>
-</div>
-<p>Works with every checkpoint family and voice-control feature above (speaker / language /
-instruct / VoiceDesign / clone). Text input is consumed whole per request; streaming
-<em>text</em> input (feeding a request’s text incrementally) is not supported yet.</p>
-<blockquote>
-<div><p><strong>Not the same as Qwen3-Omni streaming.</strong> Both paths share the Talker/CodePredictor
-engine framework and chunk accumulator, but they
-expose different streaming concepts with different configuration surfaces:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<thead>
-<tr class="row-odd"><th class="head"><p></p></th>
-<th class="head"><p>Qwen3-TTS (<code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code>)</p></th>
-<th class="head"><p>Qwen3-Omni (<code class="docutils literal notranslate"><span class="pre">llm_inference</span></code>)</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>What streams</p></td>
-<td><p>audio output only (chunked vocoding of a fixed text)</p></td>
-<td><p>the full Thinker→Talker pipeline (speech synthesis starts while the Thinker is still generating text)</p></td>
-</tr>
-<tr class="row-odd"><td><p>Enabled via</p></td>
-<td><p>CLI: <code class="docutils literal notranslate"><span class="pre">--streaming</span> <span class="pre">--chunk-frames=&lt;N&gt;</span></code></p></td>
-<td><p>input JSON: <code class="docutils literal notranslate"><span class="pre">&quot;streaming&quot;:</span> <span class="pre">{&quot;enable&quot;:</span> <span class="pre">true,</span> <span class="pre">&quot;codec_chunk_frames&quot;:</span> <span class="pre">&lt;N&gt;,</span> <span class="pre">&quot;talker_prefill_threshold&quot;:</span> <span class="pre">&lt;M&gt;}</span></code></p></td>
-</tr>
-<tr class="row-even"><td><p>Chunk knob</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">--chunk-frames</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">codec_chunk_frames</span></code></p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Unifying the two surfaces (same JSON block / flag names) is tracked as a follow-up.</p>
-</div></blockquote>
-</section>
-<section id="run-with-multistage-inference">
-<span id="run-with-multistage_inference"></span><h3>Run with <code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code><a class="headerlink" href="#run-with-multistage-inference" title="Link to this heading">#</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> runs the engines from Part 2 as one stage graph. It
-reads the <a class="reference internal" href="#input-file-format">input file format</a>, including <code class="docutils literal notranslate"><span class="pre">speaker</span></code>,
-<code class="docutils literal notranslate"><span class="pre">language</span></code>, <code class="docutils literal notranslate"><span class="pre">instruct</span></code>, <code class="docutils literal notranslate"><span class="pre">ref_audio</span></code>, and <code class="docutils literal notranslate"><span class="pre">ref_text</span></code>. It loads the tokenizer
-from beside the Talker engine and the clone encoders from the directory that
-the graph names, so it needs no <code class="docutils literal notranslate"><span class="pre">--tokenizer-dir</span></code> or <code class="docutils literal notranslate"><span class="pre">--clone-encoder-dir</span></code>.</p>
-<ol class="arabic">
-<li><p>On the device, write the graph file, <code class="docutils literal notranslate"><span class="pre">multistage_config.json</span></code>, into <code class="docutils literal notranslate"><span class="pre">$ENG</span></code>.
-This step builds nothing and reads the checkpoint’s configuration files, not
-its weights; <code class="docutils literal notranslate"><span class="pre">--model-dir</span></code> takes a local copy of the checkpoint that you
-exported in Part 1.</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>trtedge<span class="w"> </span>build<span class="w"> </span>--graph-only<span class="w"> </span>--model-dir<span class="w"> </span>/path/to/checkpoint<span class="w"> </span>--engine-dir<span class="w"> </span><span class="nv">$ENG</span>
-</pre></div>
-</div>
-</li>
-<li><p>Run the request file. The speech for request <code class="docutils literal notranslate"><span class="pre">&lt;i&gt;</span></code>, counting from 0, is
-written to <code class="docutils literal notranslate"><span class="pre">./audio_output/audio_req&lt;i&gt;.wav</span></code>, and its RVQ codes to
-<code class="docutils literal notranslate"><span class="pre">./audio_output/rvq_req&lt;i&gt;.safetensors</span></code>.</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/bin/multistage_inference<span class="w"> </span>--config<span class="w"> </span><span class="nv">$ENG</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--input-file<span class="w"> </span>input.json<span class="w"> </span>--output-file<span class="w"> </span>output.json<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--output-audio-dir<span class="w"> </span>./audio_output
-</pre></div>
-</div>
-</li>
-</ol>
-<p>To speak one line without a request file, pass
-<code class="docutils literal notranslate"><span class="pre">--prompt</span> <span class="pre">&quot;Hello&quot;</span> <span class="pre">--voice</span> <span class="pre">ryan</span> <span class="pre">--out-audio</span> <span class="pre">hello.wav</span></code> instead of the
-request-file flags. Audio is vocoded in windows while the Talker runs; add
+<li><p>The RVQ codes do not depend on the window size; only the vocoding changes.</p></li>
+<li><p>Waveforms can differ slightly from a one-pass vocode at window seams. Add
 <code class="docutils literal notranslate"><span class="pre">--whole-utterance</span></code> to vocode each utterance in one pass when it fits the
-Code2Wav engine, as <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code> does without <code class="docutils literal notranslate"><span class="pre">--streaming</span></code>. For
-batching and other differences from <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code>, see
-<a class="reference internal" href="../../developer_guide/software-design/multi-stage-graph.html"><span class="std std-doc">Multi-Stage Graph</span></a>.</p>
+Code2Wav engine, such as for offline comparison against reference audio.</p></li>
+<li><p>Time to first playable audio grows with the window: a window must accumulate
+before its first Code2Wav call, about <code class="docutils literal notranslate"><span class="pre">N</span> <span class="pre">/</span> <span class="pre">12.5</span></code> s of audio for <code class="docutils literal notranslate"><span class="pre">N</span></code> frames,
+plus vocode time.</p></li>
+</ul>
+<p>A graph written with <code class="docutils literal notranslate"><span class="pre">--streaming</span></code> vocodes a shorter first window, with Code2Wav
+on the talker’s lane, where the first audio arrives soonest; see
+<a class="reference internal" href="../../developer_guide/software-design/multi-stage-graph.html#stream-speech"><span class="std std-ref">Stream speech</span></a>.
+Windows and streaming work with every checkpoint family and voice-control
+feature above (speaker, language, instruct, VoiceDesign, clone). Text input is
+consumed whole per request; streaming text input is not supported.</p>
 </section>
 </section>
 <section id="codepredictor-speculative-decoding">
@@ -1448,10 +1427,7 @@ batching and other differences from <code class="docutils literal notranslate"><
 retraining, reusing the <code class="docutils literal notranslate"><span class="pre">lm_head</span></code> the checkpoint already carries for each RVQ depth. It is off by
 default; add <code class="docutils literal notranslate"><span class="pre">--cp-spec-verify-size</span> <span class="pre">N</span></code> (one committed RVQ depth plus <code class="docutils literal notranslate"><span class="pre">N-1</span></code> drafted depths, valid
 range 2-8) to the command above:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/bin/qwen3_tts_inference<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--talker-engine-dir<span class="w"> </span><span class="nv">$ENG</span>/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--code2wav-engine-dir<span class="w"> </span><span class="nv">$ENG</span>/code2wav<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--tokenizer-dir<span class="w"> </span><span class="nv">$ENG</span>/talker<span class="w"> </span><span class="se">\</span>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/bin/multistage_inference<span class="w"> </span>--config<span class="w"> </span><span class="nv">$ENG</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--input-file<span class="w"> </span><span class="nv">$WORKSPACE_DIR</span>/input.json<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--output-file<span class="w"> </span><span class="nv">$WORKSPACE_DIR</span>/output.json<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--output-audio-dir<span class="w"> </span><span class="nv">$WORKSPACE_DIR</span>/audio<span class="w"> </span><span class="se">\</span>
@@ -1529,8 +1505,7 @@ design, the acceptance behaviour, and the limitations.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#sub-talker-sampling">Sub-talker Sampling</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#run">Run</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#output-json-example">Output JSON Example</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#streaming-mode-audio-output">Streaming Mode (audio output)</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#run-with-multistage-inference">Run with <code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#vocoder-windows-and-streaming">Vocoder Windows and Streaming</a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#codepredictor-speculative-decoding">CodePredictor speculative decoding</a></li>
@@ -1625,9 +1600,9 @@ design, the acceptance behaviour, and the limitations.</p>
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

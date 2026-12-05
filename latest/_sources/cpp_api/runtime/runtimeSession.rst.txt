@@ -26,6 +26,11 @@ Runtime Session
    :members:
    :undoc-members:
 
+.. doxygenstruct:: trt_edgellm::rt::HiddenCaptureTarget
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
 .. doxygenstruct:: trt_edgellm::rt::StepResult
    :project: TensorRT Edge-LLM
    :members:

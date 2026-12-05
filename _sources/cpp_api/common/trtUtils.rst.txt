@@ -6,11 +6,6 @@ TRT Utils
    :members:
    :undoc-members:
 
-.. doxygenstruct:: trt_edgellm::DlDeleter
-   :project: TensorRT Edge-LLM
-   :members:
-   :undoc-members:
-
 .. doxygenfunction:: trt_edgellm::loadEdgellmPluginLib
    :project: TensorRT Edge-LLM
 

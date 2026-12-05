@@ -1,0 +1,30 @@
+Penalty Kernels
+===============
+
+.. doxygenstruct:: trt_edgellm::PenaltyParams
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenstruct:: trt_edgellm::PenaltyTableView
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenstruct:: trt_edgellm::PenaltyPathView
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenfunction:: trt_edgellm::operator==
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::operator!=
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::penaltyIsActive
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::applyPenalties
+   :project: TensorRT Edge-LLM
+

@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3 current active"><a aria-current="page" class="current reference internal" href="#">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1017,6 +1036,133 @@
                   
   <section id="llm-engine-config">
 <h1>LLM Engine Config<a class="headerlink" href="#llm-engine-config" title="Link to this heading">#</a></h1>
+<dl class="cpp class">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt9ModelViewE">
+<span id="_CPPv3N11trt_edgellm2rt9ModelViewE"></span><span id="_CPPv2N11trt_edgellm2rt9ModelViewE"></span><span id="trt_edgellm::rt::ModelView"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">ModelView</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt9ModelViewE" title="Link to this definition">#</a><br /></dt>
+<dd><p>The model queries the startup validators make. A model without optimization profiles reports none, and the profile checks then check nothing. </p>
+<p>Subclassed by <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1ExecutorModelView"><span class="std std-ref">trt_edgellm::rt::ExecutorModelView</span></a></p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt9ModelViewD0Ev">
+<span id="_CPPv3N11trt_edgellm2rt9ModelViewD0Ev"></span><span id="_CPPv2N11trt_edgellm2rt9ModelViewD0Ev"></span><span id="trt_edgellm::rt::ModelView::~ModelView"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1a47a40522eef82ee936c7f5655101f000"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">~ModelView</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">default</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt9ModelViewD0Ev" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView15getNumIOTensorsEv">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView15getNumIOTensorsEv"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView15getNumIOTensorsEv"></span><span id="trt_edgellm::rt::ModelView::getNumIOTensorsC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1af00dddc69546686600d8e191d6b1c498"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">getNumIOTensors</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView15getNumIOTensorsEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView15getIOTensorNameE7int32_t">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView15getIOTensorNameE7int32_t"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView15getIOTensorNameE7int32_t"></span><span id="trt_edgellm::rt::ModelView::getIOTensorName__int32_tC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1aa38269815cf76e9fc73905e708616783"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">getIOTensorName</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">index</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView15getIOTensorNameE7int32_t" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView11hasIOTensorEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView11hasIOTensorEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView11hasIOTensorEPKc"></span><span id="trt_edgellm::rt::ModelView::hasIOTensor__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1abe7806bcd4915a5310833c9ecd6cf5d4"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">hasIOTensor</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView11hasIOTensorEPKc" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView7isInputEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView7isInputEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView7isInputEPKc"></span><span id="trt_edgellm::rt::ModelView::isInput__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1a372722d57c45af41d885154a4f50e3de"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isInput</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView7isInputEPKc" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView18getBindingDataTypeEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView18getBindingDataTypeEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView18getBindingDataTypeEPKc"></span><span id="trt_edgellm::rt::ModelView::getBindingDataType__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1a73c98c7cdbfb69fc4dfc9cc60eb7ae83"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">DataType</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">getBindingDataType</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView18getBindingDataTypeEPKc" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView13declaredShapeEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView13declaredShapeEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView13declaredShapeEPKc"></span><span id="trt_edgellm::rt::ModelView::declaredShape__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1a2c1b40b22a406b633a288901b21a6a1e"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">optional</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6CoordsE" title="trt_edgellm::rt::Coords"><span class="n"><span class="pre">Coords</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">declaredShape</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView13declaredShapeEPKc" title="Link to this definition">#</a><br /></dt>
+<dd><p>Also answers for outputs, whose static dimensions no profile records. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView11hasProfilesEv">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView11hasProfilesEv"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView11hasProfilesEv"></span><span id="trt_edgellm::rt::ModelView::hasProfilesC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1abc5f648213c0f3eeb42382e5dace81af"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">hasProfiles</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView11hasProfilesEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView11numProfilesEv">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView11numProfilesEv"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView11numProfilesEv"></span><span id="trt_edgellm::rt::ModelView::numProfilesC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1a83cc734ae8c24fbf640a1ba86e45ca0a"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numProfiles</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView11numProfilesEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9ModelView12profileShapeEPKc7int32_t13ProfileCorner">
+<span id="_CPPv3NK11trt_edgellm2rt9ModelView12profileShapeEPKc7int32_t13ProfileCorner"></span><span id="_CPPv2NK11trt_edgellm2rt9ModelView12profileShapeEPKc7int32_t13ProfileCorner"></span><span id="trt_edgellm::rt::ModelView::profileShape__cCP.int32_t.ProfileCornerC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ModelView_1ac7ea7069f5a4f9264cec8b49c42b4a05"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6CoordsE" title="trt_edgellm::rt::Coords"><span class="n"><span class="pre">Coords</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">profileShape</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">profileIndex</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">ProfileCorner</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">corner</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9ModelView12profileShapeEPKc7int32_t13ProfileCorner" title="Link to this definition">#</a><br /></dt>
+<dd><p>Called only for a profile index below numProfiles(). </p>
+</dd></dl>
+
+</div>
+</dd></dl>
+
+<dl class="cpp class">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt17ExecutorModelViewE">
+<span id="_CPPv3N11trt_edgellm2rt17ExecutorModelViewE"></span><span id="_CPPv2N11trt_edgellm2rt17ExecutorModelViewE"></span><span id="trt_edgellm::rt::ExecutorModelView"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">ExecutorModelView</span></span></span><span class="w"> </span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="k"><span class="pre">public</span></span><span class="w"> </span><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt9ModelViewE" title="trt_edgellm::rt::ModelView"><span class="n"><span class="pre">ModelView</span></span></a><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt17ExecutorModelViewE" title="Link to this definition">#</a><br /></dt>
+<dd><p><a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1ModelView"><span class="std std-ref">ModelView</span></a> over the <a class="reference internal" href="engineExecutor.html#classtrt__edgellm_1_1rt_1_1EngineExecutor"><span class="std std-ref">EngineExecutor</span></a> interface, which reports no optimization profiles. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt17ExecutorModelView17ExecutorModelViewERK14EngineExecutor">
+<span id="_CPPv3N11trt_edgellm2rt17ExecutorModelView17ExecutorModelViewERK14EngineExecutor"></span><span id="_CPPv2N11trt_edgellm2rt17ExecutorModelView17ExecutorModelViewERK14EngineExecutor"></span><span id="trt_edgellm::rt::ExecutorModelView::ExecutorModelView__EngineExecutorCR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1a82c117e8232b2d8ac2d94b0502dfeca3"></span><span class="k"><span class="pre">explicit</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">ExecutorModelView</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="engineExecutor.html#_CPPv4N11trt_edgellm2rt14EngineExecutorE" title="trt_edgellm::rt::EngineExecutor"><span class="n"><span class="pre">EngineExecutor</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">executor</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt17ExecutorModelView17ExecutorModelViewERK14EngineExecutor" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt17ExecutorModelView15getNumIOTensorsEv">
+<span id="_CPPv3NK11trt_edgellm2rt17ExecutorModelView15getNumIOTensorsEv"></span><span id="_CPPv2NK11trt_edgellm2rt17ExecutorModelView15getNumIOTensorsEv"></span><span id="trt_edgellm::rt::ExecutorModelView::getNumIOTensorsC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1a76ee2c5b0d2087eb4a631baab50dba7b"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">getNumIOTensors</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView15getNumIOTensorsEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt17ExecutorModelView15getIOTensorNameE7int32_t">
+<span id="_CPPv3NK11trt_edgellm2rt17ExecutorModelView15getIOTensorNameE7int32_t"></span><span id="_CPPv2NK11trt_edgellm2rt17ExecutorModelView15getIOTensorNameE7int32_t"></span><span id="trt_edgellm::rt::ExecutorModelView::getIOTensorName__int32_tC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1a64102a255f42ce06bc9116983f148bd9"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">getIOTensorName</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">index</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView15getIOTensorNameE7int32_t" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt17ExecutorModelView11hasIOTensorEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt17ExecutorModelView11hasIOTensorEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt17ExecutorModelView11hasIOTensorEPKc"></span><span id="trt_edgellm::rt::ExecutorModelView::hasIOTensor__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1af29fef9373ee5588251138b5666176a4"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">hasIOTensor</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView11hasIOTensorEPKc" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt17ExecutorModelView7isInputEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt17ExecutorModelView7isInputEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt17ExecutorModelView7isInputEPKc"></span><span id="trt_edgellm::rt::ExecutorModelView::isInput__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1a69bf0916db17ab8552ebfc181f75e822"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isInput</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView7isInputEPKc" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt17ExecutorModelView18getBindingDataTypeEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt17ExecutorModelView18getBindingDataTypeEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt17ExecutorModelView18getBindingDataTypeEPKc"></span><span id="trt_edgellm::rt::ExecutorModelView::getBindingDataType__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1abdc7b0e2da9e303caf972c0457e4e93b"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">DataType</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">getBindingDataType</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView18getBindingDataTypeEPKc" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt17ExecutorModelView13declaredShapeEPKc">
+<span id="_CPPv3NK11trt_edgellm2rt17ExecutorModelView13declaredShapeEPKc"></span><span id="_CPPv2NK11trt_edgellm2rt17ExecutorModelView13declaredShapeEPKc"></span><span id="trt_edgellm::rt::ExecutorModelView::declaredShape__cCPC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1ExecutorModelView_1aa988efa70084fc9f1dfac39fd277ec48"></span><span class="k"><span class="pre">virtual</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">optional</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6CoordsE" title="trt_edgellm::rt::Coords"><span class="n"><span class="pre">Coords</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">declaredShape</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">name</span></span></em></dd>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">override</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView13declaredShapeEPKc" title="Link to this definition">#</a><br /></dt>
+<dd><p>Also answers for outputs, whose static dimensions no profile records. </p>
+</dd></dl>
+
+</div>
+</dd></dl>
+
 <dl class="cpp struct">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt23Gemma4MTPKVSharingEntryE">
 <span id="_CPPv3N11trt_edgellm2rt23Gemma4MTPKVSharingEntryE"></span><span id="_CPPv2N11trt_edgellm2rt23Gemma4MTPKVSharingEntryE"></span><span id="trt_edgellm::rt::Gemma4MTPKVSharingEntry"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1Gemma4MTPKVSharingEntry"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">Gemma4MTPKVSharingEntry</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt23Gemma4MTPKVSharingEntryE" title="Link to this definition">#</a><br /></dt>
@@ -1121,12 +1267,12 @@
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9LayerSpec11isRecurrentEv">
 <span id="_CPPv3NK11trt_edgellm2rt9LayerSpec11isRecurrentEv"></span><span id="_CPPv2NK11trt_edgellm2rt9LayerSpec11isRecurrentEv"></span><span id="trt_edgellm::rt::LayerSpec::isRecurrentC"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LayerSpec_1af42a38245019cd7945dd6a46c14601ab"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isRecurrent</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9LayerSpec11isRecurrentEv" title="Link to this definition">#</a><br /></dt>
-<dd><p>Carries mixer state, i.e. a state other than <code class="docutils literal notranslate"><span class="pre">kNgramConv</span></code>. </p>
+<dd><p>Carries GDN or Mamba2 mixer state, independently of convolution history. </p>
 </dd></dl>
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind">
-<span id="_CPPv3NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind"></span><span id="_CPPv2NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind"></span><span id="trt_edgellm::rt::LayerSpec::findState__StateKindC"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LayerSpec_1a2f6998c4ae91a4fedea26c875cc825ec"></span><a class="reference internal" href="recurrentStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">findState</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">StateKind</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">kind</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind" title="Link to this definition">#</a><br /></dt>
+<span id="_CPPv3NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind"></span><span id="_CPPv2NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind"></span><span id="trt_edgellm::rt::LayerSpec::findState__StateKindC"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LayerSpec_1a2f6998c4ae91a4fedea26c875cc825ec"></span><a class="reference internal" href="fixedSizeStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="sig-name descname"><span class="n"><span class="pre">findState</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">StateKind</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">kind</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt9LayerSpec9findStateE9StateKind" title="Link to this definition">#</a><br /></dt>
 <dd><p>The state of the given lineage, or nullptr when this layer declares none. </p>
 </dd></dl>
 
@@ -1152,8 +1298,8 @@
 
 <dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt9LayerSpec6statesE">
-<span id="_CPPv3N11trt_edgellm2rt9LayerSpec6statesE"></span><span id="_CPPv2N11trt_edgellm2rt9LayerSpec6statesE"></span><span id="trt_edgellm::rt::LayerSpec::states__std::vector:StateSpec:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LayerSpec_1adf128299cc2321dae395b481940e2d69"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="recurrentStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">states</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt9LayerSpec6statesE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Per-slot states this layer carries, at most one per kind. Each <code class="docutils literal notranslate"><span class="pre">shape</span></code> is one slot’s row: the pool prepends its own slot count (see <code class="docutils literal notranslate"><a class="reference internal" href="recurrentStateManager.html#classtrt__edgellm_1_1rt_1_1RecurrentStateManager"><span class="std std-ref"><span class="pre">RecurrentStateManager</span></span></a></code>). </p>
+<span id="_CPPv3N11trt_edgellm2rt9LayerSpec6statesE"></span><span id="_CPPv2N11trt_edgellm2rt9LayerSpec6statesE"></span><span id="trt_edgellm::rt::LayerSpec::states__std::vector:StateSpec:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LayerSpec_1adf128299cc2321dae395b481940e2d69"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="fixedSizeStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">states</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt9LayerSpec6statesE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Per-slot states this layer carries, at most one per kind. Each <code class="docutils literal notranslate"><span class="pre">shape</span></code> is one slot’s row: the pool prepends its own slot count (see <code class="docutils literal notranslate"><a class="reference internal" href="fixedSizeStateManager.html#classtrt__edgellm_1_1rt_1_1FixedSizeStateManager"><span class="std std-ref"><span class="pre">FixedSizeStateManager</span></span></a></code>). </p>
 </dd></dl>
 
 </div>
@@ -1789,6 +1935,18 @@
 </dd></dl>
 
 <dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig17numConvOnlyLayersE">
+<span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig17numConvOnlyLayersE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig17numConvOnlyLayersE"></span><span id="trt_edgellm::rt::LLMEngineConfig::numConvOnlyLayers__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1a0b32fc8406d38dd5537b0bc5f1fab5f0"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numConvOnlyLayers</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig17numConvOnlyLayersE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Standalone conv layers, excluding Mamba/GDN. </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig18convOnlyStateSpecsE">
+<span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig18convOnlyStateSpecsE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig18convOnlyStateSpecsE"></span><span id="trt_edgellm::rt::LLMEngineConfig::convOnlyStateSpecs__std::vector:StateSpec:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1a7c149ab2a76bf93632d8c1d62124eee2"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="fixedSizeStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">convOnlyStateSpecs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig18convOnlyStateSpecsE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Absolute-layer ordered standalone state. </p>
+</dd></dl>
+
+<dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig19numLinearAttnLayersE">
 <span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig19numLinearAttnLayersE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig19numLinearAttnLayersE"></span><span id="trt_edgellm::rt::LLMEngineConfig::numLinearAttnLayers__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1a76589beba04a94eb5b20d322fb28a494"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numLinearAttnLayers</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig19numLinearAttnLayersE" title="Link to this definition">#</a><br /></dt>
 <dd><p>Number of linear attention / recurrent layers. </p>
@@ -2043,27 +2201,21 @@
 </dd></dl>
 
 <dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig10layerTypesE">
-<span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig10layerTypesE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig10layerTypesE"></span><span id="trt_edgellm::rt::LLMEngineConfig::layerTypes__std::vector:HybridCacheManager::LayerType:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1aa7c1fd650631d351c888e8f9615bfd1d"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="hybridCacheManager.html#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE" title="trt_edgellm::rt::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="p"><span class="pre">::</span></span><a class="reference internal" href="hybridCacheManager.html#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerTypeE" title="trt_edgellm::rt::HybridCacheManager::LayerType"><span class="n"><span class="pre">LayerType</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">layerTypes</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig10layerTypesE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Absolute decoder-layer -&gt; attention|mamba. Populated either from the canonical <code class="docutils literal notranslate"><span class="pre">layer_types</span></code> field in config.json or by broadcasting scalar <code class="docutils literal notranslate"><span class="pre">numAttentionLayers</span></code>/<code class="docutils literal notranslate"><span class="pre">numLinearAttnLayers</span></code> for back-compat. Size equals the number of stateful decoder layers (mlp/moe excluded on the Python side). </p>
-</dd></dl>
-
-<dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig6layersE">
 <span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig6layersE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig6layersE"></span><span id="trt_edgellm::rt::LLMEngineConfig::layers__std::vector:LayerSpec:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1a1c625b515b3a82d648817a9ca6d59212"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt9LayerSpecE" title="trt_edgellm::rt::LayerSpec"><span class="n"><span class="pre">LayerSpec</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">layers</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig6layersE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Per-layer stateful components, dense over num_hidden_layers, absolutely indexed (<code class="docutils literal notranslate"><span class="pre">layers[i].absLayerIdx</span> <span class="pre">==</span> <span class="pre">i</span></code>). Restates the <code class="docutils literal notranslate"><span class="pre">layerTypes</span></code> / <code class="docutils literal notranslate"><span class="pre">kvLayerConfigs</span></code> / <code class="docutils literal notranslate"><span class="pre">kvSharingDonors</span></code> arrays and the global recurrent/n-gram geometry in one table, so a consumer can iterate a layer’s states without knowing which mixer produced them. Empty when derivation cannot recover absolute indices (e.g. a compact-indexed <code class="docutils literal notranslate"><span class="pre">layer_types</span></code> that drops mlp/moe layers). </p>
+<dd><p>Per-layer stateful components, dense and absolutely indexed. The single source of truth for per-layer KV and recurrent state geometry, from which the compact routing the hybrid cache manager indexes and the <code class="docutils literal notranslate"><span class="pre">kvLayerConfigs</span></code> / <code class="docutils literal notranslate"><span class="pre">kvSharingDonors</span></code> arrays are projected. </p>
 </dd></dl>
 
 <dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig14kvLayerConfigsE">
 <span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig14kvLayerConfigsE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig14kvLayerConfigsE"></span><span id="trt_edgellm::rt::LLMEngineConfig::kvLayerConfigs__std::vector:KVLayerConfig:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1ab0c3585c04752ddc9845e53a39795707"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="kvCacheManager.html#_CPPv4N11trt_edgellm2rt13KVLayerConfigE" title="trt_edgellm::rt::KVLayerConfig"><span class="n"><span class="pre">KVLayerConfig</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kvLayerConfigs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig14kvLayerConfigsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Per-attention-layer KV config. Size equals the attention count in <code class="docutils literal notranslate"><span class="pre">layerTypes</span></code>. Indexed by LOCAL attention-layer index (0..numAttn-1), NOT absolute decoder-layer index. </p>
+<dd><p>Per-attention-layer KV config. Size equals the attention-layer count. Indexed by LOCAL attention-layer index (0..numAttn-1), NOT absolute decoder-layer index. </p>
 </dd></dl>
 
 <dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15LLMEngineConfig15kvSharingDonorsE">
 <span id="_CPPv3N11trt_edgellm2rt15LLMEngineConfig15kvSharingDonorsE"></span><span id="_CPPv2N11trt_edgellm2rt15LLMEngineConfig15kvSharingDonorsE"></span><span id="trt_edgellm::rt::LLMEngineConfig::kvSharingDonors__std::vector:int32_t:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1LLMEngineConfig_1a2f8774084ec12fb8e7ccf002b6c38ee7"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">int32_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kvSharingDonors</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig15kvSharingDonorsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Per-attention-layer KV sharing donor index. Size equals the attention count in <code class="docutils literal notranslate"><span class="pre">layerTypes</span></code>. Value of -1 means the layer owns its own KV cache (normal). A value &gt;= 0 means this layer shares the KV cache from the donor attention layer at that LOCAL index (the donor’s cache is bound to this layer’s KV input). Used for Gemma4’s KV sharing where the last N layers reuse a donor’s cache. </p>
+<dd><p>Per-attention-layer KV sharing donor index. Size equals the attention-layer count. Value of -1 means the layer owns its own KV cache (normal). A value &gt;= 0 means this layer shares the KV cache from the donor attention layer at that LOCAL index (the donor’s cache is bound to this layer’s KV input). Used for Gemma4’s KV sharing where the last N layers reuse a donor’s cache. </p>
 </dd></dl>
 
 </div>
@@ -2148,7 +2300,7 @@
 
 <span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt22parseDraftEngineConfigERKNSt10filesystem4pathE" title="Link to this definition">#</a><br /></dt>
 <dd><p>Parse a SpecDecode draft engine’s <code class="docutils literal notranslate"><span class="pre">config.json</span></code> into an <code class="docutils literal notranslate"><a class="reference internal" href="#structtrt__edgellm_1_1rt_1_1LLMEngineConfig"><span class="std std-ref"><span class="pre">LLMEngineConfig</span></span></a></code>.</p>
-<p>The draft config carries a reduced field set (no <code class="docutils literal notranslate"><span class="pre">builder_config.spec_base</span></code>, its own <code class="docutils literal notranslate"><span class="pre">draft_vocab_size</span></code>). <code class="docutils literal notranslate"><span class="pre">max_spec_draft_tokens</span></code> is required and is parsed into <code class="docutils literal notranslate"><span class="pre">cfg.maxSpecDraftTokens</span></code>; <code class="docutils literal notranslate"><span class="pre">cfg.maxSpecVerifyTokens</span></code> stays at 0 on the draft side. <code class="docutils literal notranslate"><span class="pre">isSpecDecodeBase</span></code> is left false because this is the draft — not the base — engine. Cross-engine fields (<code class="docutils literal notranslate"><span class="pre">draftHiddenSize</span></code>, <code class="docutils literal notranslate"><span class="pre">baseOutputHiddenDim</span></code>) are not stored on <code class="docutils literal notranslate"><a class="reference internal" href="#structtrt__edgellm_1_1rt_1_1LLMEngineConfig"><span class="std std-ref"><span class="pre">LLMEngineConfig</span></span></a></code>; they are derived in <code class="docutils literal notranslate"><span class="pre">createDeploymentConfig</span></code> and live on <code class="docutils literal notranslate"><a class="reference internal" href="deploymentConfig.html#structtrt__edgellm_1_1rt_1_1DeploymentConfig_1aa441dee57d63205d380852f0c912d817"><span class="std std-ref"><span class="pre">DeploymentConfig::specConfig</span></span></a></code>.</p>
+<p>The draft config carries a reduced field set (no <code class="docutils literal notranslate"><span class="pre">builder_config.spec_base</span></code>, its own <code class="docutils literal notranslate"><span class="pre">draft_vocab_size</span></code>). <code class="docutils literal notranslate"><span class="pre">max_spec_draft_tokens</span></code> is required and is parsed into <code class="docutils literal notranslate"><span class="pre">cfg.maxSpecDraftTokens</span></code>. Independent drafts leave <code class="docutils literal notranslate"><span class="pre">cfg.maxSpecVerifyTokens</span></code> at 0; bounded shared-KV assistants preserve the target’s verification reservation. <code class="docutils literal notranslate"><span class="pre">isSpecDecodeBase</span></code> is left false because this is the draft — not the base — engine. Cross-engine fields (<code class="docutils literal notranslate"><span class="pre">draftHiddenSize</span></code>, <code class="docutils literal notranslate"><span class="pre">baseOutputHiddenDim</span></code>) are not stored on <code class="docutils literal notranslate"><a class="reference internal" href="#structtrt__edgellm_1_1rt_1_1LLMEngineConfig"><span class="std std-ref"><span class="pre">LLMEngineConfig</span></span></a></code>; they are derived in <code class="docutils literal notranslate"><span class="pre">createDeploymentConfig</span></code> and live on <code class="docutils literal notranslate"><a class="reference internal" href="deploymentConfig.html#structtrt__edgellm_1_1rt_1_1DeploymentConfig_1aa441dee57d63205d380852f0c912d817"><span class="std std-ref"><span class="pre">DeploymentConfig::specConfig</span></span></a></code>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>configPath</strong> – Path to the draft engine’s <code class="docutils literal notranslate"><span class="pre">config.json</span></code>. </p>
@@ -2175,31 +2327,41 @@
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt21validateAgainstEngineERK15LLMEngineConfigRK14EngineExecutorPKc">
-<span id="_CPPv3N11trt_edgellm2rt21validateAgainstEngineERK15LLMEngineConfigRK14EngineExecutorPKc"></span><span id="_CPPv2N11trt_edgellm2rt21validateAgainstEngineERK15LLMEngineConfigRK14EngineExecutorPKc"></span><span id="trt_edgellm::rt::validateAgainstEngine__LLMEngineConfigCR.EngineExecutorCR.cCP"></span><span class="target" id="llmEngineConfig_8cpp_1a3ee02ab1a00fa643f4bb70d951f5dab3"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">validateAgainstEngine</span></span></span><span class="sig-paren">(</span>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt20validateAgainstModelERK15LLMEngineConfigRK9ModelViewPKc">
+<span id="_CPPv3N11trt_edgellm2rt20validateAgainstModelERK15LLMEngineConfigRK9ModelViewPKc"></span><span id="_CPPv2N11trt_edgellm2rt20validateAgainstModelERK15LLMEngineConfigRK9ModelViewPKc"></span><span id="trt_edgellm::rt::validateAgainstModel__LLMEngineConfigCR.ModelViewCR.cCP"></span><span class="target" id="llmEngineConfig_8cpp_1a6765646adda1c30bbe5c714592970ac1"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-prename descclassname"><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span></span><span class="sig-name descname"><span class="n"><span class="pre">validateAgainstModel</span></span></span><span class="sig-paren">(</span>
 
 <dl>
 <dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfigE" title="trt_edgellm::rt::LLMEngineConfig"><span class="n"><span class="pre">LLMEngineConfig</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">config</span></span></em>,</dd>
-<dd><em class="sig-param"><a class="reference internal" href="engineExecutor.html#_CPPv4N11trt_edgellm2rt14EngineExecutorE" title="trt_edgellm::rt::EngineExecutor"><span class="n"><span class="pre">EngineExecutor</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">executor</span></span></em>,</dd>
+<dd><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt9ModelViewE" title="trt_edgellm::rt::ModelView"><span class="n"><span class="pre">ModelView</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">executor</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="kt"><span class="pre">char</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">*</span></span><span class="n sig-param"><span class="pre">engineLabel</span></span></em></dd>
 </dl>
 
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt21validateAgainstEngineERK15LLMEngineConfigRK14EngineExecutorPKc" title="Link to this definition">#</a><br /></dt>
-<dd><p>Cross-check an engine’s KV / recurrent / conv binding dtypes against their parsed-config counterparts. The parsed config is the source of truth; this raises a runtime_error with an actionable message on any mismatch.</p>
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt20validateAgainstModelERK15LLMEngineConfigRK9ModelViewPKc" title="Link to this definition">#</a><br /></dt>
+<dd><p>Cross-check a model’s bindings, data types and, when it has them, optimization profiles against the parsed config. The parsed config is the source of truth.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>config</strong> – Parsed <code class="docutils literal notranslate"><a class="reference internal" href="#structtrt__edgellm_1_1rt_1_1LLMEngineConfig"><span class="std std-ref"><span class="pre">LLMEngineConfig</span></span></a></code> (from <code class="docutils literal notranslate"><span class="pre">parseEngineConfig</span></code> or similar). </p></li>
-<li><p><strong>executor</strong> – Engine whose binding dtypes should match. </p></li>
+<li><p><strong>model</strong> – Model whose bindings and profiles must match the config. </p></li>
 <li><p><strong>engineLabel</strong> – Short label (“base” / “draft”) used in error messages. </p></li>
 </ul>
 </dd>
 <dt class="field-even">Throws<span class="colon">:</span></dt>
-<dd class="field-even"><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">runtime_error</span></span></span> – on any KV / recurrent / conv dtype mismatch. </p>
+<dd class="field-even"><p><span><span class="cpp-expr sig sig-inline cpp"><span class="n">std</span><span class="p">::</span><span class="n">runtime_error</span></span></span> – with an actionable message on any mismatch. </p>
 </dd>
 </dl>
 </dd></dl>
 
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>doxygenfunction: Unable to resolve function “trt_edgellm::rt::validateAgainstEngine” with arguments None in doxygen xml output for project “TensorRT Edge-LLM” from directory: ../cpp_docs/xml.
+Potential matches:
+</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="o">-</span> <span class="n">void</span> <span class="n">validateAgainstEngine</span><span class="p">(</span><span class="n">LLMEngineConfig</span> <span class="n">const</span> <span class="o">&amp;</span><span class="n">config</span><span class="p">,</span> <span class="n">EngineExecutor</span> <span class="n">const</span> <span class="o">&amp;</span><span class="n">executor</span><span class="p">,</span> <span class="n">char</span> <span class="n">const</span> <span class="o">*</span><span class="n">engineLabel</span><span class="p">)</span>
+<span class="o">-</span> <span class="n">void</span> <span class="n">validateAgainstEngine</span><span class="p">(</span><span class="n">LLMEngineConfig</span> <span class="n">const</span> <span class="o">&amp;</span><span class="n">config</span><span class="p">,</span> <span class="n">nvinfer1</span><span class="p">::</span><span class="n">ICudaEngine</span> <span class="n">const</span> <span class="o">&amp;</span><span class="n">engine</span><span class="p">,</span> <span class="n">char</span> <span class="n">const</span> <span class="o">*</span><span class="n">engineLabel</span><span class="p">)</span>
+</pre></div>
+</div>
+</div>
 </section>
 
 
@@ -2251,6 +2413,29 @@
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt9ModelViewE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::ModelView</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt9ModelViewD0Ev"><code class="docutils literal notranslate"><span class="pre">~ModelView()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView15getNumIOTensorsEv"><code class="docutils literal notranslate"><span class="pre">getNumIOTensors()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView15getIOTensorNameE7int32_t"><code class="docutils literal notranslate"><span class="pre">getIOTensorName()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView11hasIOTensorEPKc"><code class="docutils literal notranslate"><span class="pre">hasIOTensor()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView7isInputEPKc"><code class="docutils literal notranslate"><span class="pre">isInput()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView18getBindingDataTypeEPKc"><code class="docutils literal notranslate"><span class="pre">getBindingDataType()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView13declaredShapeEPKc"><code class="docutils literal notranslate"><span class="pre">declaredShape()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView11hasProfilesEv"><code class="docutils literal notranslate"><span class="pre">hasProfiles()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView11numProfilesEv"><code class="docutils literal notranslate"><span class="pre">numProfiles()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt9ModelView12profileShapeEPKc7int32_t13ProfileCorner"><code class="docutils literal notranslate"><span class="pre">profileShape()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt17ExecutorModelViewE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::ExecutorModelView</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt17ExecutorModelView17ExecutorModelViewERK14EngineExecutor"><code class="docutils literal notranslate"><span class="pre">ExecutorModelView()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView15getNumIOTensorsEv"><code class="docutils literal notranslate"><span class="pre">getNumIOTensors()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView15getIOTensorNameE7int32_t"><code class="docutils literal notranslate"><span class="pre">getIOTensorName()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView11hasIOTensorEPKc"><code class="docutils literal notranslate"><span class="pre">hasIOTensor()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView7isInputEPKc"><code class="docutils literal notranslate"><span class="pre">isInput()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView18getBindingDataTypeEPKc"><code class="docutils literal notranslate"><span class="pre">getBindingDataType()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt17ExecutorModelView13declaredShapeEPKc"><code class="docutils literal notranslate"><span class="pre">declaredShape()</span></code></a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt23Gemma4MTPKVSharingEntryE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::Gemma4MTPKVSharingEntry</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt23Gemma4MTPKVSharingEntry17assistantLayerIdxE"><code class="docutils literal notranslate"><span class="pre">assistantLayerIdx</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt23Gemma4MTPKVSharingEntry23targetAttentionLayerIdxE"><code class="docutils literal notranslate"><span class="pre">targetAttentionLayerIdx</span></code></a></li>
@@ -2376,6 +2561,8 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig12imageTokenIdE"><code class="docutils literal notranslate"><span class="pre">imageTokenId</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig12audioTokenIdE"><code class="docutils literal notranslate"><span class="pre">audioTokenId</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig31useVisionBidirectionalAttentionE"><code class="docutils literal notranslate"><span class="pre">useVisionBidirectionalAttention</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig17numConvOnlyLayersE"><code class="docutils literal notranslate"><span class="pre">numConvOnlyLayers</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig18convOnlyStateSpecsE"><code class="docutils literal notranslate"><span class="pre">convOnlyStateSpecs</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig19numLinearAttnLayersE"><code class="docutils literal notranslate"><span class="pre">numLinearAttnLayers</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig22recurrentStateNumHeadsE"><code class="docutils literal notranslate"><span class="pre">recurrentStateNumHeads</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig21recurrentStateHeadDimE"><code class="docutils literal notranslate"><span class="pre">recurrentStateHeadDim</span></code></a></li>
@@ -2421,7 +2608,6 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig19dsparkHeadsInfoFileE"><code class="docutils literal notranslate"><span class="pre">dsparkHeadsInfoFile</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig24dsparkContiguousQuerySwaE"><code class="docutils literal notranslate"><span class="pre">dsparkContiguousQuerySwa</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig22dsparkSampleFromAnchorE"><code class="docutils literal notranslate"><span class="pre">dsparkSampleFromAnchor</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig10layerTypesE"><code class="docutils literal notranslate"><span class="pre">layerTypes</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig6layersE"><code class="docutils literal notranslate"><span class="pre">layers</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig14kvLayerConfigsE"><code class="docutils literal notranslate"><span class="pre">kvLayerConfigs</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15LLMEngineConfig15kvSharingDonorsE"><code class="docutils literal notranslate"><span class="pre">kvSharingDonors</span></code></a></li>
@@ -2434,7 +2620,7 @@
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt17parseEngineConfigERKNSt10filesystem4pathENSt8optionalI7int32_tEENSt8optionalI7int32_tEE"><code class="docutils literal notranslate"><span class="pre">parseEngineConfig()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt22parseDraftEngineConfigERKNSt10filesystem4pathE"><code class="docutils literal notranslate"><span class="pre">parseDraftEngineConfig()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18formatEngineConfigERK15LLMEngineConfig"><code class="docutils literal notranslate"><span class="pre">formatEngineConfig()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt21validateAgainstEngineERK15LLMEngineConfigRK14EngineExecutorPKc"><code class="docutils literal notranslate"><span class="pre">validateAgainstEngine()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt20validateAgainstModelERK15LLMEngineConfigRK9ModelViewPKc"><code class="docutils literal notranslate"><span class="pre">validateAgainstModel()</span></code></a></li>
 </ul>
   </nav></div>
 
@@ -2526,9 +2712,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

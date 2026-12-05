@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -70,13 +70,13 @@
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="Registry Builder" href="registryBuilder.html" />
-    <link rel="prev" title="Recurrent State Types" href="recurrentStateTypes.html" />
+    <link rel="prev" title="Recurrent Commit Policy Factory" href="recurrentCommitPolicyFactory.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3 current active"><a aria-current="page" class="current reference internal" href="#">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1018,21 +1037,82 @@
   <section id="refit-weights">
 <h1>Refit Weights<a class="headerlink" href="#refit-weights" title="Link to this heading">#</a></h1>
 <dl class="cpp struct">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSetE">
-<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSetE"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSetE"></span><span id="trt_edgellm::rt::RefitWeightSet"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">RefitWeightSet</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Temporary device storage and named views consumed together during engine initialization. Views are destroyed before their backing storage. Copying is prohibited by <a class="reference internal" href="../common/tensor.html#classtrt__edgellm_1_1rt_1_1Tensor"><span class="std std-ref">Tensor</span></a> ownership. </p>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15RefitWeightSpecE">
+<span id="_CPPv3N11trt_edgellm2rt15RefitWeightSpecE"></span><span id="_CPPv2N11trt_edgellm2rt15RefitWeightSpecE"></span><span id="trt_edgellm::rt::RefitWeightSpec"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSpec"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">RefitWeightSpec</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpecE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Checkpoint storage contract for one refittable TensorRT weight. </p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
 <dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSet7storageE">
-<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet7storageE"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet7storageE"></span><span id="trt_edgellm::rt::RefitWeightSet::storage__Tensor"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1abf753186e1f713c2955532eda398fa14"></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">storage</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet7storageE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Owns the temporary refit arena. </p>
-</dd></dl>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15RefitWeightSpec4nameE">
+<span id="_CPPv3N11trt_edgellm2rt15RefitWeightSpec4nameE"></span><span id="_CPPv2N11trt_edgellm2rt15RefitWeightSpec4nameE"></span><span id="trt_edgellm::rt::RefitWeightSpec::name__ss"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSpec_1ab4b6882b1520f9b4cddca07398bec05b"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">name</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec4nameE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
 
 <dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15RefitWeightSpec5shapeE">
+<span id="_CPPv3N11trt_edgellm2rt15RefitWeightSpec5shapeE"></span><span id="_CPPv2N11trt_edgellm2rt15RefitWeightSpec5shapeE"></span><span id="trt_edgellm::rt::RefitWeightSpec::shape__Coords"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSpec_1a3137ffc3ddc1443e463ca830b9a53a5c"></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6CoordsE" title="trt_edgellm::rt::Coords"><span class="n"><span class="pre">Coords</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">shape</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec5shapeE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15RefitWeightSpec5dtypeE">
+<span id="_CPPv3N11trt_edgellm2rt15RefitWeightSpec5dtypeE"></span><span id="_CPPv2N11trt_edgellm2rt15RefitWeightSpec5dtypeE"></span><span id="trt_edgellm::rt::RefitWeightSpec::dtype__trt_edgellm::DataType"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSpec_1a3ff7d380ee287a8de5572ce2e1592a69"></span><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">DataType</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">dtype</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec5dtypeE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15RefitWeightSpec14storageAliasOfE">
+<span id="_CPPv3N11trt_edgellm2rt15RefitWeightSpec14storageAliasOfE"></span><span id="_CPPv2N11trt_edgellm2rt15RefitWeightSpec14storageAliasOfE"></span><span id="trt_edgellm::rt::RefitWeightSpec::storageAliasOf__ss"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSpec_1a1e2c5f96cdaee48b296b8b96faf70b7f"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">storageAliasOf</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec14storageAliasOfE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt15RefitWeightSpec12dependenciesE">
+<span id="_CPPv3N11trt_edgellm2rt15RefitWeightSpec12dependenciesE"></span><span id="_CPPv2N11trt_edgellm2rt15RefitWeightSpec12dependenciesE"></span><span id="trt_edgellm::rt::RefitWeightSpec::dependencies__std::vector:ss:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSpec_1afb78232e7d98d2aa064609096e80c000"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">dependencies</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec12dependenciesE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+</div>
+</dd></dl>
+
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSetE">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSetE"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSetE"></span><span id="trt_edgellm::rt::RefitWeightSet"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">RefitWeightSet</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Owns deferred checkpoint materialization until engine initialization completes. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetEv">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetEv"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetEv"></span><span id="trt_edgellm::rt::RefitWeightSet::RefitWeightSet"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1a6b9bc0a3870f72b20de54586168c335d"></span><span class="sig-name descname"><span class="n"><span class="pre">RefitWeightSet</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">default</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERK14RefitWeightSet">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERK14RefitWeightSet"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERK14RefitWeightSet"></span><span id="trt_edgellm::rt::RefitWeightSet::RefitWeightSet__RefitWeightSetCR"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1a0b87b24659e1dc889775660c9d2ab3c5"></span><span class="sig-name descname"><span class="n"><span class="pre">RefitWeightSet</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERK14RefitWeightSet" title="trt_edgellm::rt::RefitWeightSet::RefitWeightSet"><span class="n"><span class="pre">RefitWeightSet</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">delete</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERK14RefitWeightSet" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSetaSERK14RefitWeightSet">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSetaSERK14RefitWeightSet"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSetaSERK14RefitWeightSet"></span><span id="trt_edgellm::rt::RefitWeightSet::assign-operator__RefitWeightSetCR"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1aae7019baa7d1f5f9e6f1aac6d5a16019"></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE" title="trt_edgellm::rt::RefitWeightSet"><span class="n"><span class="pre">RefitWeightSet</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="k"><span class="pre">operator</span></span><span class="o"><span class="pre">=</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE" title="trt_edgellm::rt::RefitWeightSet"><span class="n"><span class="pre">RefitWeightSet</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">delete</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetaSERK14RefitWeightSet" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERR14RefitWeightSet">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERR14RefitWeightSet"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERR14RefitWeightSet"></span><span id="trt_edgellm::rt::RefitWeightSet::RefitWeightSet__RefitWeightSetRR"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1aae7cfcaa4f0453b5651295a08d0e3719"></span><span class="sig-name descname"><span class="n"><span class="pre">RefitWeightSet</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERR14RefitWeightSet" title="trt_edgellm::rt::RefitWeightSet::RefitWeightSet"><span class="n"><span class="pre">RefitWeightSet</span></span></a><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">default</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERR14RefitWeightSet" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSetaSERR14RefitWeightSet">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSetaSERR14RefitWeightSet"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSetaSERR14RefitWeightSet"></span><span id="trt_edgellm::rt::RefitWeightSet::assign-operator__RefitWeightSetRR"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1a641a37e7e33e84a41035978c5864e6fb"></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE" title="trt_edgellm::rt::RefitWeightSet"><span class="n"><span class="pre">RefitWeightSet</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="k"><span class="pre">operator</span></span><span class="o"><span class="pre">=</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE" title="trt_edgellm::rt::RefitWeightSet"><span class="n"><span class="pre">RefitWeightSet</span></span></a><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">default</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetaSERR14RefitWeightSet" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+</div>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSet7weightsE">
-<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet7weightsE"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet7weightsE"></span><span id="trt_edgellm::rt::RefitWeightSet::weights__std::vector:Tensor:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1a40ea6b377bc80f2f63e9657bd8ef9694"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">weights</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet7weightsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Non-owning named views into storage. </p>
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet7weightsE"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet7weightsE"></span><span id="trt_edgellm::rt::RefitWeightSet::weights__std::vector:RefitWeightSpec:"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1ad241e61a3a517c99a3f935204602239a"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpecE" title="trt_edgellm::rt::RefitWeightSpec"><span class="n"><span class="pre">RefitWeightSpec</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">weights</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet7weightsE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt14RefitWeightSet11materializeE">
+<span id="_CPPv3N11trt_edgellm2rt14RefitWeightSet11materializeE"></span><span id="_CPPv2N11trt_edgellm2rt14RefitWeightSet11materializeE"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1RefitWeightSet_1a940abbef5a63896f0e01dff225699709"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">function</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">void</span></span><span class="p"><span class="pre">(</span></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="n"><span class="pre">cudaStream_t</span></span><span class="p"><span class="pre">)</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">materialize</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet11materializeE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Fill the supplied batch views on stream; captured checkpoint and prerequisite owners must remain valid. </p>
 </dd></dl>
 
 </div>
@@ -1111,12 +1191,12 @@
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="recurrentStateTypes.html"
+       href="recurrentCommitPolicyFactory.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Recurrent State Types</p>
+        <p class="prev-next-title">Recurrent Commit Policy Factory</p>
       </div>
     </a>
     <a class="right-next"
@@ -1149,9 +1229,22 @@
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpecE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::RefitWeightSpec</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec4nameE"><code class="docutils literal notranslate"><span class="pre">name</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec5shapeE"><code class="docutils literal notranslate"><span class="pre">shape</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec5dtypeE"><code class="docutils literal notranslate"><span class="pre">dtype</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec14storageAliasOfE"><code class="docutils literal notranslate"><span class="pre">storageAliasOf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt15RefitWeightSpec12dependenciesE"><code class="docutils literal notranslate"><span class="pre">dependencies</span></code></a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::RefitWeightSet</span></code></a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet7storageE"><code class="docutils literal notranslate"><span class="pre">storage</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetEv"><code class="docutils literal notranslate"><span class="pre">RefitWeightSet()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERK14RefitWeightSet"><code class="docutils literal notranslate"><span class="pre">RefitWeightSet()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetaSERK14RefitWeightSet"><code class="docutils literal notranslate"><span class="pre">operator=()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet14RefitWeightSetERR14RefitWeightSet"><code class="docutils literal notranslate"><span class="pre">RefitWeightSet()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSetaSERR14RefitWeightSet"><code class="docutils literal notranslate"><span class="pre">operator=()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet7weightsE"><code class="docutils literal notranslate"><span class="pre">weights</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt14RefitWeightSet11materializeE"><code class="docutils literal notranslate"><span class="pre">materialize</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18EngineRefitOptionsE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::EngineRefitOptions</span></code></a><ul class="nav section-nav flex-column">
@@ -1253,9 +1346,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

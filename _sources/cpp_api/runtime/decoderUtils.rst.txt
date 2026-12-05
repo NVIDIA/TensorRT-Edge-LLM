@@ -6,10 +6,21 @@ Decoder Utils
    :members:
    :undoc-members:
 
+.. doxygenstruct:: trt_edgellm::rt::decoder_utils::ValidTreeCounts
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
 .. doxygenfunction:: trt_edgellm::rt::decoder_utils::zeroActiveRegion
    :project: TensorRT Edge-LLM
 
+.. doxygenfunction:: trt_edgellm::rt::decoder_utils::prepareSpecCacheBindings
+   :project: TensorRT Edge-LLM
+
 .. doxygenfunction:: trt_edgellm::rt::decoder_utils::prepareSpecRaggedBindings
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::decoder_utils::prepareSharedTargetCacheBindings
    :project: TensorRT Edge-LLM
 
 .. doxygenfunction:: trt_edgellm::rt::decoder_utils::buildSpecPrefillRaggedBatch

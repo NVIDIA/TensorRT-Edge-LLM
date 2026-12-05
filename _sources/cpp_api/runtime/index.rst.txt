@@ -11,10 +11,12 @@ API documentation for the runtime module.
    blockDiffusionDecoder
    blockHash
    blockIndex
+   blockTree
    boundedSwaKVPageManager
    cacheRecord
    checkpointReader
    checkpointWeightAssemble
+   chunkStream
    collectiveGroup
    compactCapability
    compactMediaReservation
@@ -44,6 +46,8 @@ API documentation for the runtime module.
    engineExecutor
    evictionPlanner
    externalWeightManager
+   fixedSizeStateManager
+   fixedSizeStateTypes
    gdnConvCommitPolicy
    gemma4EmbeddingPreprocessor
    gemma4MTPDecoder
@@ -56,6 +60,8 @@ API documentation for the runtime module.
    jumpForward
    kvCacheManager
    kvPageTable
+   laneSignal
+   laneWorker
    layerDebugger
    llmEngineConfig
    llmInferenceRuntime
@@ -65,7 +71,6 @@ API documentation for the runtime module.
    logitBias
    loraManager
    mamba2CommitPolicy
-   mambaCacheManager
    managedKVCacheRequest
    melSpectrogram
    modelArtifacts
@@ -77,6 +82,7 @@ API documentation for the runtime module.
    ncclCollectiveBackend
    ngramRowIds
    parallelConfig
+   penalty
    pipelineIO
    pleCache
    pleFileUtils
@@ -86,13 +92,10 @@ API documentation for the runtime module.
    pleRowStore
    pleRuntimeConfig
    pleTable
-   qwen3OmniTTSRuntime
    qwen4ExpNgramPreprocessor
    raggedBatchBuilder
    recurrentCommitPolicy
    recurrentCommitPolicyFactory
-   recurrentStateManager
-   recurrentStateTypes
    refitWeights
    registryBuilder
    requestStableRng
@@ -124,6 +127,7 @@ API documentation for the runtime module.
    tensorParallelNcclResources
    tensorParallelPluginResources
    tensorRegistry
+   trtEngineExecutor
    vanillaDecoder
    visionGather
    visualTokenPruner

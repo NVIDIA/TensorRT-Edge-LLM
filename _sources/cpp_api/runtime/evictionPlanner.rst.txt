@@ -6,7 +6,7 @@ Eviction Planner
    :members:
    :undoc-members:
 
-.. doxygenstruct:: trt_edgellm::rt::EvictionPlan
+.. doxygenstruct:: trt_edgellm::rt::TreeEvictionPlan
    :project: TensorRT Edge-LLM
    :members:
    :undoc-members:

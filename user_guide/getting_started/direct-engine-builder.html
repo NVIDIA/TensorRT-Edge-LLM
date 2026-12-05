@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1064,7 +1083,7 @@ built engine without a usable prefill kernel.</p>
 <p>The default flow supplies checkpoint weights as external engine inputs.
 <code class="docutils literal notranslate"><span class="pre">--weightless-engine</span></code> instead builds named null-weight constants and refits
 them from the checkpoint during runtime initialization, before creating the
-execution context. Refit runs once per engine load, not per inference request;
+execution context. Refit runs during engine loading, not per inference request;
 the original checkpoint is still required.</p>
 <p>Speculative base and draft engines are refit independently from their existing
 checkpoint sources. Visual, audio, Code2Wav, and action engines also refit
@@ -1081,9 +1100,16 @@ the other supported weights. This avoids duplicating the embedding inside
 TensorRT and reduces peak build and runtime memory; the shared weight is still
 absent from the serialized plan. Untied or incompatible weight layouts retain
 their normal refit behavior.</p>
-<p>Refit initialization temporarily holds source weights alongside the engine’s
-final weights. The source storage is released after refit completes, before
-execution-context creation.</p>
+<p>The runtime loads and refits weights through one reusable GPU staging buffer
+sized to the largest dependency group. TensorRT dependencies,
+checkpoint-transform prerequisites, and storage aliases stay in the same group.
+The runtime packs whole groups into batches that fit the buffer, counting shared
+storage only once. The number of refit calls depends on the group sizes. The
+runtime logs the actual staging size, batch count, and refit duration.</p>
+<p>Allow additional startup memory for this staging buffer, checkpoint transforms,
+and TensorRT’s own allocations. The buffer is released after all weights have
+been populated, before execution-context creation. Peak startup memory is not
+the same as steady-state inference memory.</p>
 <section id="tensorrt-requirements">
 <h3>TensorRT requirements<a class="headerlink" href="#tensorrt-requirements" title="Link to this heading">#</a></h3>
 <p>Use a TensorRT package with verified null-weight placeholder and refit support
@@ -1372,14 +1398,15 @@ multimodal directory. The runtime discovers the model-specific <code class="docu
 <span class="w">  </span>--output-file<span class="o">=</span>/path/to/output.json
 </pre></div>
 </div>
-<p>TTS uses the model-specific runtime:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>build/bin/qwen3_tts_inference<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--talker-engine-dir<span class="o">=</span>/path/to/engines/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--code2wav-engine-dir<span class="o">=</span>/path/to/engines/code2wav<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--tokenizer-dir<span class="o">=</span>/path/to/engines/talker<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--clone-encoder-dir<span class="o">=</span>/path/to/engines/clone_encoders<span class="w"> </span><span class="se">\</span>
+<p>Speech output from Qwen3-Omni and Qwen3-TTS builds runs through
+<code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code>, which reads the <code class="docutils literal notranslate"><span class="pre">multistage_config.json</span></code> graph that the
+build writes into the output directory. <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> does not output speech.
+See <a class="reference internal" href="../../developer_guide/software-design/multi-stage-graph.html"><span class="std std-doc">Multi-Stage Graph</span></a>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>build/bin/multistage_inference<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--config<span class="o">=</span>/path/to/engines<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--checkpoint-dir<span class="o">=</span>/path/to/checkpoint<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-file<span class="o">=</span>/path/to/input.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-file<span class="o">=</span>/path/to/output.json<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-audio-dir<span class="o">=</span>/path/to/audio-output
 </pre></div>
 </div>
@@ -1600,12 +1627,13 @@ decoding is not supported.</p>
 </section>
 <section id="support-and-validation-status">
 <h2>Support And Validation Status<a class="headerlink" href="#support-and-validation-status" title="Link to this heading">#</a></h2>
-<p>The explicit registry includes Llama, Mistral, Qwen2, Qwen3, Qwen3-MoE,
-Qwen2/2.5/3-VL, Qwen3.5 dense and MoE, Qwen3-ASR, Qwen3-Omni, Qwen3-Omni-Next,
-Qwen3-TTS, InternVL3/3.5, Phi-4 Multimodal, Nemotron-H/Omni, Gemma4 and Gemma4
-Unified, DiffusionGemma, Cosmos3, Alpamayo, pi0.5, and GR00T N1.7. EAGLE3, EAGLE-4,
-MTP, DFlash/DFlash2, LiLiCorr, JetSpec, DSpark, and Gemma4 assistant drafts use
-model-owned speculative definitions. Unsupported <code class="docutils literal notranslate"><span class="pre">model_type</span></code> values fail before
+<p>The explicit registry includes Llama, LFM2, Mistral, Qwen2, Qwen3, Qwen3-MoE,
+Qwen2/2.5/3-VL, Qwen3.5 dense and MoE, Qwen3-ASR, Qwen3-Omni,
+Qwen3-TTS, InternVL3/3.5, Phi-4 Multimodal,
+Nemotron-H/Omni, Gemma4 and Gemma4 Unified, DiffusionGemma, Cosmos3,
+Alpamayo, pi0.5, and GR00T N1.7. EAGLE3, EAGLE-4, MTP, DFlash/DFlash2,
+LiLiCorr, JetSpec, DSpark, and Gemma4 assistant drafts use model-owned
+speculative definitions. Unsupported <code class="docutils literal notranslate"><span class="pre">model_type</span></code> values fail before
 TensorRT network creation and list the registered choices.</p>
 <p>The following table distinguishes implementation from automatic direct-builder
 CI coverage. An implemented row can still have model-specific restrictions.</p>
@@ -1621,51 +1649,55 @@ CI coverage. An implemented row can still have model-specific restrictions.</p>
 <td><p>Implemented</p></td>
 <td><p>Qwen2.5 on A30</p></td>
 </tr>
-<tr class="row-odd"><td><p>FP8 and block-wise FP8 dense LLM</p></td>
+<tr class="row-odd"><td><p>LFM2 short-convolution/attention hybrid</p></td>
+<td><p>FP16 execution, including BF16 checkpoint conversion</p></td>
+<td><p>On-demand custom L0: LFM2.5-2.6B on B100; three-layer PyTorch parity on A30</p></td>
+</tr>
+<tr class="row-even"><td><p>FP8 and block-wise FP8 dense LLM</p></td>
 <td><p>Implemented</p></td>
 <td><p>Qwen2.5 on RTX 5090</p></td>
 </tr>
-<tr class="row-even"><td><p>NVFP4 dense LLM</p></td>
+<tr class="row-odd"><td><p>NVFP4 dense LLM</p></td>
 <td><p>Implemented</p></td>
 <td><p>Qwen3 on RTX 5090</p></td>
 </tr>
-<tr class="row-odd"><td><p>Qwen3-family MoE through TensorRT’s native MoE layer (<code class="docutils literal notranslate"><span class="pre">--trt-native-moe</span></code>)</p></td>
+<tr class="row-even"><td><p>Qwen3-family MoE through TensorRT’s native MoE layer (<code class="docutils literal notranslate"><span class="pre">--trt-native-moe</span></code>)</p></td>
 <td><p>Implemented for FP16 and NVFP4 W4A8 experts</p></td>
 <td><p>Qwen3-30B-A3B NVFP4 few-layer parity on B100 (TensorRT &gt;= 11.3)</p></td>
 </tr>
-<tr class="row-even"><td><p>MXFP8 and INT8 SmoothQuant</p></td>
+<tr class="row-odd"><td><p>MXFP8 and INT8 SmoothQuant</p></td>
 <td><p>Implemented</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-odd"><td><p>INT4 AWQ, ModelOpt AWQ, and GPTQ</p></td>
+<tr class="row-even"><td><p>INT4 AWQ, ModelOpt AWQ, and GPTQ</p></td>
 <td><p>Implemented</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-even"><td><p>FP8 KV cache</p></td>
+<tr class="row-odd"><td><p>FP8 KV cache</p></td>
 <td><p>Implemented from checkpoint metadata</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-odd"><td><p>FP8 embedding and reduced vocabulary</p></td>
+<tr class="row-even"><td><p>FP8 embedding and reduced vocabulary</p></td>
 <td><p>Implemented</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-even"><td><p>Runtime LoRA inputs</p></td>
+<tr class="row-odd"><td><p>Runtime LoRA inputs</p></td>
 <td><p>Implemented</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-odd"><td><p>EAGLE3, EAGLE-4, Qwen3.5 MTP, DFlash, DFlash2, LiLiCorr, JetSpec, Domino, DSpark, and Gemma4 MTP</p></td>
+<tr class="row-even"><td><p>EAGLE3, EAGLE-4, Qwen3.5 MTP, DFlash, DFlash2, LiLiCorr, JetSpec, Domino, DSpark, and Gemma4 MTP</p></td>
 <td><p>Implemented</p></td>
 <td><p>EAGLE3 with Qwen3 on A30</p></td>
 </tr>
-<tr class="row-even"><td><p>DiffusionGemma block diffusion</p></td>
+<tr class="row-odd"><td><p>DiffusionGemma block diffusion</p></td>
 <td><p>Implemented</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-odd"><td><p>Visual, audio, TTS, omni, action, Cosmos3 policy, and pi0.5 components</p></td>
+<tr class="row-even"><td><p>Visual, audio, TTS, omni, action, Cosmos3 policy, and pi0.5 components</p></td>
 <td><p>Implemented for registered families</p></td>
 <td><p>Not yet</p></td>
 </tr>
-<tr class="row-even"><td><p>Tensor parallel graph generation</p></td>
+<tr class="row-odd"><td><p>Tensor parallel graph generation</p></td>
 <td><p>Implemented per rank</p></td>
 <td><p>Not yet</p></td>
 </tr>
@@ -1682,6 +1714,26 @@ model-family/precision/feature combination.</p></li>
 </ul>
 <p>These limitations apply to the experimental direct builder, not the supported
 ONNX workflow.</p>
+<section id="lfm2">
+<h3>LFM2<a class="headerlink" href="#lfm2" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">LiquidAI/LFM2.5-2.6B</span></code> uses the ordinary checkpoint-direct build and inference
+commands. The frontend maps provider projection and normalization weights to
+shared builder operations and emits the same runtime state contract as the
+ONNX frontend. Convolution-only layers use fixed-size convolution histories;
+attention layers use paged KV caches. No Mamba or GDN recurrent mixer is involved.</p>
+<p>This family supports FP16 weights, embeddings, output head, and KV cache on a
+single GPU. Quantized checkpoints, FP8 embeddings or KV cache, tensor
+parallelism, speculative decoding, LoRA, and vocabulary reduction are rejected.
+With the default external-weight policy, pass <code class="docutils literal notranslate"><span class="pre">--checkpointDir</span></code> to the C++
+runtime as described above.</p>
+<p>The learned convolution kernels use the same checkpoint-backed weight policy
+as the projections and normalization weights. In
+<a class="reference internal" href="#experimental-weightless-refit-mode">experimental weightless refit mode</a>,
+these weights become named refit constants. The tied embedding and output
+head retain shared external storage, and the generated zero convolution biases
+remain constants. The TensorRT and native-runtime requirements for that mode
+still apply.</p>
+</section>
 </section>
 <section id="build-time-comparison">
 <h2>Build-Time Comparison<a class="headerlink" href="#build-time-comparison" title="Link to this heading">#</a></h2>
@@ -1784,7 +1836,10 @@ token-by-token identity between generated continuations.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-the-engines">Run The Engines</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#speculative-decoding">Speculative Decoding</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#optional-features">Optional Features</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#support-and-validation-status">Support And Validation Status</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#support-and-validation-status">Support And Validation Status</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#lfm2">LFM2</a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build-time-comparison">Build-Time Comparison</a></li>
 </ul>
   </nav></div>
@@ -1877,9 +1932,9 @@ token-by-token identity between generated continuations.</p>
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

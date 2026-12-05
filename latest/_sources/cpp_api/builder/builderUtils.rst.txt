@@ -10,6 +10,9 @@ Builder Utils
 .. doxygenfunction:: trt_edgellm::builder::checkOptimizationProfileDims
    :project: TensorRT Edge-LLM
 
+.. doxygenfunction:: trt_edgellm::builder::makeEmptyShapeInputDynamic
+   :project: TensorRT Edge-LLM
+
 .. doxygenfunction:: trt_edgellm::builder::setOptimizationProfile
    :project: TensorRT Edge-LLM
 

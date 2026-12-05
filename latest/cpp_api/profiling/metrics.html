@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1022,7 +1041,7 @@
 <span id="_CPPv3N11trt_edgellm7metrics11BaseMetricsE"></span><span id="_CPPv2N11trt_edgellm7metrics11BaseMetricsE"></span><span id="trt_edgellm::metrics::BaseMetrics"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1BaseMetrics"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">BaseMetrics</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics11BaseMetricsE" title="Link to this definition">#</a><br /></dt>
 <dd><p>Base class for performance metrics. </p>
 <p>Provides common interface and total runs tracking. </p>
-<p>Subclassed by <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1LLMGenerationMetrics"><span class="std std-ref">trt_edgellm::metrics::LLMGenerationMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1LLMPrefillMetrics"><span class="std std-ref">trt_edgellm::metrics::LLMPrefillMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1MultimodalMetrics"><span class="std std-ref">trt_edgellm::metrics::MultimodalMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics"><span class="std std-ref">trt_edgellm::metrics::OmniTalkerMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1SpecDecodeGenerationMetrics"><span class="std std-ref">trt_edgellm::metrics::SpecDecodeGenerationMetrics</span></a></p>
+<p>Subclassed by <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1LLMGenerationMetrics"><span class="std std-ref">trt_edgellm::metrics::LLMGenerationMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1LLMPrefillMetrics"><span class="std std-ref">trt_edgellm::metrics::LLMPrefillMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1MultimodalMetrics"><span class="std std-ref">trt_edgellm::metrics::MultimodalMetrics</span></a>, <a class="reference internal" href="#classtrt__edgellm_1_1metrics_1_1SpecDecodeGenerationMetrics"><span class="std std-ref">trt_edgellm::metrics::SpecDecodeGenerationMetrics</span></a></p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
 <dl class="cpp function">
@@ -1253,71 +1272,6 @@
 </div>
 </dd></dl>
 
-<dl class="cpp class">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetricsE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetricsE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetricsE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">OmniTalkerMetrics</span></span></span><span class="w"> </span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="k"><span class="pre">public</span></span><span class="w"> </span><span class="n"><span class="pre">trt_edgellm</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">metrics</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="#_CPPv4N11trt_edgellm7metrics11BaseMetricsE" title="trt_edgellm::metrics::BaseMetrics"><span class="n"><span class="pre">BaseMetrics</span></span></a><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetricsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Omni Talker pipeline metrics. </p>
-<p>Tracks audio frame generation, RVQ codes, prefill time, and exit reason. </p>
-<div class="breathe-sectiondef docutils container">
-<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics9recordRunE7int64_t7int64_tf7int32_tRKNSt6stringEb">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics9recordRunE7int64_t7int64_tf7int32_tRKNSt6stringEb"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics9recordRunE7int64_t7int64_tf7int32_tRKNSt6stringEb"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::recordRun__int64_t.int64_t.float.int32_t.ssCR.b"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1a0908eff41715219edc39511ef34d293b"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">recordRun</span></span></span><span class="sig-paren">(</span>
-
-<dl>
-<dd><em class="sig-param"><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">frames</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">rvqCodes</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">prefillMs</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">prefillSeqLen</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">exit</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">streaming</span></span></em></dd>
-</dl>
-
-<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics9recordRunE7int64_t7int64_tf7int32_tRKNSt6stringEb" title="Link to this definition">#</a><br /></dt>
-<dd></dd></dl>
-
-</div>
-<div class="breathe-sectiondef docutils container">
-<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics11totalFramesE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics11totalFramesE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics11totalFramesE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::totalFrames__int64_t"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1aa085265373d90e347598469a8c3348f2"></span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">totalFrames</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics11totalFramesE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Total audio frames generated (each frame = numCodesPerFrame RVQ codes) </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics13totalRvqCodesE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics13totalRvqCodesE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics13totalRvqCodesE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::totalRvqCodes__int64_t"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1a6dd4bcdfdeeb8248e618cf31288f2651"></span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">totalRvqCodes</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics13totalRvqCodesE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Total RVQ codes generated (frames * codesPerFrame) </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics16prefillGpuTimeMsE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics16prefillGpuTimeMsE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics16prefillGpuTimeMsE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::prefillGpuTimeMs__float"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1af22bbc4b30a127ba13f8b3db123fc5ea"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">prefillGpuTimeMs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics16prefillGpuTimeMsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Talker prefill GPU time in milliseconds. </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics16prefillSeqLengthE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics16prefillSeqLengthE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics16prefillSeqLengthE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::prefillSeqLength__int32_t"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1af00d776a9487a915767de3aae12ad8aa"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">prefillSeqLength</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics16prefillSeqLengthE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Talker prefill input sequence length. </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics10exitReasonE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics10exitReasonE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics10exitReasonE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::exitReason__ss"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1ae7d4525dfee96c1f15195b985886e240"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">string</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">exitReason</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics10exitReasonE" title="Link to this definition">#</a><br /></dt>
-<dd><p>“eos” or “max_length” </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics11isStreamingE">
-<span id="_CPPv3N11trt_edgellm7metrics17OmniTalkerMetrics11isStreamingE"></span><span id="_CPPv2N11trt_edgellm7metrics17OmniTalkerMetrics11isStreamingE"></span><span id="trt_edgellm::metrics::OmniTalkerMetrics::isStreaming__b"></span><span class="target" id="classtrt__edgellm_1_1metrics_1_1OmniTalkerMetrics_1ac722ef8e898c7acb39fbf4f5708011c5"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isStreaming</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="k"><span class="pre">false</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics11isStreamingE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Whether streaming mode was used. </p>
-</dd></dl>
-
-</div>
-</dd></dl>
-
 <dl class="cpp struct">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17LLMRequestMetricsE">
 <span id="_CPPv3N11trt_edgellm7metrics17LLMRequestMetricsE"></span><span id="_CPPv2N11trt_edgellm7metrics17LLMRequestMetricsE"></span><span id="trt_edgellm::metrics::LLMRequestMetrics"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1LLMRequestMetrics"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">LLMRequestMetrics</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetricsE" title="Link to this definition">#</a><br /></dt>
@@ -1358,58 +1312,6 @@
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics14prefillStartNsE">
 <span id="_CPPv3N11trt_edgellm7metrics17LLMRequestMetrics14prefillStartNsE"></span><span id="_CPPv2N11trt_edgellm7metrics17LLMRequestMetrics14prefillStartNsE"></span><span id="trt_edgellm::metrics::LLMRequestMetrics::prefillStartNs__int64_t"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1LLMRequestMetrics_1a2a97da07826b057bfebdfb48de363cd1"></span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">prefillStartNs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="o"><span class="pre">-</span></span><span class="m"><span class="pre">1</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics14prefillStartNsE" title="Link to this definition">#</a><br /></dt>
 <dd><p>When the first prefill began, in nanoseconds since the steady clock’s epoch; -1 if unavailable. On Linux the steady clock is CLOCK_MONOTONIC, which Python’s time.monotonic_ns() reads too. </p>
-</dd></dl>
-
-</div>
-</dd></dl>
-
-<dl class="cpp struct">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetricsE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetricsE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetricsE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">OmniLatencyMetrics</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetricsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Omni audio latency metrics. </p>
-<p>Tracks time to first audio code (TTFA), real-time factor (RTF), and audio output info. Time to first playable audio (TTFPA) is derived at JSON output time from talker_generation + code2wav stage times. </p>
-<div class="breathe-sectiondef docutils container">
-<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics22timeToFirstAudioCodeMsE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics22timeToFirstAudioCodeMsE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics22timeToFirstAudioCodeMsE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::timeToFirstAudioCodeMs__float"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1ae227e9d05445570e52e8f4cf47416655"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">timeToFirstAudioCodeMs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics22timeToFirstAudioCodeMsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Request start to first codec token sampled (includes Thinker) </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics26timeToFirstPlayableAudioMsE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics26timeToFirstPlayableAudioMsE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics26timeToFirstPlayableAudioMsE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::timeToFirstPlayableAudioMs__float"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1abb7d95afc90c660e2f8a31236804a0a6"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">timeToFirstPlayableAudioMs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics26timeToFirstPlayableAudioMsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Request start to first playable audio chunk complete. </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics10endToEndMsE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics10endToEndMsE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics10endToEndMsE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::endToEndMs__float"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1a70b3ba93c4161edb5f3710de70406072"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">endToEndMs</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics10endToEndMsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Request start to all audio output complete. </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics14realTimeFactorE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics14realTimeFactorE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics14realTimeFactorE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::realTimeFactor__float"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1a99fecc828752ebfefb333f6ce487151d"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">realTimeFactor</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics14realTimeFactorE" title="Link to this definition">#</a><br /></dt>
-<dd><p>audio_duration / talker_generation_time (&lt; 1.0 = faster than real-time) </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics20audioDurationSecondsE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics20audioDurationSecondsE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics20audioDurationSecondsE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::audioDurationSeconds__float"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1aaccd7efca677ea0f7ff4d97282fc719a"></span><span class="kt"><span class="pre">float</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">audioDurationSeconds</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics20audioDurationSecondsE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Total audio output duration in seconds. </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics12audioSamplesE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics12audioSamplesE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics12audioSamplesE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::audioSamples__int64_t"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1a746be2e18f7c75a5c64382e3fb9f89b7"></span><span class="n"><span class="pre">int64_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">audioSamples</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics12audioSamplesE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Total audio output samples. </p>
-</dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics10sampleRateE">
-<span id="_CPPv3N11trt_edgellm7metrics18OmniLatencyMetrics10sampleRateE"></span><span id="_CPPv2N11trt_edgellm7metrics18OmniLatencyMetrics10sampleRateE"></span><span id="trt_edgellm::metrics::OmniLatencyMetrics::sampleRate__int32_t"></span><span class="target" id="structtrt__edgellm_1_1metrics_1_1OmniLatencyMetrics_1ad52f1cecdf9e0b90026cafeee773f037"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">sampleRate</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">24000</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics10sampleRateE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Audio sample rate. </p>
 </dd></dl>
 
 </div>
@@ -1499,16 +1401,6 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics27SpecDecodeGenerationMetrics24totalProposedDraftTokensE"><code class="docutils literal notranslate"><span class="pre">totalProposedDraftTokens</span></code></a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetricsE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::metrics::OmniTalkerMetrics</span></code></a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics9recordRunE7int64_t7int64_tf7int32_tRKNSt6stringEb"><code class="docutils literal notranslate"><span class="pre">recordRun()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics11totalFramesE"><code class="docutils literal notranslate"><span class="pre">totalFrames</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics13totalRvqCodesE"><code class="docutils literal notranslate"><span class="pre">totalRvqCodes</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics16prefillGpuTimeMsE"><code class="docutils literal notranslate"><span class="pre">prefillGpuTimeMs</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics16prefillSeqLengthE"><code class="docutils literal notranslate"><span class="pre">prefillSeqLength</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics10exitReasonE"><code class="docutils literal notranslate"><span class="pre">exitReason</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17OmniTalkerMetrics11isStreamingE"><code class="docutils literal notranslate"><span class="pre">isStreaming</span></code></a></li>
-</ul>
-</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetricsE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::metrics::LLMRequestMetrics</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics21processedPromptTokensE"><code class="docutils literal notranslate"><span class="pre">processedPromptTokens</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics15generatedTokensE"><code class="docutils literal notranslate"><span class="pre">generatedTokens</span></code></a></li>
@@ -1516,16 +1408,6 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics13promptSecondsE"><code class="docutils literal notranslate"><span class="pre">promptSeconds</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics17generationSecondsE"><code class="docutils literal notranslate"><span class="pre">generationSeconds</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics17LLMRequestMetrics14prefillStartNsE"><code class="docutils literal notranslate"><span class="pre">prefillStartNs</span></code></a></li>
-</ul>
-</li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetricsE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::metrics::OmniLatencyMetrics</span></code></a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics22timeToFirstAudioCodeMsE"><code class="docutils literal notranslate"><span class="pre">timeToFirstAudioCodeMs</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics26timeToFirstPlayableAudioMsE"><code class="docutils literal notranslate"><span class="pre">timeToFirstPlayableAudioMs</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics10endToEndMsE"><code class="docutils literal notranslate"><span class="pre">endToEndMs</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics14realTimeFactorE"><code class="docutils literal notranslate"><span class="pre">realTimeFactor</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics20audioDurationSecondsE"><code class="docutils literal notranslate"><span class="pre">audioDurationSeconds</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics12audioSamplesE"><code class="docutils literal notranslate"><span class="pre">audioSamples</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm7metrics18OmniLatencyMetrics10sampleRateE"><code class="docutils literal notranslate"><span class="pre">sampleRate</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1619,9 +1501,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

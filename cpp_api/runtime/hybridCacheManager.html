@@ -59,7 +59,7 @@
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -412,6 +412,10 @@
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../developer_guide/software-design/checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -457,6 +461,11 @@
 <li class="toctree-l3"><a class="reference internal" href="../action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../builder/audioBuilder.html">Audio Builder</a></li>
@@ -489,6 +498,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../common/hashUtils.html">Hash Utils</a></li>
@@ -583,6 +593,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -651,6 +662,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -672,6 +684,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/modelTypes.html">Model Types</a></li>
@@ -686,6 +699,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -742,10 +756,12 @@
 <li class="toctree-l3"><a class="reference internal" href="blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -775,6 +791,8 @@
 <li class="toctree-l3"><a class="reference internal" href="engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -787,6 +805,8 @@
 <li class="toctree-l3"><a class="reference internal" href="jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -796,7 +816,6 @@
 <li class="toctree-l3"><a class="reference internal" href="logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="modelArtifacts.html">Model Artifacts</a></li>
@@ -808,6 +827,7 @@
 <li class="toctree-l3"><a class="reference internal" href="ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleFileUtils.html">Ple File Utils</a></li>
@@ -817,13 +837,10 @@
 <li class="toctree-l3"><a class="reference internal" href="pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="requestStableRng.html">Request Stable Rng</a></li>
@@ -855,6 +872,7 @@
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -926,6 +944,7 @@
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1020,28 +1039,8 @@
 <dl class="cpp class">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManagerE">
 <span id="_CPPv3N11trt_edgellm2rt18HybridCacheManagerE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManagerE"></span><span id="trt_edgellm::rt::HybridCacheManager"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">HybridCacheManager</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Top-level cache manager for hybrid Attention + Mamba architectures.</p>
-<p>Routes cache access by absolute decoder-layer index to the appropriate sub-manager (<code class="docutils literal notranslate"><a class="reference internal" href="kvCacheManager.html#classtrt__edgellm_1_1rt_1_1KVCacheManager"><span class="std std-ref"><span class="pre">KVCacheManager</span></span></a></code> for attention layers, <code class="docutils literal notranslate"><a class="reference internal" href="mambaCacheManager.html#classtrt__edgellm_1_1rt_1_1MambaCacheManager"><span class="std std-ref"><span class="pre">MambaCacheManager</span></span></a></code> for recurrent layers). Owns the shared device KV cache lengths tensor and provides unified compaction, prompt cache capture / restore, and batch management APIs that span both sub-managers. </p>
-<div class="breathe-sectiondef docutils container">
-<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-types">Public Types</p>
-<dl class="cpp enum-class">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerTypeE">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager9LayerTypeE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager9LayerTypeE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ad1d2f68b1b3fa6da120e7afc46bd0ce3"></span><span class="k"><span class="pre">enum</span></span><span class="w"> </span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">LayerType</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerTypeE" title="Link to this definition">#</a><br /></dt>
-<dd><p>Type of a single decoder layer. </p>
-<p><em>Values:</em></p>
-<dl class="cpp enumerator">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerType10kAttentionE">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager9LayerType10kAttentionE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager9LayerType10kAttentionE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ad1d2f68b1b3fa6da120e7afc46bd0ce3af76d70fe8b47cbc08c0e0431f3a0c2a1"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kAttention</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerType10kAttentionE" title="Link to this definition">#</a><br /></dt>
-<dd></dd></dl>
-
-<dl class="cpp enumerator">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerType6kMambaE">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager9LayerType6kMambaE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager9LayerType6kMambaE"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ad1d2f68b1b3fa6da120e7afc46bd0ce3a434d259e93688631e9f679f6af07a30f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">kMamba</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerType6kMambaE" title="Link to this definition">#</a><br /></dt>
-<dd></dd></dl>
-
-</dd></dl>
-
-</div>
+<dd><p>Top-level cache manager for attention KV and fixed-size per-slot states.</p>
+<p>Routes cache access by absolute decoder-layer index to the appropriate sub-manager (<code class="docutils literal notranslate"><a class="reference internal" href="kvCacheManager.html#classtrt__edgellm_1_1rt_1_1KVCacheManager"><span class="std std-ref"><span class="pre">KVCacheManager</span></span></a></code> for attention layers, <code class="docutils literal notranslate"><a class="reference internal" href="fixedSizeStateManager.html#classtrt__edgellm_1_1rt_1_1FixedSizeStateManager"><span class="std std-ref"><span class="pre">FixedSizeStateManager</span></span></a></code> for fixed-size states). Owns the shared device KV cache lengths tensor and provides unified compaction, prompt cache capture / restore, and batch management APIs that span both sub-managers. </p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
 <dl class="cpp function">
@@ -1054,7 +1053,7 @@
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERK6Config12cudaStream_t">
 <span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERK6Config12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERK6Config12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::HybridCacheManager__ConfigCR.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a775f6fde578ea498eb8d60f6333b997b"></span><span class="sig-name descname"><span class="n"><span class="pre">HybridCacheManager</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">Config</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">config</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERK6Config12cudaStream_t" title="Link to this definition">#</a><br /></dt>
 <dd><p>Construct and initialise sub-managers and routing tables. </p>
-<p>Builds absolute-to-local index mapping for each sub-manager, constructs <code class="docutils literal notranslate"><a class="reference internal" href="kvCacheManager.html#classtrt__edgellm_1_1rt_1_1KVCacheManager"><span class="std std-ref"><span class="pre">KVCacheManager</span></span></a></code> and <code class="docutils literal notranslate"><a class="reference internal" href="mambaCacheManager.html#classtrt__edgellm_1_1rt_1_1MambaCacheManager"><span class="std std-ref"><span class="pre">MambaCacheManager</span></span></a></code>, and allocates the shared device KV-cache-lengths tensor (zero-initialised).</p>
+<p>Builds absolute-to-local index mapping for each sub-manager, constructs <code class="docutils literal notranslate"><a class="reference internal" href="kvCacheManager.html#classtrt__edgellm_1_1rt_1_1KVCacheManager"><span class="std std-ref"><span class="pre">KVCacheManager</span></span></a></code> and <code class="docutils literal notranslate"><a class="reference internal" href="fixedSizeStateManager.html#classtrt__edgellm_1_1rt_1_1FixedSizeStateManager"><span class="std std-ref"><span class="pre">FixedSizeStateManager</span></span></a></code>, and allocates the shared device KV-cache-lengths tensor (zero-initialised).</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -1090,42 +1089,50 @@
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager"></span><span id="trt_edgellm::rt::HybridCacheManager::HybridCacheManager__HybridCacheManagerRR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ac38b9348c02ab5298cb91f90efd1bb6b"></span><span class="sig-name descname"><span class="n"><span class="pre">HybridCacheManager</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager" title="trt_edgellm::rt::HybridCacheManager::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager" title="Link to this definition">#</a><br /></dt>
-<dd><p>Move constructor. </p>
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager"></span><span id="trt_edgellm::rt::HybridCacheManager::HybridCacheManager__HybridCacheManagerRR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ad1f8835a35390d8106e5159a4a7238a4"></span><span class="sig-name descname"><span class="n"><span class="pre">HybridCacheManager</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager" title="trt_edgellm::rt::HybridCacheManager::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">delete</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager" title="Link to this definition">#</a><br /></dt>
+<dd><p>Not movable: the commit policy holds references into this object’s live-slab view vectors, so a move would leave the policy bound to the moved-from vectors. Instances live behind a <code class="docutils literal notranslate"><span class="pre">unique_ptr</span></code>, so only the pointer ever moves. </p>
 </dd></dl>
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager"></span><span id="trt_edgellm::rt::HybridCacheManager::assign-operator__HybridCacheManagerRR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a495b61978a70b038dc660d8a75399c7c"></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE" title="trt_edgellm::rt::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="k"><span class="pre">operator</span></span><span class="o"><span class="pre">=</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE" title="trt_edgellm::rt::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager" title="Link to this definition">#</a><br /></dt>
-<dd><p>Move assignment operator. </p>
-<dl class="field-list simple">
-<dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p>Reference to this </p>
-</dd>
-</dl>
-</dd></dl>
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager"></span><span id="trt_edgellm::rt::HybridCacheManager::assign-operator__HybridCacheManagerRR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a7e4ec856a296a50647f1c0aefbd05280"></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE" title="trt_edgellm::rt::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="k"><span class="pre">operator</span></span><span class="o"><span class="pre">=</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE" title="trt_edgellm::rt::HybridCacheManager"><span class="n"><span class="pre">HybridCacheManager</span></span></a><span class="p"><span class="pre">&amp;</span></span><span class="p"><span class="pre">&amp;</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">delete</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18HybridCacheManager9numLayersEv">
 <span id="_CPPv3NK11trt_edgellm2rt18HybridCacheManager9numLayersEv"></span><span id="_CPPv2NK11trt_edgellm2rt18HybridCacheManager9numLayersEv"></span><span id="trt_edgellm::rt::HybridCacheManager::numLayersC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a93e17f7098ee58b1aa34c81e6fdc8e94"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numLayers</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager9numLayersEv" title="Link to this definition">#</a><br /></dt>
-<dd><p>Total number of decoder layers (attention + Mamba). </p>
+<dd><p>Total number of decoder layers, dense over attention, recurrent and standalone MLP/MoE. </p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p>Number of layers (== size of the configured layer-type list). </p>
+<dd class="field-odd"><p>Number of layers (== size of the configured routing list, the absolute index range). </p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18HybridCacheManager12getLayerTypeE7int32_t">
-<span id="_CPPv3NK11trt_edgellm2rt18HybridCacheManager12getLayerTypeE7int32_t"></span><span id="_CPPv2NK11trt_edgellm2rt18HybridCacheManager12getLayerTypeE7int32_t"></span><span id="trt_edgellm::rt::HybridCacheManager::getLayerType__int32_tC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ad4e6c9ae3fc7159ef44014fb93fbefe3"></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerTypeE" title="trt_edgellm::rt::HybridCacheManager::LayerType"><span class="n"><span class="pre">LayerType</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">getLayerType</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">absLayerIdx</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager12getLayerTypeE7int32_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Type (attention or Mamba/recurrent) of a given absolute layer index. </p>
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18HybridCacheManager16isAttentionLayerE7int32_t">
+<span id="_CPPv3NK11trt_edgellm2rt18HybridCacheManager16isAttentionLayerE7int32_t"></span><span id="_CPPv2NK11trt_edgellm2rt18HybridCacheManager16isAttentionLayerE7int32_t"></span><span id="trt_edgellm::rt::HybridCacheManager::isAttentionLayer__int32_tC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a19f0f971b58f5af53af1d8c8d081aacd"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isAttentionLayer</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">absLayerIdx</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager16isAttentionLayerE7int32_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Whether a given absolute layer index attends rather than carrying recurrent state. </p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>absLayerIdx</strong> – Absolute decoder-layer index in [0, <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a93e17f7098ee58b1aa34c81e6fdc8e94"><span class="std std-ref">numLayers()</span></a>). </p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>The layer’s type. </p>
+<dd class="field-even"><p>True for an attention layer, false for a recurrent or standalone MLP/MoE layer. </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18HybridCacheManager16isRecurrentLayerE7int32_t">
+<span id="_CPPv3NK11trt_edgellm2rt18HybridCacheManager16isRecurrentLayerE7int32_t"></span><span id="_CPPv2NK11trt_edgellm2rt18HybridCacheManager16isRecurrentLayerE7int32_t"></span><span id="trt_edgellm::rt::HybridCacheManager::isRecurrentLayer__int32_tC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a7bb410bd4f735e707d5a19315f1a231f"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isRecurrentLayer</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">absLayerIdx</span></span></em><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager16isRecurrentLayerE7int32_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Whether a given absolute layer index carries recurrent (mixer + conv) state. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>absLayerIdx</strong> – Absolute decoder-layer index in [0, <a class="reference internal" href="#classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a93e17f7098ee58b1aa34c81e6fdc8e94"><span class="std std-ref">numLayers()</span></a>). </p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>True for a recurrent (Mamba2 / Gated-DeltaNet) layer, false for attention or a standalone MLP/MoE layer that carries no per-slot recurrent state. </p>
 </dd>
 </dl>
 </dd></dl>
@@ -1323,6 +1330,21 @@
 </dd></dl>
 
 <dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager9liveStateERK9StateSpec">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager9liveStateERK9StateSpec"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager9liveStateERK9StateSpec"></span><span id="trt_edgellm::rt::HybridCacheManager::liveState__StateSpecCR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1affdd2b51a8f0d3c838fd323be14a64f1"></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">liveState</span></span></span><span class="sig-paren">(</span><em class="sig-param"><a class="reference internal" href="fixedSizeStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">spec</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9liveStateERK9StateSpec" title="Link to this definition">#</a><br /></dt>
+<dd><p>The live per-slot slab backing one state spec, addressed by <code class="docutils literal notranslate"><span class="pre">slot</span> <span class="pre">*</span> <span class="pre">bytesPerSlot</span></code>. </p>
+<p>Resolves a spec from <code class="docutils literal notranslate"><span class="pre">fixedStateSpecs</span></code> to the live slab the fixed-size state store owns, keyed by its {kind, absLayerIdx}. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>spec</strong> – A spec whose {kind, absLayerIdx} this manager declares. </p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Reference to the owned live tensor, shaped [maxBatchSize] + spec.shape. </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17getKVCacheManagerEv">
 <span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17getKVCacheManagerEv"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17getKVCacheManagerEv"></span><span id="trt_edgellm::rt::HybridCacheManager::getKVCacheManager"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ae738ae3b07856be249139b3f7c2b8e57"></span><a class="reference internal" href="kvCacheManager.html#_CPPv4N11trt_edgellm2rt14KVCacheManagerE" title="trt_edgellm::rt::KVCacheManager"><span class="n"><span class="pre">KVCacheManager</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">getKVCacheManager</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17getKVCacheManagerEv" title="Link to this definition">#</a><br /></dt>
 <dd><p>Direct access to the KV cache sub-manager. </p>
@@ -1339,12 +1361,40 @@
 <dd></dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager20getMambaCacheManagerEv">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager20getMambaCacheManagerEv"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager20getMambaCacheManagerEv"></span><span id="trt_edgellm::rt::HybridCacheManager::getMambaCacheManager"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1abb5c220c6c9966f2d011e6dce6b7797a"></span><a class="reference internal" href="mambaCacheManager.html#_CPPv4N11trt_edgellm2rt17MambaCacheManagerE" title="trt_edgellm::rt::MambaCacheManager"><span class="n"><span class="pre">MambaCacheManager</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">getMambaCacheManager</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20getMambaCacheManagerEv" title="Link to this definition">#</a><br /></dt>
-<dd><p>Direct access to the Mamba state sub-manager. </p>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv"></span><span id="trt_edgellm::rt::HybridCacheManager::getFixedSizeStateManager"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a2936542bccdc0afa3277411f68975596"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><a class="reference internal" href="fixedSizeStateManager.html#_CPPv4N11trt_edgellm2rt21FixedSizeStateManagerE" title="trt_edgellm::rt::FixedSizeStateManager"><span class="n"><span class="pre">FixedSizeStateManager</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">getFixedSizeStateManager</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv" title="Link to this definition">#</a><br /></dt>
+<dd><p>Generic storage for all fixed-size per-slot states. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv">
+<span id="_CPPv3NK11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv"></span><span id="_CPPv2NK11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv"></span><span id="trt_edgellm::rt::HybridCacheManager::getFixedSizeStateManagerC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1aec49284db51436445b3d4b269df62d79"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><a class="reference internal" href="fixedSizeStateManager.html#_CPPv4N11trt_edgellm2rt21FixedSizeStateManagerE" title="trt_edgellm::rt::FixedSizeStateManager"><span class="n"><span class="pre">FixedSizeStateManager</span></span></a><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">getFixedSizeStateManager</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager16clearFixedStatesE12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager16clearFixedStatesE12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager16clearFixedStatesE12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::clearFixedStates__cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a5df5bf969f3993e95b97cca3acd63821"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">clearFixedStates</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager16clearFixedStatesE12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Zero every live fixed-size state slot across all layers and resident slots. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>stream</strong> – CUDA stream for the zeroing memsets. </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager24getRecurrentCommitPolicyEv">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager24getRecurrentCommitPolicyEv"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager24getRecurrentCommitPolicyEv"></span><span id="trt_edgellm::rt::HybridCacheManager::getRecurrentCommitPolicy"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a623af48f7a0c6e6daca8243bf7be683c"></span><a class="reference internal" href="recurrentCommitPolicy.html#_CPPv4N11trt_edgellm2rt21RecurrentCommitPolicyE" title="trt_edgellm::rt::RecurrentCommitPolicy"><span class="n"><span class="pre">RecurrentCommitPolicy</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">getRecurrentCommitPolicy</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager24getRecurrentCommitPolicyEv" title="Link to this definition">#</a><br /></dt>
+<dd><p>The commit policy for this model’s recurrent-mixer kind, committing spec-verify state. </p>
+<p>Reads and reconstructs the accepted path into the live mixer/conv slabs the store owns; the kind (mamba2 replay vs gdn snapshot) fixes the commit math. An attention-only model yields a no-op policy with empty side buffers, so every commit call site dispatches unconditionally. </p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p>Reference to the <a class="reference internal" href="mambaCacheManager.html#classtrt__edgellm_1_1rt_1_1MambaCacheManager"><span class="std std-ref">MambaCacheManager</span></a>. </p>
+<dd class="field-odd"><p>Reference to the policy. </p>
 </dd>
 </dl>
 </dd></dl>
@@ -1360,6 +1410,16 @@
 </dd>
 </dl>
 </dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK11trt_edgellm2rt18HybridCacheManager21getTreeKVCommitGroupsEv">
+<span id="_CPPv3NK11trt_edgellm2rt18HybridCacheManager21getTreeKVCommitGroupsEv"></span><span id="_CPPv2NK11trt_edgellm2rt18HybridCacheManager21getTreeKVCommitGroupsEv"></span><span id="trt_edgellm::rt::HybridCacheManager::getTreeKVCommitGroupsC"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a301e84adef770b5c26499878b2989b1f"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroupE" title="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup"><span class="n"><span class="pre">TreeKVCommitGroup</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="sig-name descname"><span class="n"><span class="pre">getTreeKVCommitGroups</span></span></span><span class="sig-paren">(</span>
+
+<dl>
+</dl>
+
+<span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="k"><span class="pre">noexcept</span></span><a class="headerlink" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager21getTreeKVCommitGroupsEv" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17getKVCacheLengthsEv">
@@ -1585,64 +1645,16 @@
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager22captureRecurrentStatesE7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager22captureRecurrentStatesE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager22captureRecurrentStatesE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::captureRecurrentStates__int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a8c256acee9bf78e4174726981073bb69"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">captureRecurrentStates</span></span></span><span class="sig-paren">(</span>
-
-<dl>
-<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchIdx</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
-</dl>
-
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager22captureRecurrentStatesE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Capture recurrent states for a single batch slot (delegates to <a class="reference internal" href="mambaCacheManager.html#classtrt__edgellm_1_1rt_1_1MambaCacheManager"><span class="std std-ref">MambaCacheManager</span></a>). </p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>batchIdx</strong> – Batch slot to capture. </p></li>
-<li><p><strong>stream</strong> – CUDA stream. </p></li>
-</ul>
-</dd>
-<dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Vector of captured tensors (one per recurrent layer). </p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17captureConvStatesE7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17captureConvStatesE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17captureConvStatesE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::captureConvStates__int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1aef7695f7681b809c2c26bd30a83eff46"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">captureConvStates</span></span></span><span class="sig-paren">(</span>
-
-<dl>
-<dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">batchIdx</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
-</dl>
-
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17captureConvStatesE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Capture conv states for a single batch slot (delegates to <a class="reference internal" href="mambaCacheManager.html#classtrt__edgellm_1_1rt_1_1MambaCacheManager"><span class="std std-ref">MambaCacheManager</span></a>). </p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>batchIdx</strong> – Batch slot to capture. </p></li>
-<li><p><strong>stream</strong> – CUDA stream. </p></li>
-</ul>
-</dd>
-<dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Vector of captured tensors (one per recurrent layer). </p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager20captureAuxConvStatesE7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager20captureAuxConvStatesE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager20captureAuxConvStatesE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::captureAuxConvStates__int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1ad33ca079d2b815fa289b9819da8d84ea"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">captureAuxConvStates</span></span></span><span class="sig-paren">(</span>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager21captureResidentStatesE7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager21captureResidentStatesE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager21captureResidentStatesE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::captureResidentStates__int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1aaf6c4367ae3596d437b56094afe95bdc"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">captureResidentStates</span></span></span><span class="sig-paren">(</span>
 
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">slot</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
 </dl>
 
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20captureAuxConvStatesE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Capture every auxiliary conv state for a single resident slot. </p>
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager21captureResidentStatesE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Capture every per-slot recurrent, convolution and auxiliary state for a single resident slot. </p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -1651,14 +1663,14 @@
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>One tensor per auxiliary state, in configured order; empty when there are none. </p>
+<dd class="field-even"><p>One <code class="docutils literal notranslate"><span class="pre">[1]</span> <span class="pre">+</span> <span class="pre">shape</span></code> tensor per state, ordered as fixedStateSpecs declares; empty when the model carries no per-slot state. </p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager20restoreAuxConvStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager20restoreAuxConvStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager20restoreAuxConvStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::restoreAuxConvStates__std::vector:rt::Tensor:CR.int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1aa6c833ac0224b4dfbbac0db9c74cc916"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">restoreAuxConvStates</span></span></span><span class="sig-paren">(</span>
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager21restoreResidentStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager21restoreResidentStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager21restoreResidentStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::restoreResidentStates__std::vector:rt::Tensor:CR.int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1a88e65eca9f3e599e3d5960fac43b1763"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">restoreResidentStates</span></span></span><span class="sig-paren">(</span>
 
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">rt</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">saved</span></span></em>,</dd>
@@ -1666,27 +1678,13 @@
 <dd><em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em></dd>
 </dl>
 
-<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20restoreAuxConvStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Restore auxiliary conv states into a single resident slot, zeroing any the capture lacks. </p>
+<span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager21restoreResidentStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
+<dd><p>Restore per-slot states into a single resident slot, zeroing any the capture lacks so a checkpoint taken before a state existed resumes that state from zero. </p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>saved</strong> – Tensors from captureAuxConvStates, or empty to start the slot from zero. </p></li>
+<li><p><strong>saved</strong> – Tensors from captureResidentStates, or empty to start the slot from zero. </p></li>
 <li><p><strong>slot</strong> – Target resident state-pool row. </p></li>
-<li><p><strong>stream</strong> – CUDA stream. </p></li>
-</ul>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager18clearAuxConvStatesE7int32_t12cudaStream_t">
-<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager18clearAuxConvStatesE7int32_t12cudaStream_t"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager18clearAuxConvStatesE7int32_t12cudaStream_t"></span><span id="trt_edgellm::rt::HybridCacheManager::clearAuxConvStates__int32_t.cudaStream_t"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1adca83143a2a0c6a38e473bd8ddb60a9d"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">clearAuxConvStates</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">slot</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cudaStream_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">stream</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18clearAuxConvStatesE7int32_t12cudaStream_t" title="Link to this definition">#</a><br /></dt>
-<dd><p>Zero every auxiliary conv state for a single resident slot. </p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>slot</strong> – Resident state-pool row to clear. </p></li>
 <li><p><strong>stream</strong> – CUDA stream. </p></li>
 </ul>
 </dd>
@@ -1700,6 +1698,24 @@
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
 <dd class="field-odd"><p>Reference to the stored configuration. </p>
+</dd>
+</dl>
+</dd></dl>
+
+</div>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-static-functions">Public Static Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager15fixedStateSpecsERK6Config">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager15fixedStateSpecsERK6Config"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager15fixedStateSpecsERK6Config"></span><span id="trt_edgellm::rt::HybridCacheManager::fixedStateSpecs__ConfigCR"></span><span class="target" id="classtrt__edgellm_1_1rt_1_1HybridCacheManager_1acdad0fe9ae40bb387dcc4fdc83a6e6d3"></span><span class="k"><span class="pre">static</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="fixedSizeStateTypes.html#_CPPv4N11trt_edgellm2rt9StateSpecE" title="trt_edgellm::rt::StateSpec"><span class="n"><span class="pre">StateSpec</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">fixedStateSpecs</span></span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">Config</span></span><span class="w"> </span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">config</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager15fixedStateSpecsERK6Config" title="Link to this definition">#</a><br /></dt>
+<dd><p>The per-slot states this manager carries, in canonical fixed-state order. </p>
+<p>Order is each recurrent layer’s mixer and convolution states, then standalone fixed-size states, then auxiliary convolution states. Snapshots and system-prompt checkpoints use this same order. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>config</strong> – The configuration a manager was or will be built from. </p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>One <a class="reference internal" href="fixedSizeStateTypes.html#structtrt__edgellm_1_1rt_1_1StateSpec"><span class="std std-ref">StateSpec</span></a> per per-slot state; empty when the model carries none. </p>
 </dd>
 </dl>
 </dd></dl>
@@ -1739,6 +1755,51 @@
 </div>
 </dd></dl>
 
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroupE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroupE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroupE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">TreeKVCommitGroup</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroupE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Accepted-path copies are grouped by physical namespace as well as head geometry. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7storageE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7storageE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7storageE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::storage__KVCacheStorageKind"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1a2223ea3062d4733953437b1e4495087c"></span><span class="n"><span class="pre">KVCacheStorageKind</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">storage</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7storageE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7headDimE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7headDimE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7headDimE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::headDim__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1ab063e55355753fe4369acd56a06d257b"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">headDim</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7headDimE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup10maxKVHeadsE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup10maxKVHeadsE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup10maxKVHeadsE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::maxKVHeads__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1a9a7654a7a4fc9327ff0afad5ff6c743f"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">maxKVHeads</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup10maxKVHeadsE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup8numPagesE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup8numPagesE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup8numPagesE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::numPages__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1aefc1b9013c2ae90c5c770fbb73750c9a"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numPages</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup8numPagesE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup9numLayersE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup9numLayersE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup9numLayersE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::numLayers__int32_t"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1aa09177e9130c7b4068d04fb630ff99e2"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numLayers</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup9numLayersE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup16deviceLayerInfosE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup16deviceLayerInfosE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup16deviceLayerInfosE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::deviceLayerInfos__Tensor"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1aadcaf69175e78a740d54218342dfde21"></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">deviceLayerInfos</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup16deviceLayerInfosE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup14hostLayerInfosE">
+<span id="_CPPv3N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup14hostLayerInfosE"></span><span id="_CPPv2N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup14hostLayerInfosE"></span><span id="trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup::hostLayerInfos__Tensor"></span><span class="target" id="structtrt__edgellm_1_1rt_1_1HybridCacheManager_1_1TreeKVCommitGroup_1aa5b49a3fab1f2ebe07b1267e45290ec6"></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">hostLayerInfos</span></span></span><a class="headerlink" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup14hostLayerInfosE" title="Link to this definition">#</a><br /></dt>
+<dd><p>Pinned upload storage retained until the group’s device work completes. </p>
+</dd></dl>
+
+</div>
+</dd></dl>
+
 </dd></dl>
 
 <dl class="cpp struct">
@@ -1770,6 +1831,51 @@
 <dt class="sig sig-object cpp">
 <span class="target" id="id3"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">maxKVHeads</span></span></span><br /></dt>
 <dd><p>Maximum numKVHeads across layers in this group. </p>
+</dd></dl>
+
+</div>
+</dd></dl>
+
+<dl class="cpp struct">
+<dt class="sig sig-object cpp">
+<span class="target" id="id12"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">TreeKVCommitGroup</span></span></span><br /></dt>
+<dd><p>Accepted-path copies are grouped by physical namespace as well as head geometry. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id5"></span><span class="n"><span class="pre">KVCacheStorageKind</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">storage</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id6"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">headDim</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id7"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">maxKVHeads</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id8"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numPages</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id9"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">numLayers</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id10"></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">deviceLayerInfos</span></span></span><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp">
+<span class="target" id="id11"></span><a class="reference internal" href="../common/tensor.html#_CPPv4N11trt_edgellm2rt6TensorE" title="trt_edgellm::rt::Tensor"><span class="n"><span class="pre">Tensor</span></span></a><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">hostLayerInfos</span></span></span><br /></dt>
+<dd><p>Pinned upload storage retained until the group’s device work completes. </p>
 </dd></dl>
 
 </div>
@@ -1827,11 +1933,6 @@
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::HybridCacheManager</span></code></a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerTypeE"><code class="docutils literal notranslate"><span class="pre">LayerType</span></code></a><ul class="nav section-nav flex-column">
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerType10kAttentionE"><code class="docutils literal notranslate"><span class="pre">kAttention</span></code></a></li>
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9LayerType6kMambaE"><code class="docutils literal notranslate"><span class="pre">kMamba</span></code></a></li>
-</ul>
-</li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerEv"><code class="docutils literal notranslate"><span class="pre">HybridCacheManager()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERK6Config12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">HybridCacheManager()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManagerD0Ev"><code class="docutils literal notranslate"><span class="pre">~HybridCacheManager()</span></code></a></li>
@@ -1840,7 +1941,8 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18HybridCacheManagerERR18HybridCacheManager"><code class="docutils literal notranslate"><span class="pre">HybridCacheManager()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManageraSERR18HybridCacheManager"><code class="docutils literal notranslate"><span class="pre">operator=()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager9numLayersEv"><code class="docutils literal notranslate"><span class="pre">numLayers()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager12getLayerTypeE7int32_t"><code class="docutils literal notranslate"><span class="pre">getLayerType()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager16isAttentionLayerE7int32_t"><code class="docutils literal notranslate"><span class="pre">isAttentionLayer()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager16isRecurrentLayerE7int32_t"><code class="docutils literal notranslate"><span class="pre">isRecurrentLayer()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18getCombinedKVCacheE7int32_t"><code class="docutils literal notranslate"><span class="pre">getCombinedKVCache()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager18getCombinedKVCacheE7int32_t"><code class="docutils literal notranslate"><span class="pre">getCombinedKVCache()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18getSeparateKVCacheE7int32_t"><code class="docutils literal notranslate"><span class="pre">getSeparateKVCache()</span></code></a></li>
@@ -1854,10 +1956,15 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager27getIntermediateAuxConvStateE7int32_t"><code class="docutils literal notranslate"><span class="pre">getIntermediateAuxConvState()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager32reshapeIntermediateAuxConvStatesE7int32_t7int32_t"><code class="docutils literal notranslate"><span class="pre">reshapeIntermediateAuxConvStates()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager28scatterAcceptedAuxConvStatesERKN2rt6TensorERKN2rt6TensorE12cudaStream_tPKN2rt6TensorE"><code class="docutils literal notranslate"><span class="pre">scatterAcceptedAuxConvStates()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager9liveStateERK9StateSpec"><code class="docutils literal notranslate"><span class="pre">liveState()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17getKVCacheManagerEv"><code class="docutils literal notranslate"><span class="pre">getKVCacheManager()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager17getKVCacheManagerEv"><code class="docutils literal notranslate"><span class="pre">getKVCacheManager()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20getMambaCacheManagerEv"><code class="docutils literal notranslate"><span class="pre">getMambaCacheManager()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv"><code class="docutils literal notranslate"><span class="pre">getFixedSizeStateManager()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager24getFixedSizeStateManagerEv"><code class="docutils literal notranslate"><span class="pre">getFixedSizeStateManager()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager16clearFixedStatesE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">clearFixedStates()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager24getRecurrentCommitPolicyEv"><code class="docutils literal notranslate"><span class="pre">getRecurrentCommitPolicy()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager18getKVHeadDimGroupsEv"><code class="docutils literal notranslate"><span class="pre">getKVHeadDimGroups()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager21getTreeKVCommitGroupsEv"><code class="docutils literal notranslate"><span class="pre">getTreeKVCommitGroups()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17getKVCacheLengthsEv"><code class="docutils literal notranslate"><span class="pre">getKVCacheLengths()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20resetForNewSequencesERKN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">resetForNewSequences()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20commitSequenceLengthERKN2rt6TensorE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">commitSequenceLength()</span></code></a></li>
@@ -1873,17 +1980,25 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17clearResidentSlotE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">clearResidentSlot()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager14captureKVCacheE7int32_t7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">captureKVCache()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager14restoreKVCacheERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">restoreKVCache()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager22captureRecurrentStatesE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">captureRecurrentStates()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17captureConvStatesE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">captureConvStates()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20captureAuxConvStatesE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">captureAuxConvStates()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager20restoreAuxConvStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">restoreAuxConvStates()</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18clearAuxConvStatesE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">clearAuxConvStates()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager21captureResidentStatesE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">captureResidentStates()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager21restoreResidentStatesERKNSt6vectorIN2rt6TensorEEE7int32_t12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">restoreResidentStates()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK11trt_edgellm2rt18HybridCacheManager9getConfigEv"><code class="docutils literal notranslate"><span class="pre">getConfig()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager15fixedStateSpecsERK6Config"><code class="docutils literal notranslate"><span class="pre">fixedStateSpecs()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18KVHeadDimGroupViewE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::HybridCacheManager::KVHeadDimGroupView</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18KVHeadDimGroupView16deviceLayerInfosE"><code class="docutils literal notranslate"><span class="pre">deviceLayerInfos</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18KVHeadDimGroupView9numLayersE"><code class="docutils literal notranslate"><span class="pre">numLayers</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18KVHeadDimGroupView7headDimE"><code class="docutils literal notranslate"><span class="pre">headDim</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager18KVHeadDimGroupView10maxKVHeadsE"><code class="docutils literal notranslate"><span class="pre">maxKVHeads</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroupE"><code class="docutils literal notranslate"><span class="pre">trt_edgellm::rt::HybridCacheManager::TreeKVCommitGroup</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7storageE"><code class="docutils literal notranslate"><span class="pre">storage</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup7headDimE"><code class="docutils literal notranslate"><span class="pre">headDim</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup10maxKVHeadsE"><code class="docutils literal notranslate"><span class="pre">maxKVHeads</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup8numPagesE"><code class="docutils literal notranslate"><span class="pre">numPages</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup9numLayersE"><code class="docutils literal notranslate"><span class="pre">numLayers</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup16deviceLayerInfosE"><code class="docutils literal notranslate"><span class="pre">deviceLayerInfos</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N11trt_edgellm2rt18HybridCacheManager17TreeKVCommitGroup14hostLayerInfosE"><code class="docutils literal notranslate"><span class="pre">hostLayerInfos</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1979,9 +2094,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

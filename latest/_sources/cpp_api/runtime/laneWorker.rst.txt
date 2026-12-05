@@ -1,0 +1,13 @@
+Lane Worker
+===========
+
+.. doxygenclass:: trt_edgellm::rt::multiStage::LaneWorker
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenclass:: trt_edgellm::rt::multiStage::StallWatch
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+

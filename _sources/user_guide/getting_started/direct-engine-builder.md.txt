@@ -62,7 +62,7 @@ built engine without a usable prefill kernel.
 The default flow supplies checkpoint weights as external engine inputs.
 `--weightless-engine` instead builds named null-weight constants and refits
 them from the checkpoint during runtime initialization, before creating the
-execution context. Refit runs once per engine load, not per inference request;
+execution context. Refit runs during engine loading, not per inference request;
 the original checkpoint is still required.
 
 Speculative base and draft engines are refit independently from their existing
@@ -83,9 +83,17 @@ TensorRT and reduces peak build and runtime memory; the shared weight is still
 absent from the serialized plan. Untied or incompatible weight layouts retain
 their normal refit behavior.
 
-Refit initialization temporarily holds source weights alongside the engine's
-final weights. The source storage is released after refit completes, before
-execution-context creation.
+The runtime loads and refits weights through one reusable GPU staging buffer
+sized to the largest dependency group. TensorRT dependencies,
+checkpoint-transform prerequisites, and storage aliases stay in the same group.
+The runtime packs whole groups into batches that fit the buffer, counting shared
+storage only once. The number of refit calls depends on the group sizes. The
+runtime logs the actual staging size, batch count, and refit duration.
+
+Allow additional startup memory for this staging buffer, checkpoint transforms,
+and TensorRT's own allocations. The buffer is released after all weights have
+been populated, before execution-context creation. Peak startup memory is not
+the same as steady-state inference memory.
 
 ### TensorRT requirements
 
@@ -299,16 +307,17 @@ build/bin/llm_inference \
   --output-file=/path/to/output.json
 ```
 
-TTS uses the model-specific runtime:
+Speech output from Qwen3-Omni and Qwen3-TTS builds runs through
+`multistage_inference`, which reads the `multistage_config.json` graph that the
+build writes into the output directory. `llm_inference` does not output speech.
+See [Multi-Stage Graph](../../developer_guide/software-design/multi-stage-graph.md):
 
 ```bash
-build/bin/qwen3_tts_inference \
-  --talker-engine-dir=/path/to/engines/talker \
-  --code2wav-engine-dir=/path/to/engines/code2wav \
-  --tokenizer-dir=/path/to/engines/talker \
-  --clone-encoder-dir=/path/to/engines/clone_encoders \
+build/bin/multistage_inference \
+  --config=/path/to/engines \
   --checkpoint-dir=/path/to/checkpoint \
   --input-file=/path/to/input.json \
+  --output-file=/path/to/output.json \
   --output-audio-dir=/path/to/audio-output
 ```
 
@@ -526,12 +535,13 @@ decoding is not supported.
 
 ## Support And Validation Status
 
-The explicit registry includes Llama, Mistral, Qwen2, Qwen3, Qwen3-MoE,
-Qwen2/2.5/3-VL, Qwen3.5 dense and MoE, Qwen3-ASR, Qwen3-Omni, Qwen3-Omni-Next,
-Qwen3-TTS, InternVL3/3.5, Phi-4 Multimodal, Nemotron-H/Omni, Gemma4 and Gemma4
-Unified, DiffusionGemma, Cosmos3, Alpamayo, pi0.5, and GR00T N1.7. EAGLE3, EAGLE-4,
-MTP, DFlash/DFlash2, LiLiCorr, JetSpec, DSpark, and Gemma4 assistant drafts use
-model-owned speculative definitions. Unsupported `model_type` values fail before
+The explicit registry includes Llama, LFM2, Mistral, Qwen2, Qwen3, Qwen3-MoE,
+Qwen2/2.5/3-VL, Qwen3.5 dense and MoE, Qwen3-ASR, Qwen3-Omni,
+Qwen3-TTS, InternVL3/3.5, Phi-4 Multimodal,
+Nemotron-H/Omni, Gemma4 and Gemma4 Unified, DiffusionGemma, Cosmos3,
+Alpamayo, pi0.5, and GR00T N1.7. EAGLE3, EAGLE-4, MTP, DFlash/DFlash2,
+LiLiCorr, JetSpec, DSpark, and Gemma4 assistant drafts use model-owned
+speculative definitions. Unsupported `model_type` values fail before
 TensorRT network creation and list the registered choices.
 
 The following table distinguishes implementation from automatic direct-builder
@@ -540,6 +550,7 @@ CI coverage. An implemented row can still have model-specific restrictions.
 | Capability | Frontend status | Direct-builder L0 coverage |
 |---|---|---|
 | FP16/BF16 dense LLM | Implemented | Qwen2.5 on A30 |
+| LFM2 short-convolution/attention hybrid | FP16 execution, including BF16 checkpoint conversion | On-demand custom L0: LFM2.5-2.6B on B100; three-layer PyTorch parity on A30 |
 | FP8 and block-wise FP8 dense LLM | Implemented | Qwen2.5 on RTX 5090 |
 | NVFP4 dense LLM | Implemented | Qwen3 on RTX 5090 |
 | Qwen3-family MoE through TensorRT's native MoE layer (`--trt-native-moe`) | Implemented for FP16 and NVFP4 W4A8 experts | Qwen3-30B-A3B NVFP4 few-layer parity on B100 (TensorRT >= 11.3) |
@@ -563,6 +574,28 @@ Known gaps relative to the supported ToT workflow are tracked explicitly:
 
 These limitations apply to the experimental direct builder, not the supported
 ONNX workflow.
+
+### LFM2
+
+`LiquidAI/LFM2.5-2.6B` uses the ordinary checkpoint-direct build and inference
+commands. The frontend maps provider projection and normalization weights to
+shared builder operations and emits the same runtime state contract as the
+ONNX frontend. Convolution-only layers use fixed-size convolution histories;
+attention layers use paged KV caches. No Mamba or GDN recurrent mixer is involved.
+
+This family supports FP16 weights, embeddings, output head, and KV cache on a
+single GPU. Quantized checkpoints, FP8 embeddings or KV cache, tensor
+parallelism, speculative decoding, LoRA, and vocabulary reduction are rejected.
+With the default external-weight policy, pass `--checkpointDir` to the C++
+runtime as described above.
+
+The learned convolution kernels use the same checkpoint-backed weight policy
+as the projections and normalization weights. In
+[experimental weightless refit mode](#experimental-weightless-refit-mode),
+these weights become named refit constants. The tied embedding and output
+head retain shared external storage, and the generated zero convolution biases
+remain constants. The TensorRT and native-runtime requirements for that mode
+still apply.
 
 ## Build-Time Comparison
 

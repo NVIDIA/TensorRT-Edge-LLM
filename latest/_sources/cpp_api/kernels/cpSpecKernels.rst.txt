@@ -1,6 +1,16 @@
 Cp Spec Kernels
 ===============
 
+.. doxygenstruct:: trt_edgellm::kernel::CpSpecFrameState
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenstruct:: trt_edgellm::kernel::CpSpecRoundPlanes
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
 .. doxygenfunction:: trt_edgellm::kernel::cpSpecSupportsVocab
    :project: TensorRT Edge-LLM
 
@@ -11,5 +21,17 @@ Cp Spec Kernels
    :project: TensorRT Edge-LLM
 
 .. doxygenfunction:: trt_edgellm::kernel::cpSpecProbabilisticAccept
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::kernel::cpSpecBeginFrame
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::kernel::cpSpecCommitCodeOne
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::kernel::cpSpecBeginRound
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::kernel::cpSpecCommitRound
    :project: TensorRT Edge-LLM
 

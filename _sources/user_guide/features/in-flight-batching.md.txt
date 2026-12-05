@@ -42,12 +42,12 @@ default.
 | Direct Python API | One call at a time | Calls from several threads overlap, up to the same batch-plus-queue limit; extra callers block |
 
 Each request decodes with its own sampling parameters (temperature, top-k,
-top-p, seed), `max_tokens` and logprobs setting, so requests that differ in
-these join a running batch directly. A request whose thinking mode differs from
-the running requests' waits until they have finished and is then admitted on its
-own terms. Guided decoding is stricter: a guided request waits the same way but
-then runs alone, and nothing joins it until it finishes. The `scheduling`
-counters in `/health` show how often a request had to wait and why
+top-p, seed, penalties), `max_tokens` and logprobs setting, so requests that
+differ in these join a running batch directly. A request whose thinking mode
+differs from the running requests' waits until they have finished and is then
+admitted on its own terms. Guided decoding is stricter: a guided request waits
+the same way but then runs alone, and nothing joins it until it finishes. The
+`scheduling` counters in `/health` show how often a request had to wait and why
 (`stalls_incompatible`, `stalls_guided`, `stalls_no_capacity`).
 
 ## Scheduling Modes
@@ -241,8 +241,8 @@ requests, when all of these hold:
   requests are never evicted to make room.
 - Its sampling parameters match the running requests': temperature, top-p,
   top-k, the number of logprobs, `enable_thinking`, whether a sampling seed is
-  set, `skip_special_tokens` and the context-cache policies. `max_tokens` may
-  differ.
+  set, `skip_special_tokens` and the context-cache policies. `max_tokens` and
+  penalties may differ.
 - It is not a request that runs alone (guided decoding, or media under a
   visual-token pruner), and no such request is running.
 
@@ -292,8 +292,8 @@ error message; they are never silently served one at a time.
 | KV cache reuse (`--enable-context-reuse`) | Served; a joining request reuses a published prefix at admission |
 | Guided decoding | Accepted, but never batched: a guided request waits for the running requests to finish, then runs alone, and no other request joins it while it runs |
 | Audio output (Qwen3-Omni speech, standalone Qwen3-TTS) | Not available. An Omni bundle starts text-only: its speech engines are not loaded and `/v1/audio/speech` or audio output on chat is refused per request. A standalone TTS model refuses the flag at startup |
-| Speculative decoding (MTP, EAGLE, DFlash, DSpark and the rest) | Served, with or without `--enable-context-reuse`; see [Speculative Decoding](#speculative-decoding) |
-| Bounded sliding-window KV storage (`swaKVCacheMode=bounded`) | Refused at startup; use full KV storage |
+| Speculative decoding (MTP, EAGLE, DFlash, DSpark and the rest) | Served, with or without `--enable-context-reuse`. A request with `disable_spec_decode` runs on the default decoder as on the blocking path: it waits for the speculative requests in flight to finish, and batches with other such requests. A speculative request whose temperature, top-p or top-k differ from the running speculative requests' waits for them to finish in the same way; penalties may differ. On a hybrid model (Qwen3.5) with context reuse, a request must set `cache_generated_tokens: false`, as without the flag |
+| Sliding-window attention (SWA) | Served with full-capacity KV storage, selected automatically by the server and Python API before loading executors. The attention window is unchanged. Bounded SWA KV storage is not supported under in-flight batching |
 | Tensor parallelism | Not available; the server and Python API run on a single device in this release |
 | Hybrid Mamba models (Nemotron-H) | Starts and batches |
 

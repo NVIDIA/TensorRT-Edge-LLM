@@ -1,11 +1,6 @@
 Block Index
 ===========
 
-.. doxygenclass:: trt_edgellm::rt::BaseBlockIndex
-   :project: TensorRT Edge-LLM
-   :members:
-   :undoc-members:
-
 .. doxygenclass:: trt_edgellm::rt::SpecPagedStateIndex
    :project: TensorRT Edge-LLM
    :members:

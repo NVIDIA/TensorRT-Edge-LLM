@@ -417,7 +417,7 @@ window.runMermaid = runMermaid;</script>
     <script>
         DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -434,7 +434,7 @@ window.runMermaid = runMermaid;</script>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.0" />
+  <meta name="docsearch:version" content="0.12.1" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -770,6 +770,10 @@ window.runMermaid = runMermaid;</script>
 <ul class="nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="../../user_guide/performance/performance-benchmarks.html">Performance Benchmarks</a></li>
 </ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Tech Blogs</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/tech_blogs/speculative-decoding-method-comparison.html">Speculative Decoding Method Comparison on Jetson AGX Thor</a></li>
+</ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Software Design</span></p>
 <ul class="current nav bd-sidenav">
 <li class="toctree-l1"><a class="reference internal" href="checkpoint-export.html">Checkpoint Exporter Design</a></li>
@@ -815,6 +819,11 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/action/alpamayo1RunnerUtils.html">Alpamayo1 Runner Utils</a></li>
 </ul>
 </details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/backends/index.html">Backends Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/builtinBackends.html">Builtin Backends</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/backends/templateBackend.html">Template Backend</a></li>
+</ul>
+</details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/builder/index.html">Builder Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/actionBuilder.html">Action Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/builder/audioBuilder.html">Audio Builder</a></li>
@@ -847,6 +856,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaMacros.html">CUDA Macros</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/cudaUtils.html">CUDA Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dataType.html">Data Type</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/dynamicLibrary.html">Dynamic Library</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/executionPhase.html">Execution Phase</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/fileUtils.html">File Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/common/hashUtils.html">Hash Utils</a></li>
@@ -941,6 +951,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4PluginV1Repack.html">Int4 Plugin V1 Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4QkvScaleConcat.html">Int4 Qkv Scale Concat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/int4SourceAccessors.html">Int4 Source Accessors</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsDecode.html">Iq2 Xxs Decode</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/iq2XxsRepack.html">Iq2 Xxs Repack</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel.html">Kernel</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/kernel_selector.html">Kernel Selector</a></li>
@@ -1009,6 +1020,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/utilKernels.html">Util Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/vectorizedTypes.html">Vectorized Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/videoSparseAttentionRunner.html">Video Sparse Attention Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SelectorTable.html">W2a16 Selector Table</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMGemm.html">W2a16 Small M GEMM</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/w2a16SmallMMoe.html">W2a16 Small M Moe</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/kernels/xqaKernelSupport.html">XQA Kernel Support</a></li>
@@ -1030,6 +1042,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/gemma4ViTRunner.html">Gemma4 ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/imageUtils.html">Image Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/internViTRunner.html">Intern ViT Runner</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/lfm3vlViTRunner.html">Lfm3vl ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Engine.html">Minimax H3 Engine</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/minimaxH3Stages.html">Minimax H3 Stages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/modelTypes.html">Model Types</a></li>
@@ -1044,6 +1057,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/qwenViTRunner.html">Qwen ViT Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunner.html">Talker Runner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerRunnerKeys.html">Talker Runner Keys</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTextFeed.html">Talker Text Feed</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/multimodal/talkerTokenIds.html">Talker Token Ids</a></li>
 </ul>
 </details></li>
@@ -1100,10 +1114,12 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockDiffusionDecoder.html">Block Diffusion Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockHash.html">Block Hash</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockIndex.html">Block Index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/blockTree.html">Block Tree</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/boundedSwaKVPageManager.html">Bounded Swa KV Page Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/cacheRecord.html">Cache Record</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointReader.html">Checkpoint Reader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/checkpointWeightAssemble.html">Checkpoint Weight Assemble</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/chunkStream.html">Chunk Stream</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/collectiveGroup.html">Collective Group</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactCapability.html">Compact Capability</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/compactMediaReservation.html">Compact Media Reservation</a></li>
@@ -1133,6 +1149,8 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/engineExecutor.html">Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/evictionPlanner.html">Eviction Planner</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/externalWeightManager.html">External Weight Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateManager.html">Fixed Size State Manager</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/fixedSizeStateTypes.html">Fixed Size State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gdnConvCommitPolicy.html">Gdn Conv Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4EmbeddingPreprocessor.html">Gemma4 Embedding Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/gemma4MTPDecoder.html">Gemma4 Mtp Decoder</a></li>
@@ -1145,6 +1163,8 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/jumpForward.html">Jump Forward</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvCacheManager.html">KV Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/kvPageTable.html">KV Page Table</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneSignal.html">Lane Signal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/laneWorker.html">Lane Worker</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/layerDebugger.html">Layer Debugger</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmEngineConfig.html">LLM Engine Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/llmInferenceRuntime.html">LLM Inference Runtime</a></li>
@@ -1154,7 +1174,6 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/logitBias.html">Logit Bias</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/loraManager.html">Lora Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mamba2CommitPolicy.html">Mamba2 Commit Policy</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/mambaCacheManager.html">Mamba Cache Manager</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/managedKVCacheRequest.html">Managed KV Cache Request</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/melSpectrogram.html">Mel Spectrogram</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/modelArtifacts.html">Model Artifacts</a></li>
@@ -1166,6 +1185,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ncclCollectiveBackend.html">Nccl Collective Backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/ngramRowIds.html">Ngram Row Ids</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/parallelConfig.html">Parallel Config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/penalty.html">Penalty</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pipelineIO.html">Pipeline Io</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleCache.html">Ple Cache</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleFileUtils.html">Ple File Utils</a></li>
@@ -1175,13 +1195,10 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRowStore.html">Ple Row Store</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleRuntimeConfig.html">Ple Runtime Config</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/pleTable.html">Ple Table</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen3OmniTTSRuntime.html">Qwen3 Omni Tts Runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/qwen4ExpNgramPreprocessor.html">Qwen4 Exp Ngram Preprocessor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/raggedBatchBuilder.html">Ragged Batch Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicy.html">Recurrent Commit Policy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentCommitPolicyFactory.html">Recurrent Commit Policy Factory</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateManager.html">Recurrent State Manager</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/recurrentStateTypes.html">Recurrent State Types</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/refitWeights.html">Refit Weights</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/registryBuilder.html">Registry Builder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/requestStableRng.html">Request Stable Rng</a></li>
@@ -1213,6 +1230,7 @@ window.runMermaid = runMermaid;</script>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelNcclResources.html">Tensor Parallel Nccl Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorParallelPluginResources.html">Tensor Parallel Plugin Resources</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/tensorRegistry.html">Tensor Registry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/trtEngineExecutor.html">TRT Engine Executor</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/vanillaDecoder.html">Vanilla Decoder</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visionGather.html">Vision Gather</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/runtime/visualTokenPruner.html">Visual Token Pruner</a></li>
@@ -1284,6 +1302,7 @@ window.runMermaid = runMermaid;</script>
 </details></li>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../../cpp_api/sampler/index.html">Sampler Module</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/diffusionGemmaSampling.html">Diffusion Gemma Sampling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/penaltyKernels.html">Penalty Kernels</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/sampler/sampling.html">Sampling</a></li>
 </ul>
 </details></li>
@@ -1376,7 +1395,8 @@ the audio and visual encoders in front of the thinker. Qwen3-TTS has no thinker;
 its talker speaks the text it is given. The multi-stage graph records which
 engines a deployment has, and which output feeds which input, in one file,
 <code class="docutils literal notranslate"><span class="pre">multistage_config.json</span></code>, that the builder writes next to the engines.
-<code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> loads that file and runs requests through it.</p>
+<code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> loads that file and runs requests through it; it is the
+C++ binary that outputs speech.</p>
 <p>A build whose only components are an <code class="docutils literal notranslate"><span class="pre">llm</span></code> and its audio or visual encoders gets
 a one-stage graph, so LLMs, VLMs, and ASR models also run through
 <code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code>. MiniMax-H3 runs its text encoder, denoiser, and audio
@@ -1408,7 +1428,17 @@ without building anything, run:</p>
 encoders in <code class="docutils literal notranslate"><span class="pre">audio/</span></code> and <code class="docutils literal notranslate"><span class="pre">visual/</span></code> under <code class="docutils literal notranslate"><span class="pre">$ENG</span></code> or <code class="docutils literal notranslate"><span class="pre">$ENG/multimodal</span></code>, and for
 every other engine in its own subdirectory, such as <code class="docutils literal notranslate"><span class="pre">$ENG/talker</span></code>,
 <code class="docutils literal notranslate"><span class="pre">$ENG/code_predictor</span></code>, and <code class="docutils literal notranslate"><span class="pre">$ENG/code2wav</span></code>. An engine anywhere else is left out
-of the graph.</p>
+of the graph, along with every stage that needs it. A warning names each such
+component that <code class="docutils literal notranslate"><span class="pre">--components</span> <span class="pre">all</span></code> builds, with the paths tried.</p>
+<p>Add <code class="docutils literal notranslate"><span class="pre">--streaming</span></code> to either command for a graph that streams speech: the
+thinker, the talker, and the vocoder each run on a lane of their own, so the
+talker starts on the reply’s first tokens and the vocoder on the talker’s first
+frames, and the vocoder’s first window is short. A graph with no thinker, such
+as a Qwen3-TTS graph, keeps one lane and gets only the short first window: there
+the first window, vocoded beside the talker’s next frames, reaches the caller
+later than vocoded between them. Only a <code class="docutils literal notranslate"><span class="pre">chunk_stream</span></code> edge can cross lanes, so a
+graph whose stages hand each other device tensors, such as a <code class="docutils literal notranslate"><span class="pre">minimax_h3</span></code> graph,
+keeps one lane. See <a class="reference internal" href="#stream-speech">Stream speech</a>.</p>
 <p>The builder writes no graph, and logs why, for a tensor-parallel build, a
 <code class="docutils literal notranslate"><span class="pre">qwen3_omni_moe</span></code> build without its <code class="docutils literal notranslate"><span class="pre">llm</span></code> component, or a build
 with a component that no stage runs, such as an action expert.</p>
@@ -1434,12 +1464,14 @@ its speech stages. <code class="docutils literal notranslate"><span class="pre">
 </div>
 <p>The request file has the format that <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> reads (see
 <a class="reference internal" href="../../user_guide/format/input-format.html"><span class="std std-doc">Input format</span></a>) or, for Qwen3-TTS, the
-format that <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code> reads (see
-<a class="reference internal" href="../../user_guide/examples/tts.html#input-file-format"><span class="std std-ref">TTS input file format</span></a>).
-Each entry in <code class="docutils literal notranslate"><span class="pre">predictions.json</span></code> has the fields <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> writes, the
-audio fields of <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code> for speech, and <code class="docutils literal notranslate"><span class="pre">ok</span></code>, <code class="docutils literal notranslate"><span class="pre">error</span></code>, and
-per-stage details in <code class="docutils literal notranslate"><span class="pre">stages</span></code>. <code class="docutils literal notranslate"><span class="pre">--output-audio-dir</span></code> receives <code class="docutils literal notranslate"><span class="pre">audio_req&lt;i&gt;.wav</span></code>
-and the talker’s codes as <code class="docutils literal notranslate"><span class="pre">rvq_req&lt;i&gt;.safetensors</span></code>.</p>
+<a class="reference internal" href="../../user_guide/examples/tts.html#input-file-format"><span class="std std-ref">TTS input file format</span></a>.
+Talker and code-predictor sampling keys (<code class="docutils literal notranslate"><span class="pre">talker_*</span></code>, <code class="docutils literal notranslate"><span class="pre">cp_*</span></code>, <code class="docutils literal notranslate"><span class="pre">subtalker_*</span></code>)
+take effect at the top level and in each request’s <code class="docutils literal notranslate"><span class="pre">sampling</span></code> object.
+Each entry in <code class="docutils literal notranslate"><span class="pre">predictions.json</span></code> has the fields <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> writes; for
+speech, <code class="docutils literal notranslate"><span class="pre">audio_file</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_samples</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_sample_rate</span></code>, <code class="docutils literal notranslate"><span class="pre">audio_duration_ms</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">rvq_file</span></code>; and <code class="docutils literal notranslate"><span class="pre">ok</span></code>, <code class="docutils literal notranslate"><span class="pre">error</span></code>, and per-stage details in <code class="docutils literal notranslate"><span class="pre">stages</span></code>.
+<code class="docutils literal notranslate"><span class="pre">--output-audio-dir</span></code> receives <code class="docutils literal notranslate"><span class="pre">audio_req&lt;i&gt;.wav</span></code> and the talker’s codes as
+<code class="docutils literal notranslate"><span class="pre">rvq_req&lt;i&gt;.safetensors</span></code>, where <code class="docutils literal notranslate"><span class="pre">&lt;i&gt;</span></code> is the request’s position in the file.</p>
 <p>The following table lists common flags; <code class="docutils literal notranslate"><span class="pre">multistage_inference</span> <span class="pre">--help</span></code> lists the
 rest.</p>
 <div class="pst-scrollable-table-container"><table class="table">
@@ -1450,7 +1482,7 @@ rest.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--whole-utterance</span></code></p></td>
-<td><p>Vocode each utterance after the talker finishes it, in one pass when it fits the vocoder engine. By default, audio is vocoded in windows while the talker runs.</p></td>
+<td><p>Vocode each utterance after the talker finishes it, in one pass when it fits the vocoder engine. By default, audio is vocoded in windows while the talker runs. Like <code class="docutils literal notranslate"><span class="pre">--chunk-frames</span></code>, it also drops a streaming graph’s shorter first window.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--sampling</span> <span class="pre">JSON</span></code></p></td>
 <td><p>Default sampling settings, such as <code class="docutils literal notranslate"><span class="pre">{&quot;temperature&quot;:0.7,&quot;talker_temperature&quot;:0.9}</span></code>. Keys in the request file override them.</p></td>
@@ -1479,6 +1511,57 @@ codec frame at a time, and the vocoder processes each in turn. A cohort is also
 capped by the <code class="docutils literal notranslate"><span class="pre">max_batch</span></code> that the build wrote. Its requests must run the same
 stages with the same request fields, such as a voice, and share batch-wide
 settings such as sampling. A request that does not fit runs in a later cohort.</p>
+<p>A request’s text ends as soon as the backbone has written it, and its audio as
+soon as all of its own stages are done, while the rest of its cohort keeps
+running. The audio of a request that is cancelled or fails before all of its
+own stages are done ends when the whole cohort is done.</p>
+</section>
+<section id="stream-speech">
+<h2>Stream speech<a class="headerlink" href="#stream-speech" title="Link to this heading">#</a></h2>
+<p>In the default graph, speech starts after the thinker finishes every reply in
+the cohort. A graph built with <code class="docutils literal notranslate"><span class="pre">--streaming</span></code> differs from the default one in
+four settings, which can also be set by hand:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Setting</p></th>
+<th class="head"><p>Where</p></th>
+<th class="head"><p>Effect</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stream_lane</span></code></p></td>
+<td><p>Each stage</p></td>
+<td><p>Stages on different lanes run on their own host thread and CUDA stream, and overlap on the GPU. An edge between lanes must be a <code class="docutils literal notranslate"><span class="pre">chunk_stream</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">incremental</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">config</span></code> of the thinker and the talker</p></td>
+<td><p>The thinker decodes one round per step through a runtime session (one token, or every token a speculative round accepts) and publishes the reply as it grows. The talker prefills on the first reply token (<code class="docutils literal notranslate"><span class="pre">segments</span></code> layout) or the first four (<code class="docutils literal notranslate"><span class="pre">chunked</span></code>) and reads one more token for each frame. Behind an <code class="docutils literal notranslate"><span class="pre">incremental</span></code> thinker the talker must be <code class="docutils literal notranslate"><span class="pre">incremental</span></code> too: one that reads the reply whole refuses a reply still being written.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">max_lead</span></code></p></td>
+<td><p>The thinker</p></td>
+<td><p>Holds the thinker once it is that many tokens ahead of what the talker needs next, so that it does not take the GPU from the talker. The hold lasts as long as the talker reads the reply, so the text streams no faster than the talker reads it, about one token per frame. The check runs before each round, so a speculative thinker can pass it by the tokens one round accepts. <code class="docutils literal notranslate"><span class="pre">--streaming</span></code> sets 2.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">first_chunk_frames</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">config</span></code> of code2wav</p></td>
+<td><p>Vocodes a shorter first window, 10 frames under <code class="docutils literal notranslate"><span class="pre">--streaming</span></code>; later windows end where the default ones do.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Streaming changes when a stage runs, not what it reads: the talker reads the
+same reply tokens and the vocoder the same frames. The exception is a cohort
+whose longest prompt leaves less room in the KV cache than
+<code class="docutils literal notranslate"><span class="pre">max_generate_length</span></code> asks for: the default thinker shortens every reply in
+the cohort to that room, while an <code class="docutils literal notranslate"><span class="pre">incremental</span></code> thinker shortens each reply
+only to the room its own prompt leaves. Because an <code class="docutils literal notranslate"><span class="pre">incremental</span></code> thinker
+budgets, samples, and templates each request on its own, requests that differ
+in <code class="docutils literal notranslate"><span class="pre">max_generate_length</span></code>, in their sampling settings, or in their chat-template
+settings can also share its cohort. On a speculative thinker, requests whose
+sampling settings differ share a cohort only when it drafts for neither of
+them, since a speculative decoder takes one set per batch. For each request,
+<code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> reports <code class="docutils literal notranslate"><span class="pre">time_to_first_token_ms</span></code>,
+<code class="docutils literal notranslate"><span class="pre">time_to_first_playable_audio_ms</span></code>, <code class="docutils literal notranslate"><span class="pre">end_to_end_ms</span></code>, and <code class="docutils literal notranslate"><span class="pre">audio_stall_ms</span></code>,
+wall-clock times on the host from the start of the cohort’s run.</p>
 </section>
 <section id="the-graph-file">
 <h2>The graph file<a class="headerlink" href="#the-graph-file" title="Link to this heading">#</a></h2>
@@ -1577,34 +1660,24 @@ a factory, to the runner table in
 <code class="docutils literal notranslate"><span class="pre">cpp/runtime/multiStage/README.md</span></code>.</p></li>
 </ul>
 </section>
-<section id="differences-from-llm-inference-and-qwen3-tts-inference">
-<span id="differences-from-llm_inference-and-qwen3_tts_inference"></span><h2>Differences from <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> and <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code><a class="headerlink" href="#differences-from-llm-inference-and-qwen3-tts-inference" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">multistage_inference</span></code> runs on the same engine directory as these binaries, so
-you can compare their outputs request by request. It differs from them in these
-ways:</p>
-<ul class="simple">
-<li><p>Speech starts after the thinker finishes every reply in the cohort; there is
-no thinker-talker streaming.</p></li>
-<li><p>Requests are batched into cohorts as described in
-<a class="reference internal" href="#batch-requests">Batch requests</a>; <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> batches requests by their
-position in the file.</p></li>
-<li><p>Audio is vocoded in windows unless <code class="docutils literal notranslate"><span class="pre">--whole-utterance</span></code> is set. Audio files are
-named <code class="docutils literal notranslate"><span class="pre">audio_req&lt;i&gt;.wav</span></code> after the request’s position <code class="docutils literal notranslate"><span class="pre">&lt;i&gt;</span></code> in the file;
-<code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> writes <code class="docutils literal notranslate"><span class="pre">audio_req&lt;batch&gt;_batch&lt;row&gt;.wav</span></code>.</p></li>
-<li><p>Talker and code-predictor keys (<code class="docutils literal notranslate"><span class="pre">talker_*</span></code>, <code class="docutils literal notranslate"><span class="pre">cp_*</span></code>, <code class="docutils literal notranslate"><span class="pre">subtalker_*</span></code>) take
-effect at the top level and in each request’s <code class="docutils literal notranslate"><span class="pre">sampling</span></code> object;
-<code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> reads only the top-level <code class="docutils literal notranslate"><span class="pre">talker_*</span></code> keys and
-<code class="docutils literal notranslate"><span class="pre">repetition_penalty</span></code>.</p></li>
-</ul>
-</section>
 <section id="limits">
 <h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>A cohort is fixed when a run starts; there is no in-flight batching.</p></li>
-<li><p>No tensor parallelism. A speculative-decoding backbone serves text only.</p></li>
+<li><p>No tensor parallelism.</p></li>
+<li><p>Speculative decoding of an Omni model is not supported. The builder refuses
+<code class="docutils literal notranslate"><span class="pre">--spec-type</span></code> for <code class="docutils literal notranslate"><span class="pre">qwen3_omni_moe</span></code>, and <code class="docutils literal notranslate"><span class="pre">--graph-only</span></code> refuses engines built
+with one.</p></li>
+<li><p>An <code class="docutils literal notranslate"><span class="pre">incremental</span></code> thinker runs on a runtime session: it cannot be a diffusion
+or bounded sliding-window build, or use a context cache without live
+admission. It refuses a request that selects a LoRA adapter or carries a
+trajectory, and runs a request with guided decoding alone.</p></li>
 <li><p>Context-cache reuse and visual-token pruning are off for requests that feed
 the talker.</p></li>
-<li><p>The Python server does not read the graph.</p></li>
+<li><p>The Python server loads the graph only for speech output, built with
+<code class="docutils literal notranslate"><span class="pre">--streaming</span></code>; an Omni deployment’s backbone stage runs the server’s own
+thinker runtime and closes its session after each request, so text requests
+run between speech requests.</p></li>
 </ul>
 </section>
 </section>
@@ -1661,9 +1734,9 @@ the talker.</p></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build-the-engines">Build the engines</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-requests">Run requests</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#batch-requests">Batch requests</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#stream-speech">Stream speech</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-graph-file">The graph file</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#add-a-model">Add a model</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#differences-from-llm-inference-and-qwen3-tts-inference">Differences from <code class="docutils literal notranslate"><span class="pre">llm_inference</span></code> and <code class="docutils literal notranslate"><span class="pre">qwen3_tts_inference</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#limits">Limits</a></li>
 </ul>
   </nav></div>
@@ -1756,9 +1829,9 @@ the talker.</p></li>
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on November 13, 2026.</p>
+  <p>Last updated on December 04, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/513dcd18291e587c80928911a480761352f3c2d8">513dcd1</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
   
 </div></div>
       

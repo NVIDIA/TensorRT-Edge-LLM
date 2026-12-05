@@ -214,8 +214,7 @@ export VISUAL_ONNX=$ONNX/vision
 ln -sf $TALKER_ONNX/hidden_projection.safetensors $ENG/talker/
 ln -sf $TALKER_ONNX/text_projection.safetensors   $ENG/talker/
 
-# 3. CodePredictor — must sit next to the Talker engine (the runtime
-#    derives its path from --talker-engine-dir as <parent>/code_predictor)
+# 3. CodePredictor — keep it in $ENG/code_predictor, next to the Talker
 ./build/bin/llm_build \
     --onnx-dir $CP_ONNX \
     --engine-dir $ENG/code_predictor \
@@ -245,9 +244,9 @@ commands write the Code2Wav engine to `$ENG/code2wav` and the audio encoder to
 `$ENG/multimodal/audio`.
 
 `--max-batch-size` can be raised to the concurrency budget needed at
-runtime. Place the CodePredictor engine in the same parent directory as
-the Talker engine — the Qwen3-Omni runtime derives its path from
-`--talker-engine-dir` (`<parent>/code_predictor`).
+runtime. Keep the engines in the directories that these commands use: the
+graph step in Part 5 looks for the Talker, CodePredictor, and Code2Wav engines
+in `$ENG/talker`, `$ENG/code_predictor`, and `$ENG/code2wav`.
 
 ---
 
@@ -268,9 +267,13 @@ Supported formats: `.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`.
 
 ## Part 5: Run Inference
 
-`llm_inference` drives all four scenarios. Audio output is opt-in via
-`--enable-audio-output`; without that flag only the Thinker generates text.
-The runtime detects model_type from the engine config.
+> **Note:** Speech output runs only through `multistage_inference`. The
+> `qwen3_tts_inference` binary is removed, and `llm_inference` does not output
+> speech.
+
+`llm_inference` runs Scenarios A to C, which produce text, and
+`multistage_inference` runs Scenario D, which adds speech. Both read the same
+request files.
 
 ### Scenario A: Text input → text output
 
@@ -306,74 +309,8 @@ The runtime detects model_type from the engine config.
 
 ### Scenario D: Text/audio/image input → text + speech output
 
-```bash
-./build/bin/llm_inference \
-    --engine-dir              $ENG/thinker \
-    --multimodal-engine-dir    $ENG/multimodal \
-    --talker-engine-dir        $ENG/talker \
-    --code2wav-engine-dir      $ENG/code2wav \
-    --input-file              input.json \
-    --output-file             output.json \
-    --output-audio-dir         ./audio_output \
-    --enable-audio-output \
-    --enable-thinker-talker-streaming
-```
-
-`--enable-thinker-talker-streaming` interleaves Talker prefill / decode with
-Thinker token generation so the first audio chunk is emitted before the
-Thinker text is fully complete, significantly reducing time-to-first-audio.
-
-Streaming can also be configured per request via a top-level `streaming`
-block in the input JSON (preferred — scenarios stay self-describing; the
-CLI flag remains for ad-hoc runs and takes precedence for `enable`):
-
-```json
-"streaming": {
-  "enable": true,
-  "codec_chunk_frames": 10,
-  "talker_prefill_threshold": 4
-}
-```
-
-| Field | Default | Description |
-|-------|---------|-------------|
-| `enable` | false | Enable Thinker-Talker streaming for this request |
-| `codec_chunk_frames` | 10 | Vocode every N Talker frames (0 = disable inline vocoding). Smaller chunks ship audio sooner but call Code2Wav more often; chunks are vocoded without left-context overlap, so very small values can degrade chunk-boundary PCM |
-| `talker_prefill_threshold` | 4 | Start Talker prefill after this many Thinker assistant tokens |
-
-### Input file extra parameters (audio output)
-
-| Parameter            | Default        | Description |
-|----------------------|----------------|-------------|
-| `talker_temperature` | 0.9            | Sampling temperature for codec tokens |
-| `talker_top_k`       | 10             | Top-K (top_k=10 empirically best for English TTS) |
-| `talker_top_p`       | 1.0            | Top-P (kept at 1.0 with low top_k) |
-| `repetition_penalty` | 1.0            | Penalize repeated codec tokens |
-| `max_audio_length`   | 4096           | Max codec frames per request |
-| `speaker`            | config default | Speaker name: `chelsie`, `ethan`, or `aiden` |
-
-### Output JSON Example
-
-```json
-{
-  "responses": [
-    {
-      "request_idx": 0,
-      "output_text": "The capital of France is Paris.",
-      "audio_file": "./audio_output/audio_req0_batch0.wav",
-      "audio_samples": 88830,
-      "audio_sample_rate": 24000,
-      "audio_duration_ms": 3700
-    }
-  ]
-}
-```
-
-### Run the engines with `multistage_inference`
-
 `multistage_inference` runs the engines from Part 3 as one stage graph, so one
-`--config` directory replaces the per-engine directory flags. It reads the same
-request files as `llm_inference`.
+`--config` directory replaces the per-engine directory flags.
 
 1. On the machine that holds the engines, write the graph file,
    `multistage_config.json`, into `$ENG`. This step builds nothing: it reads
@@ -385,7 +322,10 @@ request files as `llm_inference`.
    ```
 
    If it does not find the Talker, CodePredictor, and Code2Wav engines there,
-   it writes a text-only graph.
+   it writes a text-only graph and logs a warning with the paths it tried. Add
+   `--streaming` to this command for a graph in which the Talker starts on the
+   Thinker's first reply tokens; see
+   [Stream speech](../../developer_guide/software-design/multi-stage-graph.md#stream-speech).
 
 2. Run one request. The reply prints to stdout, and the speech is written to
    `answer.wav`.
@@ -418,9 +358,48 @@ following table lists the flags you are most likely to change;
 | `--whole-utterance` | Vocode each reply in one pass after the Talker finishes it, when the reply fits the Code2Wav engine. By default, audio is vocoded in windows while the Talker runs. |
 | `--cp-spec-verify-size N` | Turn on [CodePredictor speculative decoding](#codepredictor-speculative-decoding). |
 
-Speech starts after the Thinker finishes; there is no Thinker-Talker streaming.
-For batching, the graph file, and other differences from `llm_inference`, see
+Speech starts after the Thinker finishes unless the graph was written with
+`--streaming`. For batching, streaming, and the graph file, see
 [Multi-Stage Graph](../../developer_guide/software-design/multi-stage-graph.md).
+
+### Input file extra parameters (audio output)
+
+These are top-level fields of the request file. A request overrides the
+sampling fields in its `sampling` object and the speaker with its own
+`speaker`.
+
+| Parameter            | Default        | Description |
+|----------------------|----------------|-------------|
+| `talker_temperature` | 0.9            | Sampling temperature for codec tokens |
+| `talker_top_k`       | 50             | Top-K (top_k=10 empirically best for English TTS) |
+| `talker_top_p`       | 1.0            | Top-P (kept at 1.0 with low top_k) |
+| `repetition_penalty` | 1.05           | Penalize repeated codec tokens |
+| `max_audio_length`   | 4096           | Max codec frames per request |
+| `speaker`            | config default | Speaker name: `chelsie`, `ethan`, or `aiden` |
+
+### Output JSON Example
+
+Each response also reports host wall-clock timings and per-stage details in
+`stages`, which this example omits:
+
+```json
+{
+  "input_file": "input.json",
+  "responses": [
+    {
+      "request_idx": 0,
+      "output_text": "The capital of France is Paris.",
+      "audio_file": "./audio_output/audio_req0.wav",
+      "audio_samples": 88320,
+      "audio_sample_rate": 24000,
+      "audio_duration_ms": 3680,
+      "rvq_file": "./audio_output/rvq_req0.safetensors",
+      "ok": true,
+      "error": ""
+    }
+  ]
+}
+```
 
 ---
 
@@ -443,15 +422,10 @@ For batching, the graph file, and other differences from `llm_inference`, see
 The CodePredictor loop dominates audio decode time and can speculate with no draft model and no
 retraining, reusing the `lm_head` the checkpoint already carries for each RVQ depth. It is off by
 default; add `--cp-spec-verify-size N` (one committed RVQ depth plus `N-1` drafted depths, valid
-range 2-8) to the command above:
+range 2-8) to the `multistage_inference` command in Scenario D:
 
 ```bash
-./build/bin/llm_inference \
-    --engine-dir $ENG/thinker \
-    --multimodal-engine-dir $ENG/multimodal \
-    --enable-audio-output \
-    --talker-engine-dir $ENG/talker \
-    --code2wav-engine-dir $ENG/code2wav \
+./build/bin/multistage_inference --config $ENG \
     --input-file $WORKSPACE_DIR/input.json \
     --output-file $WORKSPACE_DIR/output.json \
     --output-audio-dir $WORKSPACE_DIR/audio \

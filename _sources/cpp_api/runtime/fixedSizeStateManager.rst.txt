@@ -1,0 +1,8 @@
+Fixed Size State Manager
+========================
+
+.. doxygenclass:: trt_edgellm::rt::FixedSizeStateManager
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+

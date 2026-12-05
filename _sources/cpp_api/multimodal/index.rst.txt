@@ -19,6 +19,7 @@ API documentation for the multimodal module.
    gemma4ViTRunner
    imageUtils
    internViTRunner
+   lfm3vlViTRunner
    minimaxH3Engine
    minimaxH3Stages
    modelTypes
@@ -33,4 +34,5 @@ API documentation for the multimodal module.
    qwenViTRunner
    talkerRunner
    talkerRunnerKeys
+   talkerTextFeed
    talkerTokenIds

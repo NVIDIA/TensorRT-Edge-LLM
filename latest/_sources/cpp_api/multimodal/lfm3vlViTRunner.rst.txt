@@ -1,0 +1,11 @@
+Lfm3vl ViT Runner
+=================
+
+.. doxygenclass:: trt_edgellm::rt::Lfm3VlViTRunner
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenfunction:: trt_edgellm::rt::fillLfm3SpatialIndices
+   :project: TensorRT Edge-LLM
+

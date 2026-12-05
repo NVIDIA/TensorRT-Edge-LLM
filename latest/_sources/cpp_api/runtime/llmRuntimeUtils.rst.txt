@@ -26,11 +26,6 @@ LLM Runtime Utils
    :members:
    :undoc-members:
 
-.. doxygenstruct:: trt_edgellm::rt::TokenCallbackInfo
-   :project: TensorRT Edge-LLM
-   :members:
-   :undoc-members:
-
 .. doxygenstruct:: trt_edgellm::rt::LogprobEntry
    :project: TensorRT Edge-LLM
    :members:
