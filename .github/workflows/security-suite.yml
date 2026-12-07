@@ -41,7 +41,7 @@ jobs:
       contents: read
       id-token: write
       security-events: write
-    uses: NVIDIA/security-workflows/.github/workflows/security-suite.yml@89c6b98ce7ce96672f93ba983db2a566ebbbefcf # v0.6.1
+    uses: NVIDIA/security-workflows/.github/workflows/security-suite.yml@ddcc8a3be26106f8cbef3ce01ea03b0bacd6c378 # v0.7.0
     with:
       enable-secret-scan: true
       enable-vuln-scan: true
