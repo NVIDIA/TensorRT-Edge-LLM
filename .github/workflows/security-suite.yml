@@ -41,10 +41,13 @@ jobs:
       contents: read
       id-token: write
       security-events: write
-    uses: NVIDIA/security-workflows/.github/workflows/security-suite.yml@c736f0454dc99764a66af6b906adfcdfbf621985 # v0.4.0
+    uses: NVIDIA/security-workflows/.github/workflows/security-suite.yml@ddcc8a3be26106f8cbef3ce01ea03b0bacd6c378 # v0.7.0
     with:
       enable-secret-scan: true
+      enable-vuln-scan: true
+      enable-malware-scan: true
       enable-sast-scan: true
+      nspect-id: NSPECT-H76C-5L7L
       secret-runs-on: linux-amd64-cpu4
       secret-failure-policy: unverified
       sast-languages: '["actions","python","c-cpp"]'
