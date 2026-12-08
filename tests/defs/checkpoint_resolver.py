@@ -25,15 +25,11 @@ if os.name == "nt":
 else:
     import fcntl
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 _CHECKPOINT_FILES = ("*.safetensors", "*.bin")
 # Components of a modular pipeline that carry weights; tokenizer, processor and
 # scheduler directories hold only configuration.
 _MODULAR_WEIGHT_COMPONENTS = ("text_encoder", "transformer", "vae",
                               "audio_vae")
-CHECKPOINTS_BY_ID = {}
-PRIVATE_CHECKPOINT_IDS = frozenset()
-
 
 
 @contextmanager
@@ -57,9 +53,10 @@ def _exclusive_file_lock(lock_file):
             fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
-def _build_alias_index(*, quantized: bool) -> dict[str, str]:
+def _build_alias_index(checkpoints: dict, *,
+                       quantized: bool) -> dict[str, str]:
     index: dict[str, str] = {}
-    for checkpoint_id, checkpoint in CHECKPOINTS_BY_ID.items():
+    for checkpoint_id, checkpoint in checkpoints.items():
         if quantized:
             metadata = checkpoint.get("quantized")
             aliases = () if not metadata else tuple(
@@ -79,30 +76,56 @@ def _build_alias_index(*, quantized: bool) -> dict[str, str]:
             previous = index.setdefault(alias, checkpoint_id)
             if previous != checkpoint_id:
                 kind = "quantized" if quantized else "direct"
-                raise RuntimeError(
+                raise ValueError(
                     f"Ambiguous {kind} checkpoint alias {alias!r}: "
                     f"{previous!r} and {checkpoint_id!r}")
     return index
 
 
-DIRECT_CHECKPOINT_ID_BY_ALIAS = _build_alias_index(quantized=False)
-QUANTIZED_CHECKPOINT_ID_BY_ALIAS = _build_alias_index(quantized=True)
+class CheckpointInventory:
+    """Checkpoint records and alias indexes for one test run."""
+
+    def __init__(self, public: dict, private: dict):
+        overlap = public.keys() & private.keys()
+        if overlap:
+            raise ValueError(
+                f"Duplicate public/private checkpoint IDs: {overlap}")
+        self.checkpoints = {**public, **private}
+        self.private_ids = frozenset(private)
+        self.direct_aliases = _build_alias_index(self.checkpoints,
+                                                 quantized=False)
+        self.quantized_aliases = _build_alias_index(self.checkpoints,
+                                                    quantized=True)
+
+    @classmethod
+    def from_file(cls, path: Path) -> "CheckpointInventory":
+        """Read checkpoint records from an explicitly selected file."""
+        with path.open(encoding="utf-8") as stream:
+            document = json.load(stream)
+        return cls(document["public"], document["private"])
 
 
-def is_direct_checkpoint_alias(alias: str) -> bool:
-    """Return whether alias identifies a public or TRT-LLM checkpoint."""
-    return alias in DIRECT_CHECKPOINT_ID_BY_ALIAS
+EMPTY_INVENTORY = CheckpointInventory({}, {})
 
 
-def is_quantized_checkpoint_alias(alias: str) -> bool:
+def is_direct_checkpoint_alias(alias: str,
+                               inventory: CheckpointInventory = EMPTY_INVENTORY
+                               ) -> bool:
+    """Return whether alias identifies a registered direct checkpoint."""
+    return alias in inventory.direct_aliases
+
+
+def is_quantized_checkpoint_alias(
+        alias: str, inventory: CheckpointInventory = EMPTY_INVENTORY) -> bool:
     """Return whether alias identifies a managed quantized checkpoint."""
-    return alias in QUANTIZED_CHECKPOINT_ID_BY_ALIAS
+    return alias in inventory.quantized_aliases
 
 
-def is_registered_checkpoint_alias(alias: str) -> bool:
+def is_registered_checkpoint_alias(
+        alias: str, inventory: CheckpointInventory = EMPTY_INVENTORY) -> bool:
     """Return whether alias identifies any registered checkpoint."""
-    return (is_direct_checkpoint_alias(alias)
-            or is_quantized_checkpoint_alias(alias))
+    return (is_direct_checkpoint_alias(alias, inventory)
+            or is_quantized_checkpoint_alias(alias, inventory))
 
 
 def is_hf_checkpoint_id(value: str) -> bool:
@@ -177,9 +200,10 @@ def _find_in_roots(relative_paths: Sequence[str],
     return None
 
 
-def _quantized_relative_paths(checkpoint_id: str,
-                              variant: str) -> tuple[str, ...]:
-    metadata = CHECKPOINTS_BY_ID[checkpoint_id].get("quantized")
+def _quantized_relative_paths(
+        checkpoint_id: str, variant: str,
+        inventory: CheckpointInventory) -> tuple[str, ...]:
+    metadata = inventory.checkpoints[checkpoint_id].get("quantized")
     if not metadata:
         return ()
     prefix = f"{metadata['name']}-"
@@ -188,14 +212,15 @@ def _quantized_relative_paths(checkpoint_id: str,
     quantization = variant[len(prefix):]
     if quantization not in metadata["quantizations"]:
         return ()
-    scopes = (("private", ) if checkpoint_id in PRIVATE_CHECKPOINT_IDS else
+    scopes = (("private", ) if checkpoint_id in inventory.private_ids else
               ("public", "private"))
     return tuple(f"{scope}/{variant}" for scope in scopes)
 
 
-def _quantized_managed_paths(checkpoint_id: str,
-                             variant: str) -> tuple[str, ...]:
-    metadata = CHECKPOINTS_BY_ID[checkpoint_id].get("quantized")
+def _quantized_managed_paths(
+        checkpoint_id: str, variant: str,
+        inventory: CheckpointInventory) -> tuple[str, ...]:
+    metadata = inventory.checkpoints[checkpoint_id].get("quantized")
     if not metadata:
         return ()
     prefix = f"{metadata['name']}-"
@@ -278,6 +303,7 @@ def resolve_checkpoint(
     quantized_variant: Optional[str] = None,
     allow_download: bool = False,
     download_root: Optional[str] = None,
+    inventory: CheckpointInventory = EMPTY_INVENTORY,
 ) -> str:
     """Resolve a local name, registered checkpoint or explicit Hugging Face ID.
 
@@ -288,29 +314,29 @@ def resolve_checkpoint(
     mistaken for a missing quantized checkpoint.
     """
     if quantized_variant:
-        checkpoint_id = DIRECT_CHECKPOINT_ID_BY_ALIAS.get(alias)
+        checkpoint_id = inventory.direct_aliases.get(alias)
         variant = quantized_variant
-    elif alias in DIRECT_CHECKPOINT_ID_BY_ALIAS:
-        quantized_checkpoint_id = QUANTIZED_CHECKPOINT_ID_BY_ALIAS.get(alias)
+    elif alias in inventory.direct_aliases:
+        quantized_checkpoint_id = inventory.quantized_aliases.get(alias)
         if quantized_checkpoint_id:
             relative_paths = _quantized_relative_paths(quantized_checkpoint_id,
-                                                       alias)
+                                                       alias, inventory)
             if quantized_root:
                 found = _find_in_roots(relative_paths, (quantized_root, ))
                 if found:
                     return found
             managed_paths = _quantized_managed_paths(quantized_checkpoint_id,
-                                                     alias)
+                                                     alias, inventory)
             found = _find_in_roots(managed_paths, managed_roots)
             if found:
                 return found
-        checkpoint_id = DIRECT_CHECKPOINT_ID_BY_ALIAS[alias]
+        checkpoint_id = inventory.direct_aliases[alias]
         variant = None
     elif is_hf_checkpoint_id(alias):
         checkpoint_id = alias
         variant = None
     else:
-        checkpoint_id = QUANTIZED_CHECKPOINT_ID_BY_ALIAS.get(alias)
+        checkpoint_id = inventory.quantized_aliases.get(alias)
         variant = alias if checkpoint_id else None
 
     if checkpoint_id is None:
@@ -322,7 +348,8 @@ def resolve_checkpoint(
         raise ValueError(f"Checkpoint is not registered: {alias}")
 
     if variant:
-        relative_paths = _quantized_relative_paths(checkpoint_id, variant)
+        relative_paths = _quantized_relative_paths(checkpoint_id, variant,
+                                                   inventory)
         if not relative_paths:
             raise ValueError("Quantized checkpoint is not registered for "
                              f"{checkpoint_id}: {variant}")
@@ -330,7 +357,8 @@ def resolve_checkpoint(
             found = _find_in_roots(relative_paths, (quantized_root, ))
             if found:
                 return found
-        managed_paths = _quantized_managed_paths(checkpoint_id, variant)
+        managed_paths = _quantized_managed_paths(checkpoint_id, variant,
+                                                 inventory)
         found = _find_in_roots(managed_paths, managed_roots)
         if found:
             return found
@@ -339,13 +367,13 @@ def resolve_checkpoint(
                          f"under {quantized_root}; managed paths "
                          f"{list(managed_paths)} under {list(managed_roots)}")
 
-    checkpoint = CHECKPOINTS_BY_ID.get(checkpoint_id, {})
+    checkpoint = inventory.checkpoints.get(checkpoint_id, {})
     declared_paths = checkpoint.get("torch", ())
     if not checkpoint:
         declared_paths = (checkpoint_id, checkpoint_id.rsplit("/",
                                                               maxsplit=1)[-1])
     ordered_roots = (tuple(reversed(torch_roots)) if checkpoint_id
-                     in PRIVATE_CHECKPOINT_IDS else torch_roots)
+                     in inventory.private_ids else torch_roots)
     found = _find_in_roots(declared_paths, ordered_roots)
     if found:
         return found
@@ -354,7 +382,7 @@ def resolve_checkpoint(
     if found:
         return found
 
-    if checkpoint_id in PRIVATE_CHECKPOINT_IDS:
+    if checkpoint_id in inventory.private_ids:
         raise ValueError(
             f"Private CI checkpoint {checkpoint_id} was not found in its "
             "declared managed roots")
@@ -383,9 +411,10 @@ def resolve_checkpoint_alias(
     managed_roots: Sequence[str] = (),
     allow_download: bool = False,
     download_root: Optional[str] = None,
+    inventory: CheckpointInventory = EMPTY_INVENTORY,
 ) -> Optional[str]:
     """Resolve a draft or paired checkpoint by a registered alias."""
-    if not is_registered_checkpoint_alias(alias):
+    if not is_registered_checkpoint_alias(alias, inventory):
         return None
     return resolve_checkpoint(
         alias,
@@ -394,4 +423,5 @@ def resolve_checkpoint_alias(
         managed_roots=managed_roots,
         allow_download=allow_download,
         download_root=download_root,
+        inventory=inventory,
     )

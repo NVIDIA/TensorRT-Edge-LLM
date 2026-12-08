@@ -34,11 +34,14 @@ if str(repo_root) not in sys.path:
 
 import pytest
 import yaml
+from defs import checkpoint_resolver as checkpoints
 from defs.model_test_config import ModelTest, load_model_tests
 from defs.shared_roots import resolve_shared_root
 
 from infra.telemetry import recording
 from tests.defs import cache_config
+
+CHECKPOINT_INVENTORY_KEY = pytest.StashKey[checkpoints.CheckpointInventory]()
 
 
 @dataclass
@@ -79,11 +82,16 @@ class EnvironmentConfig:
         default_factory=recording.Settings)
     cache: cache_config.CacheConfig = dataclasses.field(
         default_factory=cache_config.CacheConfig)
+    checkpoint_inventory: checkpoints.CheckpointInventory = dataclasses.field(
+        default=checkpoints.EMPTY_INVENTORY, repr=False, compare=False)
 
     @classmethod
     def from_environment(
-            cls,
-            cache_config_path: Optional[str] = None) -> 'EnvironmentConfig':
+        cls,
+        cache_config_path: Optional[str] = None,
+        inventory: checkpoints.CheckpointInventory = checkpoints.
+        EMPTY_INVENTORY,
+    ) -> 'EnvironmentConfig':
         """Read environment settings and an optional cache JSON file.
 
         Omitting the file disables caching. File access, JSON parsing, and
@@ -184,6 +192,7 @@ class EnvironmentConfig:
             trt_rtx_version=trt_rtx_version,
             lunowud=lunowud,
             cache=cache,
+            checkpoint_inventory=inventory,
             telemetry=telemetry,
             remote_telemetry=recording.load_settings(
                 os.environ.get("EDGE_LLM_REMOTE_TELEMETRY_CONFIG")),
@@ -267,9 +276,10 @@ class EnvironmentConfig:
 
 @pytest.fixture(scope="session")
 def env_config(request):
-    """Load environment settings and the selected cache configuration file."""
+    """Provide the execution settings and checkpoint inventory for the session."""
     return EnvironmentConfig.from_environment(
-        request.config.getoption("--engine-cache-config"))
+        request.config.getoption("--engine-cache-config"),
+        request.config.stash[CHECKPOINT_INVENTORY_KEY])
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -492,6 +502,13 @@ def pytest_addoption(parser):
         default=None,
         help="Path to a cache configuration JSON file; omitted disables caching"
     )
+    parser.addoption(
+        "--checkpoint-inventory",
+        type=Path,
+        default=None,
+        help=
+        "Path to a checkpoint inventory JSON file; omitted uses an empty inventory"
+    )
     parser.addoption("--weightless-engine",
                      action="store_true",
                      default=False,
@@ -541,6 +558,19 @@ def pytest_addoption(parser):
     parser.addoption("--remote-workspace",
                      action="store",
                      help="Remote workspace directory")
+
+
+def pytest_configure(config):
+    """Load the selected checkpoint inventory before collection."""
+    path = config.getoption("--checkpoint-inventory")
+    inventory = checkpoints.EMPTY_INVENTORY
+    if path is not None:
+        try:
+            inventory = checkpoints.CheckpointInventory.from_file(path)
+        except (OSError, ValueError) as error:
+            raise pytest.UsageError(
+                f"Invalid checkpoint inventory {path}: {error}") from error
+    config.stash[CHECKPOINT_INVENTORY_KEY] = inventory
 
 
 def pytest_runtest_makereport(item, call):

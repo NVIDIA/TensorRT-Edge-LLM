@@ -54,37 +54,24 @@ def test_nested_indexed_checkpoint_requires_every_weight_file(tmp_path):
 
 
 @pytest.fixture
-def empty_inventory(monkeypatch):
-    """Remove managed checkpoint aliases for public-resolution tests."""
-    monkeypatch.setattr(checkpoint_resolver, "CHECKPOINTS_BY_ID", {})
-    monkeypatch.setattr(checkpoint_resolver, "DIRECT_CHECKPOINT_ID_BY_ALIAS",
-                        {})
-    monkeypatch.setattr(checkpoint_resolver,
-                        "QUANTIZED_CHECKPOINT_ID_BY_ALIAS", {})
+def inventory(tmp_path):
+    """Load test-owned checkpoint records through the inventory file boundary."""
 
+    def load(public, private=None):
+        path = tmp_path / "inventory.json"
+        path.write_text(json.dumps({
+            "public": public,
+            "private": private or {}
+        }),
+                        encoding="utf-8")
+        return checkpoint_resolver.CheckpointInventory.from_file(path)
 
-@pytest.fixture
-def inventory(monkeypatch):
-    """Build resolver registries from test-owned checkpoint declarations."""
-
-    def configure(checkpoints, private_ids=()):
-        monkeypatch.setattr(checkpoint_resolver, "CHECKPOINTS_BY_ID",
-                            checkpoints)
-        monkeypatch.setattr(checkpoint_resolver, "PRIVATE_CHECKPOINT_IDS",
-                            frozenset(private_ids))
-        monkeypatch.setattr(
-            checkpoint_resolver, "DIRECT_CHECKPOINT_ID_BY_ALIAS",
-            checkpoint_resolver._build_alias_index(quantized=False))
-        monkeypatch.setattr(
-            checkpoint_resolver, "QUANTIZED_CHECKPOINT_ID_BY_ALIAS",
-            checkpoint_resolver._build_alias_index(quantized=True))
-
-    return configure
+    return load
 
 
 def test_public_variant_can_use_private_quantized_mirror(tmp_path, inventory):
     """A public quantized variant can resolve from a private local mirror."""
-    inventory({
+    registry = inventory({
         "example/model": {
             "quantized": {
                 "name": "model",
@@ -96,14 +83,17 @@ def test_public_variant_can_use_private_quantized_mirror(tmp_path, inventory):
     checkpoint = _checkpoint(tmp_path / "private" / "model-NVFP4")
 
     resolved = checkpoint_resolver.resolve_checkpoint(
-        "model-NVFP4", torch_roots=(), quantized_root=str(tmp_path))
+        "model-NVFP4",
+        torch_roots=(),
+        quantized_root=str(tmp_path),
+        inventory=registry)
 
     assert resolved == str(checkpoint)
 
 
 def test_quantized_variant_can_use_declared_managed_path(tmp_path, inventory):
     """A quantized variant resolves from its declared managed location."""
-    inventory({
+    registry = inventory({
         "example/model": {
             "quantized": {
                 "name": "model",
@@ -121,6 +111,7 @@ def test_quantized_variant_can_use_declared_managed_path(tmp_path, inventory):
         torch_roots=(),
         quantized_root=str(tmp_path / "quantized"),
         managed_roots=(str(tmp_path), ),
+        inventory=registry,
     )
 
     assert resolved == str(checkpoint)
@@ -129,7 +120,7 @@ def test_quantized_variant_can_use_declared_managed_path(tmp_path, inventory):
 def test_private_checkpoint_never_falls_back_to_hugging_face(
         tmp_path, monkeypatch, inventory):
     """A missing private checkpoint is refused without requesting a download."""
-    inventory({"private/model": {}}, private_ids=("private/model", ))
+    registry = inventory({}, private={"private/model": {}})
 
     def fail_download(*args, **kwargs):
         pytest.fail("private checkpoint attempted a Hugging Face download")
@@ -142,29 +133,27 @@ def test_private_checkpoint_never_falls_back_to_hugging_face(
             torch_roots=(),
             allow_download=True,
             download_root=str(tmp_path / "downloads"),
+            inventory=registry,
         )
 
 
-def test_absent_inventory_leaves_the_registry_empty(tmp_path, monkeypatch):
-    """An absent optional inventory leaves checkpoint registries empty."""
-    monkeypatch.setattr(checkpoint_resolver, "_INVENTORY_PATH",
-                        tmp_path / "checkpoint_inventory.json")
+def test_explicit_missing_inventory_is_an_error(tmp_path):
+    """A missing supplied file fails inventory loading."""
+    with pytest.raises(FileNotFoundError):
+        checkpoint_resolver.CheckpointInventory.from_file(tmp_path /
+                                                          "inventory.json")
 
-    assert checkpoint_resolver._load_inventory() == ({}, frozenset())
 
-
-def test_malformed_inventory_is_still_an_error(tmp_path, monkeypatch):
-    """An existing malformed inventory fails instead of leaving an empty registry."""
-    inventory = tmp_path / "checkpoint_inventory.json"
-    inventory.write_text("{broken\n", encoding="utf-8")
-    monkeypatch.setattr(checkpoint_resolver, "_INVENTORY_PATH", inventory)
+def test_malformed_inventory_is_still_an_error(tmp_path):
+    """A supplied malformed inventory fails before checkpoint lookup."""
+    path = tmp_path / "inventory.json"
+    path.write_text("{broken\n", encoding="utf-8")
 
     with pytest.raises(json.JSONDecodeError):
-        checkpoint_resolver._load_inventory()
+        checkpoint_resolver.CheckpointInventory.from_file(path)
 
 
-def test_hugging_face_id_resolves_without_an_inventory(tmp_path,
-                                                       empty_inventory):
+def test_hugging_face_id_resolves_without_an_inventory(tmp_path):
     """A full Hugging Face ID resolves from a supplied local search root."""
     _checkpoint(tmp_path / "Qwen" / "Qwen3-0.6B")
 
@@ -175,7 +164,7 @@ def test_hugging_face_id_resolves_without_an_inventory(tmp_path,
 
 
 def test_hugging_face_id_uses_the_standard_cache_unless_a_root_is_specified(
-        tmp_path, monkeypatch, empty_inventory):
+        tmp_path, monkeypatch):
     """A full model ID uses the standard cache unless given a download root."""
     monkeypatch.delenv("HF_CHECKPOINT_DOWNLOAD_DIR", raising=False)
     monkeypatch.setenv("EDGELLM_DATA_DIR", str(tmp_path / "edge-llm-data"))
@@ -207,7 +196,7 @@ def test_hugging_face_id_uses_the_standard_cache_unless_a_root_is_specified(
 
 
 def test_downloads_disabled_still_uses_the_standard_hf_cache(
-        tmp_path, monkeypatch, empty_inventory):
+        tmp_path, monkeypatch):
     """Disabling downloads still permits a standard-cache snapshot."""
     monkeypatch.delenv("HF_CHECKPOINT_DOWNLOAD_DIR", raising=False)
     monkeypatch.delenv("EDGELLM_DATA_DIR", raising=False)
@@ -253,8 +242,7 @@ def test_explicit_download_root_must_remain_absolute(monkeypatch):
         )
 
 
-def test_unregistered_name_without_an_inventory_is_refused(
-        tmp_path, empty_inventory):
+def test_unregistered_name_without_an_inventory_is_refused(tmp_path):
     """A bare unregistered name is neither inferred nor downloaded."""
 
     with pytest.raises(ValueError, match="not registered"):

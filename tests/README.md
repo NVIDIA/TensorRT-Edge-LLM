@@ -24,9 +24,13 @@ export TRT_PACKAGE_DIR=/path/to/tensorrt            # Required for C++ build/run
   - `/home/edge_llm_cache` (fallback)
   - `/home/scratch.edge_llm_cache` (fallback)
 
-Checkpoint lookup first uses paths registered in the TRT-LLM model mirror,
-then managed quantized checkpoints. If downloads are enabled, missing public
-checkpoints are stored under `HF_CHECKPOINT_DOWNLOAD_DIR/<organization>/<model>`;
+For tests that use registered checkpoint aliases or managed mirrors, pass
+`--checkpoint-inventory=/path/to/checkpoint_inventory.json` to pytest. CI supplies
+its inventory at launch. Omitting the option leaves the registry empty. A supplied
+file must exist and contain valid inventory JSON.
+
+Checkpoint lookup uses the paths registered in the inventory. If downloads are
+enabled, missing public checkpoints are stored under `HF_CHECKPOINT_DOWNLOAD_DIR/<organization>/<model>`;
 CI enables this fallback and uses
 `/scratch.edge_llm_cache/checkpoints/huggingface`. Set `HF_HOME` beneath the same
 managed directory to avoid implicit downloads in a user home directory. Local

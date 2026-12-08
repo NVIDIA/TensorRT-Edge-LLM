@@ -22,7 +22,7 @@ test configurations, eliminating redundancy across the test framework.
 import enum
 import json
 import os
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Optional, Set
 
 from conftest import EnvironmentConfig
@@ -30,11 +30,7 @@ from valid_precisions import (VALID_AUDIO_PRECISIONS, VALID_LLM_PRECISIONS,
                               VALID_LM_HEAD_PRECISIONS,
                               VALID_VISUAL_PRECISIONS)
 
-from .checkpoint_resolver import (is_direct_checkpoint_alias,
-                                  is_hf_checkpoint_id,
-                                  is_quantized_checkpoint_alias,
-                                  is_registered_checkpoint_alias,
-                                  resolve_checkpoint, resolve_checkpoint_alias)
+from . import checkpoint_resolver as checkpoints
 
 # Global configuration constants
 DEFAULT_SEARCH_DEPTH = 3
@@ -718,6 +714,9 @@ class TestConfig:
     # Debug flag for verbose output
     debug: Optional[bool] = None
 
+    checkpoint_inventory: checkpoints.CheckpointInventory = field(
+        default=checkpoints.EMPTY_INVENTORY, repr=False, compare=False)
+
     # Declarative parameter specifications
     _PARAMETER_SPECS = [
         # Core parameters for engine identification
@@ -1136,7 +1135,8 @@ class TestConfig:
                            "param_str", "model_name", "model_type",
                            "task_type", "llm_models_dir", "edgellm_data_dir",
                            "vlmevalkit_data_dir", "onnx_dir", "engine_dir",
-                           "test_log_dir", "_test_case_file_override"
+                           "test_log_dir", "checkpoint_inventory",
+                           "_test_case_file_override"
                        }
             unknown = sorted(set(parameters) - allowed)
             if unknown:
@@ -1159,6 +1159,7 @@ class TestConfig:
                                 in (TaskType.EXPORT, TaskType.CHECKPOINT_BUILD,
                                     TaskType.E2E_BENCH) else None),
                 edgellm_data_dir=env_config.edgellm_data_dir,
+                checkpoint_inventory=env_config.checkpoint_inventory,
                 vlmevalkit_data_dir=env_config.vlmevalkit_data_dir,
                 onnx_dir=env_config.onnx_dir,
                 engine_dir=(env_config.engine_dir
@@ -1439,6 +1440,7 @@ class TestConfig:
             if task_type in (TaskType.EXPORT, TaskType.CHECKPOINT_BUILD,
                              TaskType.E2E_BENCH) else None,
             edgellm_data_dir=env_config.edgellm_data_dir,
+            checkpoint_inventory=env_config.checkpoint_inventory,
             vlmevalkit_data_dir=env_config.vlmevalkit_data_dir,
             onnx_dir=env_config.onnx_dir,
             engine_dir=env_config.engine_dir
@@ -1994,7 +1996,7 @@ class TestConfig:
         if os.path.isabs(reference):
             return reference
         allow_download, download_root = _hf_download_settings()
-        return resolve_checkpoint(
+        return checkpoints.resolve_checkpoint(
             reference,
             torch_roots=tuple(filter(None, (self.llm_models_dir, ))),
             quantized_root=(os.environ.get("QUANT_CHECKPOINT_DIR")
@@ -2002,10 +2004,12 @@ class TestConfig:
             managed_roots=tuple(filter(None, (self.edgellm_data_dir, ))),
             allow_download=allow_download,
             download_root=download_root,
+            inventory=self.checkpoint_inventory,
         )
 
     def _resolve_torch_model_dir(self, *, prefer_quantized: bool) -> str:
-        """Resolve a checkpoint through the CI provenance inventory."""
+        """Resolve a model and its requested precision using the checkpoint inventory."""
+        inventory = self.checkpoint_inventory
         allow_download, download_root = _hf_download_settings()
         base_model_name = self._strip_model_quant_suffixes(self.model_name)
         alias = base_model_name
@@ -2013,13 +2017,16 @@ class TestConfig:
 
         if not prefer_quantized:
             if (self.llm_precision == "int4_gptq"
-                    or not is_registered_checkpoint_alias(base_model_name)):
+                    or not checkpoints.is_registered_checkpoint_alias(
+                        base_model_name, inventory)):
                 alias = self.model_name
         elif self.model_name != base_model_name:
             direct_prequantized = (
                 self.model_name in PRE_QUANTIZED_MODELS
-                or (is_direct_checkpoint_alias(self.model_name)
-                    and not is_quantized_checkpoint_alias(self.model_name)))
+                or (checkpoints.is_direct_checkpoint_alias(
+                    self.model_name, inventory)
+                    and not checkpoints.is_quantized_checkpoint_alias(
+                        self.model_name, inventory)))
             if direct_prequantized:
                 alias = self.model_name
             else:
@@ -2027,15 +2034,17 @@ class TestConfig:
         else:
             quantized_variant = self.get_quantized_checkpoint_dir_name()
 
-        if (quantized_variant and is_direct_checkpoint_alias(quantized_variant)
-                and not is_quantized_checkpoint_alias(quantized_variant)):
+        if (quantized_variant and checkpoints.is_direct_checkpoint_alias(
+                quantized_variant, inventory)
+                and not checkpoints.is_quantized_checkpoint_alias(
+                    quantized_variant, inventory)):
             alias = quantized_variant
             quantized_variant = None
 
         hf_models_dir = (os.environ.get("HF_MODELS_DIR")
                          or (os.path.join(self.edgellm_data_dir, "hf_models")
                              if self.edgellm_data_dir else None))
-        return resolve_checkpoint(
+        return checkpoints.resolve_checkpoint(
             alias,
             torch_roots=tuple(
                 dict.fromkeys(
@@ -2047,6 +2056,7 @@ class TestConfig:
             quantized_variant=quantized_variant,
             allow_download=allow_download,
             download_root=download_root,
+            inventory=inventory,
         )
 
     def is_prequantized(self) -> bool:
@@ -2298,7 +2308,7 @@ class TestConfig:
         allow_download, download_root = _hf_download_settings()
         for candidate in candidates:
             try:
-                resolved = resolve_checkpoint_alias(
+                resolved = checkpoints.resolve_checkpoint_alias(
                     candidate,
                     torch_roots=search_roots,
                     quantized_root=(os.environ.get("QUANT_CHECKPOINT_DIR")
@@ -2307,6 +2317,7 @@ class TestConfig:
                                                (self.edgellm_data_dir, ))),
                     allow_download=allow_download,
                     download_root=download_root,
+                    inventory=self.checkpoint_inventory,
                 )
                 if resolved:
                     return resolved
@@ -2443,12 +2454,14 @@ class TestConfig:
         if not self.onnx_dir:
             raise ValueError("onnx_dir not set")
         model_dir_name = self.model_name
-        if is_hf_checkpoint_id(model_dir_name):
+        if checkpoints.is_hf_checkpoint_id(model_dir_name):
             model_dir_name = model_dir_name.rsplit("/", maxsplit=1)[-1]
         base_model_name = self._strip_model_quant_suffixes(model_dir_name)
         exact_model_dir = os.path.join(self.onnx_dir, model_dir_name)
-        if ((is_direct_checkpoint_alias(self.model_name)
-             and not is_quantized_checkpoint_alias(self.model_name))
+        if ((checkpoints.is_direct_checkpoint_alias(self.model_name,
+                                                    self.checkpoint_inventory)
+             and not checkpoints.is_quantized_checkpoint_alias(
+                 self.model_name, self.checkpoint_inventory))
                 or self.llm_precision == "int4_gptq"
                 or (model_dir_name != base_model_name
                     and os.path.isdir(exact_model_dir))):
