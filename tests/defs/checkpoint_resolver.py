@@ -14,8 +14,10 @@
 # limitations under the License.
 """Resolve test checkpoints from local storage or Hugging Face."""
 
+import argparse
 import json
 import os
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional, Sequence
@@ -236,9 +238,6 @@ def _managed_download_path(hf_id: str,
     if not root.is_absolute():
         raise ValueError("HF_CHECKPOINT_DOWNLOAD_DIR must be absolute")
     root = root.resolve()
-    if root == _REPO_ROOT or _REPO_ROOT in root.parents:
-        raise ValueError(
-            "HF_CHECKPOINT_DOWNLOAD_DIR must be outside the Git checkout")
     parts = hf_id.split("/")
     if len(parts) != 2 or any(part in ("", ".", "..") for part in parts):
         raise ValueError(f"Invalid Hugging Face checkpoint ID: {hf_id}")
@@ -425,3 +424,22 @@ def resolve_checkpoint_alias(
         download_root=download_root,
         inventory=inventory,
     )
+
+
+def _main():
+    parser = argparse.ArgumentParser(
+        description="Check that a checkpoint inventory can be loaded.")
+    parser.add_argument("path", type=Path)
+    args = parser.parse_args()
+
+    try:
+        CheckpointInventory.from_file(args.path)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"Invalid checkpoint inventory {args.path}: {error}",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())
