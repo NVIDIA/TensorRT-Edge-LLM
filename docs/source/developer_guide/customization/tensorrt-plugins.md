@@ -195,7 +195,12 @@ The Int4GroupwiseGemmPlugin integrates into the TensorRT Edge-LLM inference pipe
 
 ## Int4GroupwiseGemmPluginV2
 
-`Int4GroupwiseGemmPluginV2` is the default INT4 groupwise GEMM backend. It shares the `Int4GroupwiseGemmPlugin` GEMM semantics — INT4 weights-only groupwise quantization, group size 128, and symmetric (zero-point-free) quantization — but dispatches to AOT-compiled CuTe DSL (cuteDSL) W4A16 kernels instead of the AWQ CUDA-C++ kernels. The GEMM accumulates in FP32; the GEMV keeps FP16 partial sums.
+`Int4GroupwiseGemmPluginV2` is the default INT4 groupwise GEMM backend. It shares the `Int4GroupwiseGemmPlugin` GEMM semantics — INT4 weights-only groupwise quantization, group size 128 or 32, and symmetric (zero-point-free) quantization — but dispatches to AOT-compiled CuTe DSL (cuteDSL) W4A16 kernels instead of the AWQ CUDA-C++ kernels. The GEMM accumulates in FP32; the GEMV keeps FP16 partial sums.
+
+Group-32 checkpoints (symmetric Q4_0-style QAT weights) are served only by this plugin, and only
+when the CuTe DSL artifact carries the `_g32` variants. CMake defines
+`CUTE_DSL_INT4_FP16_GEMM_G32_ENABLED` when the artifact metadata lists them; with an older
+artifact the plugin rejects group 32 at engine build time.
 
 The fragment layout supports any positive output width. The final 128-channel
 fragment is bounds-predicated by both the GEMM and GEMV kernels, so narrow
@@ -204,7 +209,7 @@ projections retain their native output shape.
 **Configuration Parameters**:
 - `N`: Output feature dimensions of the GEMM operation
 - `K`: Inner dimensions of the GEMM operation
-- `GroupSize`: Number of INT4 weight items corresponding to one scaling factor. The V2 runtime supports multiples of the 64-wide K tile, including 64 and 128.
+- `GroupSize`: Number of INT4 weight items corresponding to one scaling factor. The V2 runtime supports multiples of the 64-wide K tile, including 64 and 128, and 32 when the CuTe DSL artifact carries the `_g32` variants.
 
 **Input Tensors**:
 - `GEMMInput`: Input activation tensor for the GEMM computation.
