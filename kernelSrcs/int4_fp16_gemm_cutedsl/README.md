@@ -65,7 +65,7 @@ selects per shape:
 | CTA tile `(M,N,K)` | `16x128x64`, `32x128x64`, `64x128x64`, `128x128x64` | yes |
 | `num_stages` | `2`, `3`, `4` | yes |
 | `split_k` | selected values from `1`, `2`, `4` (in-kernel reduction for `>1`) | yes |
-| `group_size` | multiples of `64` that divide `K`; `32` | runtime arg for multiples of 64; `32` is a separate module set (`_g32` suffix) |
+| `group_size` | multiples of `64` that divide `K`; `32` | runtime arg for multiples of 64; `32` is a separate module set (`_g32` suffix) with the size baked |
 | `swizzle` | grouped-M width | **no — runtime arg** |
 | `num_k_tiles` | `ceil(K/64)` | **no — dynamic in K** |
 
@@ -76,8 +76,10 @@ the form `int4_fp16_gemm_<tile>_s<stages>_sk<splitk>` serve group sizes 64 and
 128 (one scale row per K-tile), and `..._g32` serves group 32 (two rows per
 K-tile), 32 GEMM functions in total. Both sets share the fragment weight layout.
 The plugin selects the set by its `group_size` attribute; the tactic table is
-shared. A `_g32` wrapper generated with the group size baked in has no
-`group_size` argument; the plugin and the C++ tests accept both forms.
+shared. The `_g32` set bakes its group size: the scale row index divides by the
+trace-time constant, and the `group_size` argument, kept so both sets share one
+call signature, is not read. A `_g32` wrapper generated without that argument is
+also accepted by the plugin and the C++ tests.
 
 ### Important: split-K correctness contract
 

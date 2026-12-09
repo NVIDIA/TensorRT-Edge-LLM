@@ -2983,7 +2983,8 @@ _INT4_FP16_GEMM_CONFIGS = [
 # unsuffixed set reserves one scale row per K tile and takes the group size at
 # run time for multiples of bK=64; 128 is the build-time example shape used to
 # trace it. Group 32 (symmetric Q4_0-style QAT checkpoints) stages two scale
-# rows per tile and gets a `_g32` suffix. The plugin picks the set by its
+# rows per tile, bakes its group size into the scale row index (no run-time
+# division) and gets a `_g32` suffix. The plugin picks the set by its
 # group_size.
 _INT4_FP16_GROUP_SIZES = (128, 32)
 
