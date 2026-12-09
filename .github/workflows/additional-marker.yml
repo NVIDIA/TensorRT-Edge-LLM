@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Additional marker
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  marker:
+    if: >-
+      github.repository == 'NVIDIA/TensorRT-Edge-LLM' &&
+      github.event.pull_request.head.repo.full_name == 'proj-4st/TensorRT-Edge-LLM' &&
+      github.head_ref == 'test/additional-marker-workflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Print marker
+        shell: bash
+        run: printf '%s\n' 'EDGE_LLM_ADDITIONAL_WORKFLOW_MARKER'
