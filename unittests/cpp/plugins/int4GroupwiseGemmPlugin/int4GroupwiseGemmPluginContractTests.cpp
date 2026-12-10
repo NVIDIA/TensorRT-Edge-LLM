@@ -92,6 +92,10 @@ void expectPositionsAcceptGroupSize(IPluginV3OneBuild* build, int32_t groupSize,
     }
 }
 
+// Given an Int4GroupwiseGemmPluginV2 created for the build phase with a group size of 128, 64, 16 or 32,
+// When TensorRT asks each input and output position whether it supports a scales tensor of [K / groupSize, N],
+// Then every position other than the scales accepts, and the scales accept 128 and 64, reject 16, and accept 32
+// only when the CuTe DSL artifact the plugin was built with carries the _g32 variants.
 TEST(Int4GroupwiseGemmPluginV2Contract, GroupSizeGate)
 {
     ASSERT_NE(test::loadPluginLibrary(), nullptr);
