@@ -31,7 +31,8 @@ class Q8_0LinearPlugin : public nvinfer1::IPluginV3,
                          public nvinfer1::IPluginV3OneRuntime
 {
 public:
-    Q8_0LinearPlugin(std::string name, nvinfer1::DataType outputType);
+    //! @p activationLayout is the layout the engine's workspace was sized for; enqueue refuses any other layout.
+    Q8_0LinearPlugin(std::string name, nvinfer1::DataType outputType, int32_t activationLayout);
     //! mFields points into this object, so copies would alias the source's members.
     Q8_0LinearPlugin(Q8_0LinearPlugin const&) = delete;
     Q8_0LinearPlugin& operator=(Q8_0LinearPlugin const&) = delete;
