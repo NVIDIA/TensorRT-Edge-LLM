@@ -20,6 +20,7 @@
 #include "logger.h"
 
 #include "common/checkMacros.h"
+#include <cinttypes>
 #include <sstream>
 
 namespace trt_edgellm
@@ -145,7 +146,7 @@ std::string allocationFailureMessage(char const* call, char const* where, std::s
         : format::fmtstr("CUDA memory query failed: %s", cudaGetErrorString(infoStatus));
     return format::fmtstr(
         "CUDA runtime error in %s: %s. Failed to allocate %s tensor '%s' "
-        "with shape %s and size %ld bytes (%.2f MB); %s",
+        "with shape %s and size %" PRId64 " bytes (%.2f MB); %s",
         call, cudaGetErrorString(status), where, name.empty() ? "<unnamed>" : name.c_str(),
         shape.formatString().c_str(), bytes, utils::toMB(bytes), memoryInfo.c_str());
 }
