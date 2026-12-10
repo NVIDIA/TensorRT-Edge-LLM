@@ -198,6 +198,6 @@ Follow our [GitHub repository](https://github.com/NVIDIA/TensorRT-Edge-LLM) for 
 
 ## Contributing
 
-We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.md) for details.
+We welcome contributions! See our [Contributing Guidelines](CONTRIBUTING.md) for details.
 
 ---
