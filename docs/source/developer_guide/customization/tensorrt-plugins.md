@@ -200,7 +200,10 @@ The Int4GroupwiseGemmPlugin integrates into the TensorRT Edge-LLM inference pipe
 Group-32 checkpoints (symmetric Q4_0-style QAT weights) are served only by this plugin, and only
 when the CuTe DSL artifact carries the `_g32` variants. CMake defines
 `CUTE_DSL_INT4_FP16_GEMM_G32_ENABLED` when the artifact metadata lists them; with an older
-artifact the plugin rejects group 32 at engine build time.
+artifact the plugin rejects group 32 at engine build time. A group-32 engine built elsewhere
+still loads, but the plugin logs the reason while the engine is deserialized and the first
+inference fails. Deploy a group-32 engine together with a plugin
+library built from a `_g32` artifact.
 
 The fragment layout supports any positive output width. The final 128-channel
 fragment is bounds-predicated by both the GEMM and GEMV kernels, so narrow

@@ -31,6 +31,8 @@
 
 #include <array>
 #include <memory>
+#include <string>
+#include <utility>
 
 namespace trt_edgellm::plugins
 {
@@ -53,7 +55,8 @@ int32_t divUp(int32_t a, int32_t b)
     return (a + b - 1) / b;
 }
 
-std::unique_ptr<IPluginV3> createGemmPlugin(IPluginRegistry& registry, char const* name, int32_t groupSize)
+std::unique_ptr<IPluginV3> createGemmPlugin(
+    IPluginRegistry& registry, char const* name, int32_t groupSize, TensorRTPhase phase = TensorRTPhase::kBUILD)
 {
     auto* creator = static_cast<IPluginCreatorV3One*>(registry.getCreator(name, kPluginVersion, kPluginNamespace));
     if (creator == nullptr)
@@ -67,7 +70,7 @@ std::unique_ptr<IPluginV3> createGemmPlugin(IPluginRegistry& registry, char cons
         PluginField("gemm_k", &k, PluginFieldType::kINT32, 1),
         PluginField("group_size", &gs, PluginFieldType::kINT32, 1)};
     PluginFieldCollection const fc{static_cast<int32_t>(fields.size()), fields.data()};
-    return std::unique_ptr<IPluginV3>(creator->createPlugin("group_size_contract", &fc, TensorRTPhase::kBUILD));
+    return std::unique_ptr<IPluginV3>(creator->createPlugin("group_size_contract", &fc, phase));
 }
 
 void expectPositionsAcceptGroupSize(IPluginV3OneBuild* build, int32_t groupSize, bool groupSizeAccepted)
@@ -135,5 +138,37 @@ TEST(Int4GroupwiseGemmPluginV2Contract, GroupSizeGate)
     }
 #endif
 }
+
+#ifdef CUTE_DSL_INT4_FP16_GEMM_ENABLED
+// Given Int4GroupwiseGemmPluginV2 fields from an engine with a group size of 128, 64, 16 or 32,
+// When the creator rebuilds the plugin for the runtime phase, as engine deserialization does,
+// Then it returns a plugin for every group size, and logs an error naming the group size for 16, and for 32
+// unless the CuTe DSL artifact of the loaded plugin library carries the _g32 variants, once per group size.
+TEST(Int4GroupwiseGemmPluginV2Contract, RuntimeCreationReportsGroupSizesTheArtifactCannotServe)
+{
+    ASSERT_NE(test::loadPluginLibrary(), nullptr);
+    auto& registry = *getPluginRegistry();
+#ifdef CUTE_DSL_INT4_FP16_GEMM_G32_ENABLED
+    bool constexpr kG32Served{true};
+#else
+    bool constexpr kG32Served{false};
+#endif
+    std::array<std::pair<int32_t, bool>, 4> const cases{{{128, true}, {64, true}, {16, false}, {32, kG32Served}}};
+    for (auto const& [groupSize, served] : cases)
+    {
+        testing::internal::CaptureStderr();
+        auto const plugin = createGemmPlugin(registry, kV2Name, groupSize, TensorRTPhase::kRUNTIME);
+        std::string const log = testing::internal::GetCapturedStderr();
+        EXPECT_NE(plugin, nullptr) << "groupSize=" << groupSize;
+        std::string const reason = "the engine uses group size " + std::to_string(groupSize) + ",";
+        EXPECT_EQ(log.find(reason) != std::string::npos, !served) << "groupSize=" << groupSize << " log: " << log;
+    }
+    testing::internal::CaptureStderr();
+    auto const again = createGemmPlugin(registry, kV2Name, 16, TensorRTPhase::kRUNTIME);
+    std::string const repeatLog = testing::internal::GetCapturedStderr();
+    EXPECT_NE(again, nullptr);
+    EXPECT_EQ(repeatLog.find("the engine uses group size 16,"), std::string::npos) << repeatLog;
+}
+#endif
 } // namespace
 } // namespace trt_edgellm::plugins

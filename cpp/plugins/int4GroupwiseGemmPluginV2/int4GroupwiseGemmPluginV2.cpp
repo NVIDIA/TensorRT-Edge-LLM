@@ -23,7 +23,9 @@
 #include <cassert>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include <memory>
 #include <mutex>
+#include <set>
 
 using namespace nvinfer1;
 namespace trt_edgellm
@@ -622,14 +624,41 @@ char const* Int4GroupwiseGemmPluginV2Creator::getPluginVersion() const noexcept
     return kINT4_GEMM_V2_PLUGIN_VERSION;
 }
 
+#ifdef CUTE_DSL_INT4_FP16_GEMM_ENABLED
+namespace
+{
+bool firstUnservedGroupSize(int32_t groupSize)
+{
+    static std::mutex sMutex;
+    static std::set<int32_t> sLogged;
+    std::lock_guard<std::mutex> const lock(sMutex);
+    return sLogged.insert(groupSize).second;
+}
+} // namespace
+#endif
+
 IPluginV3* Int4GroupwiseGemmPluginV2Creator::createPlugin(
-    char const* name, PluginFieldCollection const* fc, TensorRTPhase /* phase */) noexcept
+    char const* name, PluginFieldCollection const* fc, [[maybe_unused]] TensorRTPhase phase) noexcept
 {
     try
     {
-        Int4GroupwiseGemmPluginV2* plugin = new Int4GroupwiseGemmPluginV2(std::string(name), fc);
+        auto plugin = std::make_unique<Int4GroupwiseGemmPluginV2>(std::string(name), fc);
+#ifdef CUTE_DSL_INT4_FP16_GEMM_ENABLED
+        // The build-time format check saw the builder's artifact; the plugin library loading an engine may carry a
+        // different one. The plugin is still returned: TensorRT 10.16 crashes when a runtime-phase creator returns
+        // null, while enqueue fails cleanly. Every layer is restored, so the reason is logged once per group size.
+        if (phase == TensorRTPhase::kRUNTIME && !cuteDslInt4GroupSizeSupported(plugin->getGroupSize())
+            && firstUnservedGroupSize(plugin->getGroupSize()))
+        {
+            LOG_ERROR(
+                "Int4GroupwiseGemmPluginV2 '%s': the engine uses group size %d, which the loaded CuTe DSL artifact "
+                "does not serve (multiples of 64, and 32 only when the artifact carries the _g32 variants); "
+                "inference with this engine will fail",
+                name, plugin->getGroupSize());
+        }
+#endif
         plugin->setPluginNamespace(mNamespace.c_str());
-        return plugin;
+        return plugin.release();
     }
     catch (std::exception const& e)
     {

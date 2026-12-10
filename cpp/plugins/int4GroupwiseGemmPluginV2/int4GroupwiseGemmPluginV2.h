@@ -188,6 +188,12 @@ public:
     //! autotuned once.
     char const* getTimingCacheID() noexcept override;
 
+    //! @brief Quantization group size from the plugin fields.
+    int32_t getGroupSize() const noexcept
+    {
+        return mGroupSize;
+    }
+
 private:
     std::string mLayerName;
     std::string mNamespace;
