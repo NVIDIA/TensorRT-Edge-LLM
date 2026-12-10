@@ -195,7 +195,7 @@ The Int4GroupwiseGemmPlugin integrates into the TensorRT Edge-LLM inference pipe
 
 ## Int4GroupwiseGemmPluginV2
 
-`Int4GroupwiseGemmPluginV2` is the default INT4 groupwise GEMM backend. It shares the `Int4GroupwiseGemmPlugin` GEMM semantics — INT4 weights-only groupwise quantization, group size 128 or 32, and symmetric (zero-point-free) quantization — but dispatches to AOT-compiled CuTe DSL (cuteDSL) W4A16 kernels instead of the AWQ CUDA-C++ kernels. The GEMM accumulates in FP32; the GEMV keeps FP16 partial sums.
+`Int4GroupwiseGemmPluginV2` is the default INT4 groupwise GEMM backend. It shares the `Int4GroupwiseGemmPlugin` GEMM semantics — INT4 weights-only groupwise quantization, a group size that is a multiple of 64 or 32 (see `GroupSize` below), and symmetric (zero-point-free) quantization — but dispatches to AOT-compiled CuTe DSL (cuteDSL) W4A16 kernels instead of the AWQ CUDA-C++ kernels. The GEMM accumulates in FP32; the GEMV keeps FP16 partial sums.
 
 Group-32 checkpoints (symmetric Q4_0-style QAT weights) are served only by this plugin, and only
 when the CuTe DSL artifact carries the `_g32` variants. CMake defines

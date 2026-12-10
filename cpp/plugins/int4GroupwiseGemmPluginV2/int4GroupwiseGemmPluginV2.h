@@ -34,8 +34,9 @@ namespace plugins
  * repack and no cached weight buffer.
  *
  * Inputs: [0] activations [b,seq,K] fp16; [1] fragment weights [rows,512] int8
- * (rows = ceil(N/128)*ceil(K/64)*8); [2] scales [ceil(K/G),N] fp16, G in {32, 128}
- * (the artifact bakes one kernel set per group size).
+ * (rows = ceil(N/128)*ceil(K/64)*8); [2] scales [ceil(K/G),N] fp16. G is a multiple
+ * of 64, served by the unsuffixed kernel set, or 32, served only when the CuTe DSL
+ * artifact carries the `_g32` set.
  * Output: [b,seq,N] fp16.
  */
 class Int4GroupwiseGemmPluginV2 : public nvinfer1::IPluginV3,
