@@ -230,11 +230,19 @@ void expectAllocationFailureMessage(rt::DeviceType deviceType, std::string const
     EXPECT_NE(message.find("CUDA memory free "), std::string::npos) << message;
 }
 
+// Given a device tensor of 8 TiB, which the allocator refuses,
+// When the owning Tensor constructor allocates it,
+// Then it throws a message that starts with the CUDA_CHECK text for cudaMalloc and names the tensor, its size
+// in bytes and the free device memory.
 TEST(TensorTest, DeviceAllocationFailureNamesTheTensor)
 {
     expectAllocationFailureMessage(rt::DeviceType::kGPU, "GPU", "cudaMalloc(&data, memoryCapacity)");
 }
 
+// Given a pinned host tensor of 8 TiB, which the allocator refuses,
+// When the owning Tensor constructor allocates it,
+// Then it throws a message that starts with the CUDA_CHECK text for cudaMallocHost and names the tensor, its size
+// in bytes and the free device memory.
 TEST(TensorTest, HostAllocationFailureNamesTheTensor)
 {
     expectAllocationFailureMessage(rt::DeviceType::kCPU, "pinned host", "cudaMallocHost(&data, memoryCapacity)");
