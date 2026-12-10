@@ -131,9 +131,10 @@ std::string Coords::formatString() const
 namespace
 {
 
-//! Message for a failed owning allocation: which tensor, how large, the CUDA error and the device memory left.
-std::string allocationFailureMessage(
-    char const* where, std::string const& name, Coords const& shape, int64_t bytes, cudaError_t status)
+//! Message for a failed owning allocation. It starts with the CUDA_CHECK text for @p call, which
+//! rt::isCudaCallFailure() matches, and adds which tensor, how large, and the device memory left.
+std::string allocationFailureMessage(char const* call, char const* where, std::string const& name, Coords const& shape,
+    int64_t bytes, cudaError_t status)
 {
     size_t freeBytes{0};
     size_t totalBytes{0};
@@ -142,9 +143,11 @@ std::string allocationFailureMessage(
         ? format::fmtstr("CUDA memory free %zu bytes (%.2f MB), total %zu bytes (%.2f MB)", freeBytes,
               utils::toMB(freeBytes), totalBytes, utils::toMB(totalBytes))
         : format::fmtstr("CUDA memory query failed: %s", cudaGetErrorString(infoStatus));
-    return format::fmtstr("Failed to allocate %s tensor '%s' with shape %s and size %ld bytes (%.2f MB): %s; %s", where,
-        name.empty() ? "<unnamed>" : name.c_str(), shape.formatString().c_str(), bytes, utils::toMB(bytes),
-        cudaGetErrorString(status), memoryInfo.c_str());
+    return format::fmtstr(
+        "CUDA runtime error in %s: %s. Failed to allocate %s tensor '%s' "
+        "with shape %s and size %ld bytes (%.2f MB); %s",
+        call, cudaGetErrorString(status), where, name.empty() ? "<unnamed>" : name.c_str(),
+        shape.formatString().c_str(), bytes, utils::toMB(bytes), memoryInfo.c_str());
 }
 
 } // namespace
@@ -169,7 +172,8 @@ Tensor::Tensor(Coords const& shape, DeviceType deviceType, trt_edgellm::DataType
         cudaError_t const status = cudaMallocHost(&data, memoryCapacity);
         if (status != cudaSuccess)
         {
-            throw std::runtime_error(allocationFailureMessage("pinned host", name, shape, memoryCapacity, status));
+            throw std::runtime_error(allocationFailureMessage(
+                "cudaMallocHost(&data, memoryCapacity)", "pinned host", name, shape, memoryCapacity, status));
         }
         LOG_DEBUG("Tensor %s of shape %s with size %ld bytes (%.2f MB) allocated on CPU", name.c_str(),
             shape.formatString().c_str(), memoryCapacity, utils::toMB(memoryCapacity));
@@ -179,7 +183,8 @@ Tensor::Tensor(Coords const& shape, DeviceType deviceType, trt_edgellm::DataType
         cudaError_t const status = cudaMalloc(&data, memoryCapacity);
         if (status != cudaSuccess)
         {
-            throw std::runtime_error(allocationFailureMessage("GPU", name, shape, memoryCapacity, status));
+            throw std::runtime_error(allocationFailureMessage(
+                "cudaMalloc(&data, memoryCapacity)", "GPU", name, shape, memoryCapacity, status));
         }
         LOG_DEBUG("Tensor %s of shape %s with size %ld bytes (%.2f MB) allocated on GPU", name.c_str(),
             shape.formatString().c_str(), memoryCapacity, utils::toMB(memoryCapacity));

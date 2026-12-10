@@ -208,7 +208,7 @@ TEST(TensorTest, DeviceTensorNonOwnMemory)
 
 // 2^38 x 16 halves is 8 TiB: beyond any device, inside int64 arithmetic, and refused by the allocator without
 // touching memory. The allocation error is not sticky; cudaGetLastError() clears it for the tests that follow.
-void expectAllocationFailureMessage(rt::DeviceType deviceType, std::string const& where)
+void expectAllocationFailureMessage(rt::DeviceType deviceType, std::string const& where, std::string const& call)
 {
     rt::Coords const shape({int64_t{1} << 38, 16});
     int64_t const bytes = shape.volume() * static_cast<int64_t>(sizeof(half));
@@ -224,6 +224,7 @@ void expectAllocationFailureMessage(rt::DeviceType deviceType, std::string const
     }
     (void) cudaGetLastError();
     ASSERT_FALSE(message.empty()) << "allocation of " << bytes << " bytes did not throw";
+    EXPECT_EQ(message.rfind("CUDA runtime error in " + call + ": ", 0), 0u) << message;
     EXPECT_NE(message.find("Failed to allocate " + where + " tensor '" + name + "'"), std::string::npos) << message;
     EXPECT_NE(message.find(std::to_string(bytes) + " bytes"), std::string::npos) << message;
     EXPECT_NE(message.find("CUDA memory free "), std::string::npos) << message;
@@ -231,12 +232,12 @@ void expectAllocationFailureMessage(rt::DeviceType deviceType, std::string const
 
 TEST(TensorTest, DeviceAllocationFailureNamesTheTensor)
 {
-    expectAllocationFailureMessage(rt::DeviceType::kGPU, "GPU");
+    expectAllocationFailureMessage(rt::DeviceType::kGPU, "GPU", "cudaMalloc(&data, memoryCapacity)");
 }
 
 TEST(TensorTest, HostAllocationFailureNamesTheTensor)
 {
-    expectAllocationFailureMessage(rt::DeviceType::kCPU, "pinned host");
+    expectAllocationFailureMessage(rt::DeviceType::kCPU, "pinned host", "cudaMallocHost(&data, memoryCapacity)");
 }
 
 TEST(TensorTest, TensorNameFunctionality)
