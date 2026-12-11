@@ -24,6 +24,7 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <mutex>
 #include <utility>
 
 using namespace nvinfer1;
@@ -123,10 +124,10 @@ int64_t activationRows(Dims const& x)
 
 REGISTER_TENSORRT_PLUGIN(Q8_0LinearPluginCreator);
 
-Q8_0LinearPlugin::Q8_0LinearPlugin(std::string name, DataType outputType)
+Q8_0LinearPlugin::Q8_0LinearPlugin(std::string name, DataType outputType, int32_t activationLayout)
     : mName(std::move(name))
     , mOutputType(static_cast<int32_t>(outputType))
-    , mActivationLayout(kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION)
+    , mActivationLayout(activationLayout)
 {
     mAttributes.emplace_back("out_dtype", &mOutputType, PluginFieldType::kINT32, 1);
     mAttributes.emplace_back(kACTIVATION_LAYOUT_FIELD, &mActivationLayout, PluginFieldType::kINT32, 1);
@@ -150,7 +151,7 @@ IPluginV3* Q8_0LinearPlugin::clone() noexcept
 {
     try
     {
-        auto* copy = new Q8_0LinearPlugin(mName, static_cast<DataType>(mOutputType));
+        auto* copy = new Q8_0LinearPlugin(mName, static_cast<DataType>(mOutputType), mActivationLayout);
         copy->mNbInputs = mNbInputs;
         copy->setPluginNamespace(mNamespace.c_str());
         return copy;
@@ -296,6 +297,11 @@ size_t Q8_0LinearPlugin::getWorkspaceSize(DynamicPluginTensorDesc const* inputs,
 int32_t Q8_0LinearPlugin::enqueue(PluginTensorDesc const* inputDesc, PluginTensorDesc const* outputDesc,
     void const* const* inputs, void* const* outputs, void* workspace, cudaStream_t stream) noexcept
 {
+    // The engine reserved the workspace of another activation layout; the kernel would write past it.
+    if (mActivationLayout != kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION)
+    {
+        return -1;
+    }
     int32_t const nbInputs = mNbInputs;
     auto const dims = [](PluginTensorDesc const& d) -> Dims const& { return d.dims; };
     if (inputDesc == nullptr || outputDesc == nullptr || inputs == nullptr || outputs == nullptr
@@ -414,15 +420,29 @@ IPluginV3* Q8_0LinearPluginCreator::createPlugin(
     // IPluginV3 enqueue cannot see the workspace an engine reserved, so a deserialized engine must carry the
     // current activation layout. ONNX nodes and builder calls carry none.
     bool const fromEngine = phase == TensorRTPhase::kRUNTIME;
-    if ((fromEngine || layout != kACTIVATION_LAYOUT_ABSENT) && layout != kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION)
+    bool const currentLayout = layout == kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION;
+    if (!fromEngine && layout != kACTIVATION_LAYOUT_ABSENT && !currentLayout)
     {
         LOG_ERROR("%s: engine built with an older plugin (activation_layout %d, expected %d); rebuild the engine",
             kName, layout, kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION);
         return nullptr;
     }
+    // A stale engine still gets a plugin, which refuses to enqueue: TensorRT 10.16 crashes inside deserialization
+    // when a runtime-phase creator returns null. Every layer is restored, so the reason is logged once.
+    if (fromEngine && !currentLayout)
+    {
+        static std::once_flag sStaleEngineLogged;
+        std::call_once(sStaleEngineLogged, [layout] {
+            LOG_ERROR(
+                "%s: engine built with an older plugin (activation_layout %d, expected %d); inference fails "
+                "until the engine is rebuilt",
+                kName, layout, kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION);
+        });
+    }
     try
     {
-        auto* plugin = new Q8_0LinearPlugin(name, outputType);
+        auto* plugin
+            = new Q8_0LinearPlugin(name, outputType, fromEngine ? layout : kernel::kQ8_0_ACTIVATION_LAYOUT_VERSION);
         plugin->setPluginNamespace(mNamespace.c_str());
         return plugin;
     }
