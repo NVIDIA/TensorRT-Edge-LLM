@@ -55,8 +55,8 @@ int32_t divUp(int32_t a, int32_t b)
     return (a + b - 1) / b;
 }
 
-std::unique_ptr<IPluginV3> createGemmPlugin(
-    IPluginRegistry& registry, char const* name, int32_t groupSize, TensorRTPhase phase = TensorRTPhase::kBUILD)
+std::unique_ptr<IPluginV3> createGemmPlugin(IPluginRegistry& registry, char const* name, int32_t groupSize,
+    TensorRTPhase phase = TensorRTPhase::kBUILD, int32_t gemmK = kGemmK)
 {
     auto* creator = static_cast<IPluginCreatorV3One*>(registry.getCreator(name, kPluginVersion, kPluginNamespace));
     if (creator == nullptr)
@@ -64,7 +64,7 @@ std::unique_ptr<IPluginV3> createGemmPlugin(
         return nullptr;
     }
     int32_t n = kGemmN;
-    int32_t k = kGemmK;
+    int32_t k = gemmK;
     int32_t gs = groupSize;
     std::array<PluginField, 3> const fields{PluginField("gemm_n", &n, PluginFieldType::kINT32, 1),
         PluginField("gemm_k", &k, PluginFieldType::kINT32, 1),
@@ -140,10 +140,12 @@ TEST(Int4GroupwiseGemmPluginV2Contract, GroupSizeGate)
 }
 
 #ifdef CUTE_DSL_INT4_FP16_GEMM_ENABLED
-// Given Int4GroupwiseGemmPluginV2 fields from an engine with a group size of 128, 64, 16 or 32,
+// Given Int4GroupwiseGemmPluginV2 fields from an engine with a group size of 128, 64, 32, or an unserved group size
+// this process has not created before,
 // When the creator rebuilds the plugin for the runtime phase, as engine deserialization does,
-// Then it returns a plugin for every group size, and logs an error naming the group size for 16, and for 32
-// unless the CuTe DSL artifact of the loaded plugin library carries the _g32 variants, once per group size.
+// Then it returns a plugin for every group size, logs an error naming the unserved group size, and logs it only once
+// per process; group 32 is logged on the first run only when the CuTe DSL artifact of the loaded plugin library
+// lacks the _g32 variants, and never again on a repeated run.
 TEST(Int4GroupwiseGemmPluginV2Contract, RuntimeCreationReportsGroupSizesTheArtifactCannotServe)
 {
     ASSERT_NE(test::loadPluginLibrary(), nullptr);
@@ -153,21 +155,30 @@ TEST(Int4GroupwiseGemmPluginV2Contract, RuntimeCreationReportsGroupSizesTheArtif
 #else
     bool constexpr kG32Served{false};
 #endif
-    std::array<std::pair<int32_t, bool>, 4> const cases{{{128, true}, {64, true}, {16, false}, {32, kG32Served}}};
-    for (auto const& [groupSize, served] : cases)
-    {
+    // The plugin keeps the logged group sizes for the life of the process, so under --gtest_repeat every run picks
+    // an unserved group size (16 mod 64, never a multiple of 32) that earlier runs did not use.
+    static int32_t sRun{0};
+    int32_t const run = sRun++;
+    int32_t const unserved = 16 + 64 * run;
+    std::array<std::pair<int32_t, bool>, 4> const cases{
+        {{128, false}, {64, false}, {unserved, true}, {32, !kG32Served && run == 0}}};
+    auto createAndCapture = [&registry](int32_t groupSize) {
         testing::internal::CaptureStderr();
-        auto const plugin = createGemmPlugin(registry, kV2Name, groupSize, TensorRTPhase::kRUNTIME);
-        std::string const log = testing::internal::GetCapturedStderr();
+        auto plugin = createGemmPlugin(registry, kV2Name, groupSize, TensorRTPhase::kRUNTIME, 4 * groupSize);
+        return std::make_pair(std::move(plugin), testing::internal::GetCapturedStderr());
+    };
+    for (auto const& [groupSize, logged] : cases)
+    {
+        auto const [plugin, log] = createAndCapture(groupSize);
         EXPECT_NE(plugin, nullptr) << "groupSize=" << groupSize;
         std::string const reason = "the engine uses group size " + std::to_string(groupSize) + ",";
-        EXPECT_EQ(log.find(reason) != std::string::npos, !served) << "groupSize=" << groupSize << " log: " << log;
+        EXPECT_EQ(log.find(reason) != std::string::npos, logged)
+            << "run=" << run << " groupSize=" << groupSize << " log: " << log;
     }
-    testing::internal::CaptureStderr();
-    auto const again = createGemmPlugin(registry, kV2Name, 16, TensorRTPhase::kRUNTIME);
-    std::string const repeatLog = testing::internal::GetCapturedStderr();
+    auto const [again, repeatLog] = createAndCapture(unserved);
     EXPECT_NE(again, nullptr);
-    EXPECT_EQ(repeatLog.find("the engine uses group size 16,"), std::string::npos) << repeatLog;
+    EXPECT_EQ(repeatLog.find("the engine uses group size " + std::to_string(unserved) + ","), std::string::npos)
+        << repeatLog;
 }
 #endif
 } // namespace
