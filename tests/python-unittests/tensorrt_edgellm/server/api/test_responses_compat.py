@@ -230,6 +230,52 @@ def _chat_sse(delta, finish_reason=None):
     return "data: " + json.dumps(payload) + "\n\n"
 
 
+def test_marks_truncated_response_incomplete():
+    """Expose the output-token limit in JSON and buffered SSE responses."""
+    response = {
+        "choices": [{
+            "message": {
+                "content": "Partial answer"
+            },
+            "finish_reason": "length",
+        }],
+    }
+    result = to_response_object(response)
+    assert result["status"] == "incomplete"
+    assert result["incomplete_details"] == {"reason": "max_output_tokens"}
+    assert result["output"][0]["content"][0]["text"] == "Partial answer"
+
+    first, *_, last = to_sse(response).strip().split("\n\n")
+    created = json.loads(first.split("\ndata: ", 1)[1])
+    assert created["response"]["status"] == "in_progress"
+    assert "incomplete_details" not in created["response"]
+    event, payload = last.split("\ndata: ", 1)
+    assert event == "event: response.incomplete"
+    terminal = json.loads(payload)
+    assert terminal["type"] == "response.incomplete"
+    assert terminal["response"]["status"] == "incomplete"
+    assert terminal["response"]["incomplete_details"] == result[
+        "incomplete_details"]
+
+
+def test_emits_incomplete_when_stream_reaches_token_limit():
+    """Close a truncated stream once and include the generated text."""
+    stream = ResponsesStream("qwen35-local")
+    stream.push_sse(_chat_sse({"content": "Partial answer"}))
+    events = stream.push_sse(_chat_sse({}, finish_reason="length"))
+    event, payload = events[-1].strip().split("\ndata: ", 1)
+    assert event == "event: response.incomplete"
+    terminal = json.loads(payload)
+    assert terminal["type"] == "response.incomplete"
+    assert terminal["response"]["status"] == "incomplete"
+    assert terminal["response"]["incomplete_details"] == {
+        "reason": "max_output_tokens"
+    }
+    assert terminal["response"]["output"][0]["content"][0][
+        "text"] == "Partial answer"
+    assert stream.push_sse("data: [DONE]\n\n") == []
+
+
 def test_streams_text_and_tool_arguments_as_they_arrive():
     stream = ResponsesStream("qwen35-local")
     opened = "".join(stream.start())

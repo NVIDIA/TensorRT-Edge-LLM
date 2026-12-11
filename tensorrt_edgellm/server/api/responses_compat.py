@@ -261,6 +261,17 @@ def _usage(response: Dict[str, Any]) -> Optional[Dict[str, int]]:
     }
 
 
+def _terminal_status_fields(finish_reason: Optional[str]) -> Dict[str, Any]:
+    if finish_reason == "length":
+        return {
+            "status": "incomplete",
+            "incomplete_details": {
+                "reason": "max_output_tokens"
+            },
+        }
+    return {"status": "completed"}
+
+
 def to_response_object(response: Dict[str, Any]) -> Dict[str, Any]:
     """Turn one chat completion into a Responses object."""
     choice = (response.get("choices") or [{}])[0]
@@ -294,17 +305,18 @@ def to_response_object(response: Dict[str, Any]) -> Dict[str, Any]:
             "name": function.get("name") or "",
             "arguments": function.get("arguments") or "",
         })
-    completed: Dict[str, Any] = {
+    status_fields = _terminal_status_fields(choice.get("finish_reason"))
+    result: Dict[str, Any] = {
         "id": "resp_" + uuid.uuid4().hex,
         "object": "response",
-        "status": "completed",
+        **status_fields,
         "model": response.get("model"),
         "output": output,
     }
     usage = _usage(response)
     if usage is not None:
-        completed["usage"] = usage
-    return completed
+        result["usage"] = usage
+    return result
 
 
 def _event(name: str, data: Dict[str, Any]) -> str:
@@ -330,7 +342,7 @@ class ResponsesStream:
             _event(
                 "response.created", {
                     "type": "response.created",
-                    "response": self._snapshot("in_progress"),
+                    "response": self._snapshot({"status": "in_progress"}),
                 })
         ]
 
@@ -383,23 +395,25 @@ class ResponsesStream:
                     }))
         for call in delta.get("tool_calls") or []:
             events.extend(self._tool_delta(call))
-        if choice.get("finish_reason"):
-            events.extend(self.finish())
+        finish_reason = choice.get("finish_reason")
+        if finish_reason:
+            events.extend(self.finish(finish_reason))
         return events
 
-    def finish(self) -> List[str]:
+    def finish(self, finish_reason: Optional[str] = None) -> List[str]:
         if self._finished or self._failed:
             return []
         self._finished = True
         events = self._close_text()
         for record in self._tools.values():
             events.extend(self._close_tool(record))
+        response = self._snapshot(_terminal_status_fields(finish_reason))
+        event_type = f'response.{response["status"]}'
         events.append(
-            _event(
-                "response.completed", {
-                    "type": "response.completed",
-                    "response": self._snapshot("completed"),
-                }))
+            _event(event_type, {
+                "type": event_type,
+                "response": response
+            }))
         return events
 
     def _ensure_text(self) -> List[str]:
@@ -557,11 +571,11 @@ class ResponsesStream:
                 }),
         ]
 
-    def _snapshot(self, status: str) -> Dict[str, Any]:
+    def _snapshot(self, status_fields: Dict[str, Any]) -> Dict[str, Any]:
         body: Dict[str, Any] = {
             "id": self.resp_id,
             "object": "response",
-            "status": status,
+            **status_fields,
             "model": self.model,
             "output": list(self.output),
         }
@@ -571,8 +585,8 @@ class ResponsesStream:
 
 
 def to_sse(response: Dict[str, Any]) -> str:
-    """Encode a completed Responses object as the SSE stream Codex reads."""
-    completed = to_response_object(response)
+    """Encode a final Responses object as the SSE stream Codex reads."""
+    result = to_response_object(response)
     events: List[str] = []
 
     def emit(event: str, data: Dict[str, Any]) -> None:
@@ -580,14 +594,15 @@ def to_sse(response: Dict[str, Any]) -> str:
             f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         )
 
-    in_progress = dict(completed)
+    in_progress = dict(result)
+    in_progress.pop("incomplete_details", None)
     in_progress["status"] = "in_progress"
     in_progress["output"] = []
     emit("response.created", {
         "type": "response.created",
         "response": in_progress,
     })
-    for index, item in enumerate(completed["output"]):
+    for index, item in enumerate(result["output"]):
         started = dict(item)
         started["status"] = "in_progress"
         if item["type"] == "message":
@@ -663,8 +678,6 @@ def to_sse(response: Dict[str, Any]) -> str:
                 "output_index": index,
                 "item": item,
             })
-    emit("response.completed", {
-        "type": "response.completed",
-        "response": completed,
-    })
+    event_type = f'response.{result["status"]}'
+    emit(event_type, {"type": event_type, "response": result})
     return "".join(events)
