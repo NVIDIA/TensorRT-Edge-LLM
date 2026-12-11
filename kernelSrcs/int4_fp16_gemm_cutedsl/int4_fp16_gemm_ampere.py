@@ -872,10 +872,17 @@ class Int4Fp16GemmAmpere:
                     # == 1 (group_size >= bK) => the original single-row stage;
                     # >1 (e.g. group_size=32, bK=64) stages each group's row into
                     # sScale[stage, sub, :].
+                    # A tile that spans several groups has its group size fixed
+                    # at trace time; dividing by that constant keeps a run-time
+                    # integer division out of every scale stage.
+                    if cutlass.const_expr(self.groups_per_tile > 1):
+                        row_divisor = Int32(self.group_size)
+                    else:
+                        row_divisor = group_size
                     for sub in range(self.groups_per_tile):
                         scale_row = (
                             tile_k + Int32(sub * self.group_size)
-                        ) // group_size
+                        ) // row_divisor
                         gS = cute.make_tensor(
                             cute.domain_offset(
                                 (scale_row, global_n0), mScales

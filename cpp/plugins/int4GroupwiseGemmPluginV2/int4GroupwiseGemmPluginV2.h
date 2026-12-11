@@ -34,7 +34,9 @@ namespace plugins
  * repack and no cached weight buffer.
  *
  * Inputs: [0] activations [b,seq,K] fp16; [1] fragment weights [rows,512] int8
- * (rows = ceil(N/128)*ceil(K/64)*8); [2] scales [ceil(K/G),N] fp16.
+ * (rows = ceil(N/128)*ceil(K/64)*8); [2] scales [ceil(K/G),N] fp16. G is a multiple
+ * of 64, served by the unsuffixed kernel set, or 32, served only when the CuTe DSL
+ * artifact carries the `_g32` set.
  * Output: [b,seq,N] fp16.
  */
 class Int4GroupwiseGemmPluginV2 : public nvinfer1::IPluginV3,
@@ -185,6 +187,12 @@ public:
     //! @brief Opt into TRT's build timing cache so identical-shape int4 layers are
     //! autotuned once.
     char const* getTimingCacheID() noexcept override;
+
+    //! @brief Quantization group size from the plugin fields.
+    int32_t getGroupSize() const noexcept
+    {
+        return mGroupSize;
+    }
 
 private:
     std::string mLayerName;
