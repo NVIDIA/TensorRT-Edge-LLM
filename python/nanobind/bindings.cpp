@@ -380,12 +380,13 @@ public:
     //! Load the speech stage graph of @p configDir, whose backbone runs this runtime.
     void loadOmni(std::string const& configDir)
     {
-        auto speech = std::make_shared<SpeechGraph>(configDir, mRuntime);
-        ELLM_CHECK(speech->hasBackbone(), configDir + " holds a graph without a thinker; load it with TTSRuntime");
-        ELLM_CHECK(speech->speaks(), configDir + " holds a graph without an audio terminal; it serves text only");
         std::shared_ptr<SpeechGraph> previous;
         {
-            std::lock_guard<std::mutex> lock(mSpeechMutex);
+            std::lock_guard<std::mutex> runtimeLock(mRuntimeMutex);
+            auto speech = std::make_shared<SpeechGraph>(configDir, mRuntime);
+            ELLM_CHECK(speech->hasBackbone(), configDir + " holds a graph without a thinker; load it with TTSRuntime");
+            ELLM_CHECK(speech->speaks(), configDir + " holds a graph without an audio terminal; it serves text only");
+            std::lock_guard<std::mutex> speechLock(mSpeechMutex);
             previous = std::move(mSpeech);
             mSpeech = std::move(speech);
         }
@@ -488,7 +489,7 @@ private:
     CudaStreamWrapper mStream;
     std::unique_ptr<void, DlDeleter> mPluginHandle;
     std::shared_ptr<LLMInferenceRuntime> mRuntime;
-    std::mutex mRuntimeMutex; //!< Serializes CUDA graph capture and inference on mRuntime.
+    std::mutex mRuntimeMutex; //!< Serializes Omni loading, CUDA graph capture, and inference on mRuntime.
     mutable std::mutex mSpeechMutex;
     std::shared_ptr<SpeechGraph> mSpeech; //!< Destroyed first: its backbone stage shares mRuntime.
 };
