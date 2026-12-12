@@ -293,9 +293,11 @@ private:
     std::mutex mRunMutex; //!< One request runs at a time.
 };
 
-// Called synchronously by constructors while the Python caller holds the GIL.
+// Called synchronously during weight loading while the GIL is released;
+// re-acquire the GIL before checking Python signals.
 void checkLoadingSignals()
 {
+    py::gil_scoped_acquire acquire;
     if (PyErr_CheckSignals() != 0)
     {
         throw py::python_error();
@@ -1473,7 +1475,8 @@ NB_MODULE(_edgellm_runtime, m)
             py::arg("engine_dir"), py::arg("multimodal_engine_dir") = "",
             py::arg("lora_weights_map") = std::unordered_map<std::string, std::string>{},
             py::arg("checkpoint_dir") = "", py::arg("context_cache_config") = ContextCacheConfig{},
-            py::arg("ple_config") = PleRuntimeConfig{}, "Construct for vanilla (non-speculative) decoding")
+            py::arg("ple_config") = PleRuntimeConfig{}, py::call_guard<py::gil_scoped_release>(),
+            "Construct for vanilla (non-speculative) decoding")
         .def(py::init<std::string const&, std::string const&, std::unordered_map<std::string, std::string> const&,
                  int32_t, std::optional<int32_t>, std::optional<int32_t>, std::optional<int32_t>, std::string const&,
                  std::string const&, ContextCacheConfig const&, PleRuntimeConfig const&>(),
@@ -1481,11 +1484,11 @@ NB_MODULE(_edgellm_runtime, m)
             py::arg("draft_top_k"), py::arg("draft_step"), py::arg("proposal_tokens"), py::arg("verify_tokens"),
             py::arg("checkpoint_dir") = "", py::arg("draft_checkpoint_dir") = "",
             py::arg("context_cache_config") = ContextCacheConfig{}, py::arg("ple_config") = PleRuntimeConfig{},
-            "Construct for speculative decoding")
+            py::call_guard<py::gil_scoped_release>(), "Construct for speculative decoding")
         .def("handle_request", &PyLLMRuntime::handleRequest, py::arg("request"),
             py::call_guard<py::gil_scoped_release>(), "Process a generation request and return the response")
         .def_prop_ro("unavailable_reason", &PyLLMRuntime::unavailableReason)
-        .def("load_omni", &PyLLMRuntime::loadOmni, py::arg("config_dir"),
+        .def("load_omni", &PyLLMRuntime::loadOmni, py::arg("config_dir"), py::call_guard<py::gil_scoped_release>(),
             "Load the speech stage graph in config_dir/multistage_config.json; its backbone runs this runtime")
         .def("handle_request_streaming_audio", &PyLLMRuntime::handleRequestStreamingAudio, py::arg("request"),
             py::arg("audio_channel"), py::arg("params"), py::call_guard<py::gil_scoped_release>(),
@@ -1497,7 +1500,7 @@ NB_MODULE(_edgellm_runtime, m)
         .def("count_prompt_tokens", &PyLLMRuntime::countPromptTokens, py::arg("request"),
             py::call_guard<py::gil_scoped_release>(), "Handle an explicit text token-count request")
         .def("capture_decoding_cuda_graph", &PyLLMRuntime::captureDecodingCudaGraph,
-            "Capture CUDA graphs for optimized decoding")
+            py::call_guard<py::gil_scoped_release>(), "Capture CUDA graphs for optimized decoding")
         .def("has_draft_model", &PyLLMRuntime::hasDraftModel, "Check if speculative decoding draft model is loaded")
         .def("get_prefill_metrics", &PyLLMRuntime::getPrefillMetrics, py::rv_policy::reference_internal)
         .def("get_generation_metrics", &PyLLMRuntime::getGenerationMetrics, py::rv_policy::reference_internal)
@@ -1639,7 +1642,7 @@ NB_MODULE(_edgellm_runtime, m)
         .value("DRAIN", scheduler::ShutdownMode::kDrain)
         .value("CANCEL", scheduler::ShutdownMode::kCancel);
 
-    // GIL rules: every blocking call (get(), shutdown(), and StreamChannel.wait_pop() above)
+    // GIL rules: every blocking call (construction, get(), shutdown(), and StreamChannel.wait_pop() above)
     // releases the GIL, and the actor thread never takes it (no Python callbacks cross this
     // boundary). submit() and cancel() only post to the command queue, but they still release:
     // they can contend on the admission gate, and nothing they touch is Python state.
@@ -1676,7 +1679,7 @@ NB_MODULE(_edgellm_runtime, m)
             py::arg("preemption") = "none", py::arg("priority_reserved_slots") = 0, py::arg("max_pause_steps") = 0,
             py::arg("draft_top_k") = py::none(), py::arg("draft_step") = py::none(),
             py::arg("proposal_tokens") = py::none(), py::arg("verify_tokens") = py::none(),
-            py::arg("draft_checkpoint_dir") = "",
+            py::arg("draft_checkpoint_dir") = "", py::call_guard<py::gil_scoped_release>(),
             "ifb_scheduling_mode: auto | mixed | prefillFirst | singleCohort; scheduling_policy: fcfs | priority; "
             "preemption: none | pause (pause requires scheduling_policy=priority and the mixed mode); "
             "max_num_tokens / max_chunk_tokens: mixed-step budgets, 0 for the engine-derived default; "
