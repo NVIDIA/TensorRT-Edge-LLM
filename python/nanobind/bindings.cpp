@@ -315,7 +315,7 @@ public:
         std::unordered_map<std::string, std::string> const& loraWeightsMap, std::string const& checkpointDir,
         ContextCacheConfig const& contextCacheConfig, PleRuntimeConfig const& pleConfig)
     {
-        mPluginHandle = loadEdgellmPluginLib();
+        // Copy all Python-owned config objects while the GIL is held before releasing it for loading.
         DeploymentOptions options{};
         options.engineDir = engineDir;
         options.multimodalEngineDir = multimodalEngineDir;
@@ -323,6 +323,8 @@ public:
         options.contextCacheConfig = contextCacheConfig;
         options.pleConfig = pleConfig;
         options.checkpointDir = checkpointDir;
+        py::gil_scoped_release release;
+        mPluginHandle = loadEdgellmPluginLib();
         auto artifacts = ModelArtifacts::loadFromEngineDir(options.engineDir, options.draftingConfig,
             options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled, mStream.get(),
             options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals, options.requiresSeatedAdmission);
@@ -336,7 +338,7 @@ public:
         std::string const& checkpointDir, std::string const& draftCheckpointDir,
         ContextCacheConfig const& contextCacheConfig, PleRuntimeConfig const& pleConfig)
     {
-        mPluginHandle = loadEdgellmPluginLib();
+        // Copy all Python-owned config objects while the GIL is held before releasing it for loading.
         SpecDecodeDraftingConfig draftingConfig;
         draftingConfig.draftTopK = draftTopK;
         draftingConfig.draftingStep = draftingStep;
@@ -351,6 +353,8 @@ public:
         options.pleConfig = pleConfig;
         options.checkpointDir = checkpointDir;
         options.draftCheckpointDir = draftCheckpointDir;
+        py::gil_scoped_release release;
+        mPluginHandle = loadEdgellmPluginLib();
         auto artifacts = ModelArtifacts::loadFromEngineDir(options.engineDir, options.draftingConfig,
             options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled, mStream.get(),
             options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals, options.requiresSeatedAdmission);
@@ -359,6 +363,7 @@ public:
 
     LLMGenerationResponse handleRequest(LLMGenerationRequest const& request)
     {
+        std::lock_guard<std::mutex> lock(mRuntimeMutex);
         LLMGenerationResponse response;
         bool const success = mRuntime->handleRequest(request, response, mStream.get());
         ELLM_CHECK(success,
@@ -375,10 +380,15 @@ public:
     //! Load the speech stage graph of @p configDir, whose backbone runs this runtime.
     void loadOmni(std::string const& configDir)
     {
-        auto speech = std::make_unique<SpeechGraph>(configDir, mRuntime);
+        auto speech = std::make_shared<SpeechGraph>(configDir, mRuntime);
         ELLM_CHECK(speech->hasBackbone(), configDir + " holds a graph without a thinker; load it with TTSRuntime");
         ELLM_CHECK(speech->speaks(), configDir + " holds a graph without an audio terminal; it serves text only");
-        mSpeech = std::move(speech);
+        std::shared_ptr<SpeechGraph> previous;
+        {
+            std::lock_guard<std::mutex> lock(mSpeechMutex);
+            previous = std::move(mSpeech);
+            mSpeech = std::move(speech);
+        }
     }
 
     //! Thinker-talker generation. Text streams through the request's stream channel, PCM through
@@ -386,7 +396,7 @@ public:
     void handleRequestStreamingAudio(LLMGenerationRequest const& request,
         std::shared_ptr<AudioStreamChannel> const& audioChannel, OmniAudioParams const& params)
     {
-        ELLM_CHECK(mSpeech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
+        auto const speech = requireSpeech();
         ELLM_CHECK(request.requests.size() == 1, "a speech request holds one conversation");
         multiStage::PortBindings payload;
         payload.bind("request:llm_request",
@@ -399,26 +409,27 @@ public:
         std::string const sampling = talkerSampling(params);
         bindText(payload, "request:sampling", sampling);
         auto const text = request.streamChannels.empty() ? nullptr : request.streamChannels.front();
-        mSpeech->run(payload, text, audioChannel);
+        std::lock_guard<std::mutex> lock(mRuntimeMutex);
+        speech->run(payload, text, audioChannel);
     }
 
     //! Say @p text with the loaded graph's talker; the thinker does not run.
     void handleRequestTTS(
         std::string const& text, OmniAudioParams const& params, std::shared_ptr<AudioStreamChannel> const& audioChannel)
     {
-        ELLM_CHECK(mSpeech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
+        auto const speech = requireSpeech();
         multiStage::PortBindings payload;
         bindText(payload, "request:speech", text);
         bindText(payload, "request:voice", params.speakerName);
         std::string const sampling = talkerSampling(params);
         bindText(payload, "request:sampling", sampling);
-        mSpeech->run(payload, nullptr, audioChannel);
+        speech->run(payload, nullptr, audioChannel);
     }
 
     std::vector<std::string> getSpeakerNames() const
     {
-        ELLM_CHECK(mSpeech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
-        return mSpeech->speakerNames();
+        auto const speech = requireSpeech();
+        return speech->speakerNames();
     }
 
     std::vector<int32_t> countPromptTokens(LLMGenerationRequest const& request) const
@@ -428,6 +439,7 @@ public:
 
     bool captureDecodingCudaGraph()
     {
+        std::lock_guard<std::mutex> lock(mRuntimeMutex);
         return mRuntime->captureDecodingCUDAGraph(mStream.get());
     }
 
@@ -462,10 +474,23 @@ public:
     }
 
 private:
+    std::shared_ptr<SpeechGraph> requireSpeech() const
+    {
+        std::shared_ptr<SpeechGraph> speech;
+        {
+            std::lock_guard<std::mutex> lock(mSpeechMutex);
+            speech = mSpeech;
+        }
+        ELLM_CHECK(speech != nullptr, "Omni speech graph not loaded. Call load_omni() first.");
+        return speech;
+    }
+
     CudaStreamWrapper mStream;
     std::unique_ptr<void, DlDeleter> mPluginHandle;
     std::shared_ptr<LLMInferenceRuntime> mRuntime;
-    std::unique_ptr<SpeechGraph> mSpeech; //!< Destroyed first: its backbone stage shares mRuntime.
+    std::mutex mRuntimeMutex; //!< Serializes CUDA graph capture and inference on mRuntime.
+    mutable std::mutex mSpeechMutex;
+    std::shared_ptr<SpeechGraph> mSpeech; //!< Destroyed first: its backbone stage shares mRuntime.
 };
 
 //! What one request produced at the terminals of a stage graph.
@@ -676,7 +701,7 @@ public:
         config.scheduling = toSchedulingOptions(ifbSchedulingMode, maxNumTokens, maxChunkTokens, schedulingPolicy,
             preemption, priorityReservedSlots, maxPauseSteps);
 
-        mPluginHandle = loadEdgellmPluginLib();
+        // Copy all Python-owned config objects while the GIL is held before releasing it for loading.
         // Single rank only in this release: tensor-parallel deployments stay on the blocking path
         // until the session's step decisions reach the other ranks (see the IFB support matrix).
         DeploymentOptions options{};
@@ -698,6 +723,8 @@ public:
             options.draftingConfig = draftingConfig;
             options.draftCheckpointDir = draftCheckpointDir;
         }
+        py::gil_scoped_release release;
+        mPluginHandle = loadEdgellmPluginLib();
         auto artifacts = ModelArtifacts::loadFromEngineDir(options.engineDir, options.draftingConfig,
             options.checkpointDir, options.draftCheckpointDir, options.contextCacheConfig.enabled, mStream.get(),
             options.runtimeCachePath, options.offloadEmbedding, checkLoadingSignals, options.requiresSeatedAdmission);
@@ -1475,8 +1502,7 @@ NB_MODULE(_edgellm_runtime, m)
             py::arg("engine_dir"), py::arg("multimodal_engine_dir") = "",
             py::arg("lora_weights_map") = std::unordered_map<std::string, std::string>{},
             py::arg("checkpoint_dir") = "", py::arg("context_cache_config") = ContextCacheConfig{},
-            py::arg("ple_config") = PleRuntimeConfig{}, py::call_guard<py::gil_scoped_release>(),
-            "Construct for vanilla (non-speculative) decoding")
+            py::arg("ple_config") = PleRuntimeConfig{}, "Construct for vanilla (non-speculative) decoding")
         .def(py::init<std::string const&, std::string const&, std::unordered_map<std::string, std::string> const&,
                  int32_t, std::optional<int32_t>, std::optional<int32_t>, std::optional<int32_t>, std::string const&,
                  std::string const&, ContextCacheConfig const&, PleRuntimeConfig const&>(),
@@ -1484,7 +1510,7 @@ NB_MODULE(_edgellm_runtime, m)
             py::arg("draft_top_k"), py::arg("draft_step"), py::arg("proposal_tokens"), py::arg("verify_tokens"),
             py::arg("checkpoint_dir") = "", py::arg("draft_checkpoint_dir") = "",
             py::arg("context_cache_config") = ContextCacheConfig{}, py::arg("ple_config") = PleRuntimeConfig{},
-            py::call_guard<py::gil_scoped_release>(), "Construct for speculative decoding")
+            "Construct for speculative decoding")
         .def("handle_request", &PyLLMRuntime::handleRequest, py::arg("request"),
             py::call_guard<py::gil_scoped_release>(), "Process a generation request and return the response")
         .def_prop_ro("unavailable_reason", &PyLLMRuntime::unavailableReason)
@@ -1679,7 +1705,7 @@ NB_MODULE(_edgellm_runtime, m)
             py::arg("preemption") = "none", py::arg("priority_reserved_slots") = 0, py::arg("max_pause_steps") = 0,
             py::arg("draft_top_k") = py::none(), py::arg("draft_step") = py::none(),
             py::arg("proposal_tokens") = py::none(), py::arg("verify_tokens") = py::none(),
-            py::arg("draft_checkpoint_dir") = "", py::call_guard<py::gil_scoped_release>(),
+            py::arg("draft_checkpoint_dir") = "",
             "ifb_scheduling_mode: auto | mixed | prefillFirst | singleCohort; scheduling_policy: fcfs | priority; "
             "preemption: none | pause (pause requires scheduling_policy=priority and the mixed mode); "
             "max_num_tokens / max_chunk_tokens: mixed-step budgets, 0 for the engine-derived default; "
