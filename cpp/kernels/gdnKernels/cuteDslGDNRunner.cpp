@@ -20,18 +20,50 @@
 #include "cuteDslGDNRunner.h"
 #include "gdnKernelUtils.cuh"
 #include "gdnPdlConfig.h"
+#include "gdnPrefillAmpereKernels.h"
 
 #include "common/cudaUtils.h"
 #include "common/logger.h"
 
 #include <cmath>
-#include <cstring>
 
 namespace trt_edgellm
 {
 
 namespace
 {
+
+bool isAmperePrefillSm(int32_t smVersion) noexcept
+{
+    // Validated on Jetson AGX Orin. Extend to other SM80-SM90 targets after hardware coverage.
+    return smVersion == 87;
+}
+
+bool useAmpereGdnPrefill(GDNParams const& params) noexcept
+{
+    return isAmperePrefillSm(params.smVersion) && params.h > 0 && params.hv >= params.h && params.hv % params.h == 0;
+}
+
+int runPrefillAmpere(GDNParams const& p, cudaStream_t stream, bool packed)
+{
+    if (p.k_dim != 128 || p.v_dim != 128)
+    {
+        LOG_ERROR("Ampere GDN prefill requires K = V = 128.");
+        return static_cast<int>(cudaErrorInvalidValue);
+    }
+    auto const asHalf = [](void const* ptr) { return static_cast<half const*>(ptr); };
+    kernel::GdnPrefillAmpereParams const args{asHalf(p.q), asHalf(p.k), asHalf(p.v), asHalf(p.a), asHalf(p.b),
+        asHalf(p.dt_bias), static_cast<float const*>(p.A_log), static_cast<float*>(p.h0_source),
+        static_cast<half*>(p.o), static_cast<int const*>(packed ? p.cu_seqlens : p.context_lengths),
+        static_cast<int const*>(p.state_indices), p.n, p.h, p.hv, packed ? p.total_tokens : p.seq_len,
+        p.state_pool_rows > 0 ? p.state_pool_rows : p.n, packed, true};
+    auto const status = kernel::launchGdnPrefillAmpere(args, stream);
+    if (status != cudaSuccess)
+    {
+        LOG_ERROR("Ampere GDN prefill launch failed: %s", cudaGetErrorString(status));
+    }
+    return static_cast<int>(status);
+}
 
 #ifdef CUTE_DSL_GDN_BLACKWELL_ENABLED
 bool isBlackwellSm(int32_t smVersion)
@@ -150,7 +182,7 @@ GDNBackend CuteDslGDNRunner::selectBackend(GDNParams const& params)
     {
         if (params.smVersion >= 80 && params.smVersion < 100)
         {
-            return GDNBackend::kPrefillPackedVarlen;
+            return useAmpereGdnPrefill(params) ? GDNBackend::kPrefillAmpereVarlen : GDNBackend::kPrefillPackedVarlen;
         }
 #ifdef CUTE_DSL_GDN_BLACKWELL_GEFORCE_ENABLED
         if (isBlackwellGeforceSm(params.smVersion))
@@ -176,13 +208,15 @@ GDNBackend CuteDslGDNRunner::selectBackend(GDNParams const& params)
         return GDNBackend::kPrefillBlackwell;
     }
 #endif
-    return GDNBackend::kPrefill;
+    return useAmpereGdnPrefill(params) ? GDNBackend::kPrefillAmpere : GDNBackend::kPrefill;
 }
 
 bool CuteDslGDNRunner::ensureKernelModules(GDNParams const& params, cudaStream_t stream)
 {
     switch (selectBackend(params))
     {
+    case GDNBackend::kPrefillAmpere:
+    case GDNBackend::kPrefillAmpereVarlen: return true;
     case GDNBackend::kPrefillPackedVarlen:
         return detail::ensureModuleLoaded<gdn_prefill_varlen_Kernel_Module_Load,
             gdn_prefill_varlen_Kernel_Module_Unload>(sVarlenPrefillModule, "gdn_prefill_varlen", stream);
@@ -247,6 +281,8 @@ int CuteDslGDNRunner::run(GDNParams const& params, cudaStream_t stream)
 
     switch (selectBackend(params))
     {
+    case GDNBackend::kPrefillAmpere: return runPrefillAmpere(params, stream, false);
+    case GDNBackend::kPrefillAmpereVarlen: return runPrefillAmpere(params, stream, true);
     case GDNBackend::kPrefillPackedVarlen: return runPrefillPackedVarlen(params, stream);
     case GDNBackend::kDecodeMTP: return runDecodeMTP(params, stream);
     case GDNBackend::kDecode: return runDecode(params, stream);

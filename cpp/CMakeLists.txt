@@ -196,8 +196,11 @@ file(GLOB_RECURSE SAMPLER_CU_SRCS "sampler/*.cu")
 # math on the other CUDA sources, including the per-token RoPE/KV write kernel.
 set(FAST_MATH_CU_SRCS ${COMMON_CU_SRCS} ${KERNELS_CU_SRCS}
                       ${PLUGIN_JIT_CU_SRCS} ${SAMPLER_CU_SRCS})
-list(REMOVE_ITEM FAST_MATH_CU_SRCS
-     "${CMAKE_CURRENT_SOURCE_DIR}/kernels/posEncoding/initializeCosSinCache.cu")
+# Precise FP32 math keeps the recurrent GDN update within its numeric tolerance.
+list(
+  REMOVE_ITEM FAST_MATH_CU_SRCS
+  "${CMAKE_CURRENT_SOURCE_DIR}/kernels/posEncoding/initializeCosSinCache.cu"
+  "${CMAKE_CURRENT_SOURCE_DIR}/kernels/gdnKernels/gdnPrefillAmpereKernels.cu")
 set_property(
   SOURCE ${FAST_MATH_CU_SRCS}
   APPEND
