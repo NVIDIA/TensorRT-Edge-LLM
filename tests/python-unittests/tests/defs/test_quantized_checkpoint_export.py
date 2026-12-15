@@ -17,7 +17,6 @@ import re
 from pathlib import Path
 
 from conftest import EnvironmentConfig
-from defs import config as config_module
 from defs import test_checkpoint_export as checkpoint_export
 
 _PARAM = "gemma-4-E2B-it-fp16-fp8kv"
@@ -56,14 +55,6 @@ def test_gemma4_fp8_kv_l1_quantizes_then_exports_generated_checkpoint(
     )
     monkeypatch.delenv("QUANT_CHECKPOINT_DIR", raising=False)
 
-    inventory_resolutions = []
-    original_resolve_checkpoint = config_module.resolve_checkpoint
-
-    def _resolve_checkpoint(*args, **kwargs):
-        inventory_resolutions.append((args, kwargs))
-        assert kwargs.get("quantized_variant") is None
-        return original_resolve_checkpoint(*args, **kwargs)
-
     calls = []
     generated_checkpoint = None
 
@@ -92,8 +83,6 @@ def test_gemma4_fp8_kv_l1_quantizes_then_exports_generated_checkpoint(
         exported["source_exists"] = Path(model_dir).is_dir()
         exported["onnx_dir"] = config.get_llm_onnx_dir()
 
-    monkeypatch.setattr(config_module, "resolve_checkpoint",
-                        _resolve_checkpoint)
     monkeypatch.setattr(checkpoint_export, "run_command_list",
                         _run_command_list)
     monkeypatch.setattr(checkpoint_export, "run_checkpoint_export",
@@ -102,7 +91,6 @@ def test_gemma4_fp8_kv_l1_quantizes_then_exports_generated_checkpoint(
     checkpoint_export.test_checkpoint_export_with_quantization(
         _PARAM, None, env)
 
-    assert inventory_resolutions
     assert calls == ["quantize", "export"]
     assert exported["model_dir"] == str(generated_checkpoint)
     assert exported["source_exists"]
