@@ -57,10 +57,22 @@ def test_embedding_precision_selects_its_own_onnx_directory():
     assert len({c.get_llm_onnx_dir() for c in (plain, token, ple)}) == 3
 
 
-def test_quantize_command_carries_embedding_flags_for_fp16_backbone():
+@pytest.fixture
+def model_root(tmp_path):
+    """Provide the local checkpoint used to generate quantization commands."""
+    checkpoint = tmp_path / "gemma-4-E2B-it"
+    checkpoint.mkdir()
+    (checkpoint / "config.json").write_text("{}", encoding="utf-8")
+    (checkpoint / "model.safetensors").touch()
+    return tmp_path
+
+
+def test_quantize_command_carries_embedding_flags_for_fp16_backbone(
+        model_root):
     """An FP16 backbone still quantizes when only embedding tables are requested."""
     config = _config("gemma-4-E2B-it-fp16-tokembfp8-plefp8",
                      defs_config.TaskType.EXPORT)
+    config.llm_models_dir = str(model_root)
 
     commands = command_generation._generate_quantization_commands(config)
 
@@ -72,10 +84,12 @@ def test_quantize_command_carries_embedding_flags_for_fp16_backbone():
     assert "--output_dir=/onnx/gemma-4-E2B-it-TOKEMBFP8-PLEFP8" in shell
 
 
-def test_export_reads_the_directory_the_embedding_quantization_wrote():
+def test_export_reads_the_directory_the_embedding_quantization_wrote(
+        model_root):
     """The exporter consumes the checkpoint that the quantize step produced."""
     config = _config("gemma-4-E2B-it-fp16-tokembfp8",
                      defs_config.TaskType.EXPORT)
+    config.llm_models_dir = str(model_root)
 
     shell = command_generation._generate_quantization_commands(
         config)[0][0][-1]
