@@ -41,14 +41,18 @@ from typing import Dict, Optional, Sequence, Tuple
 import numpy as np
 import pytest
 
+from tensorrt_edgellm._native import plugin_library as _plugin_library_paths
+from tensorrt_edgellm._native.dependencies import import_tensorrt
 from tensorrt_edgellm.builder.core.compact_build_report import \
     build_with_compact_report
+from tensorrt_edgellm.builder.core.plugin_layer import (PluginLayerInserter,
+                                                        add_plugin_v3)
 
 # Conditional imports for the GPU/TensorRT dependencies, so the module imports
 # cleanly (and its tests skip) on a host where TensorRT or a CUDA-capable torch
 # is unavailable, instead of failing collection.
 try:
-    import tensorrt as trt
+    trt = import_tensorrt()
     import torch
 
     DEPENDENCIES_AVAILABLE = torch.cuda.is_available()
@@ -92,7 +96,7 @@ def _fail_unsupported(msg: str):
 # --------------------------------------------------------------------------- #
 # Plugin library discovery / registration
 # --------------------------------------------------------------------------- #
-_PLUGIN_LIB_NAME = "libNvInfer_edgellm_plugin.so"
+_PLUGIN_LIB_NAME = _plugin_library_paths.plugin_library_name()
 # Default build directory. Set EDGELLM_PLUGIN_LIB to point at the library
 # directly if it was built elsewhere.
 _plugin_library = None
@@ -101,20 +105,17 @@ _plugin_library = None
 def find_plugin_library(repo_root) -> Optional[str]:
     """Locate the Edge-LLM plugin shared library, or return None if missing.
 
-    Honors EDGELLM_PLUGIN_LIB when set, then looks under build/lib relative to the
-    current working directory and to the supplied repository root (the project
-    is built into build/, see tests/README).
+    Honors EDGELLM_PLUGIN_LIB when set, then looks in the source build (the
+    project is built into build/, see tests/README) relative to the current
+    working directory and to the supplied repository root.
     """
     env_path = os.environ.get("EDGELLM_PLUGIN_LIB")
     if env_path:
         return os.path.abspath(env_path) if os.path.exists(env_path) else None
-    candidates = [
-        os.path.join("build", "lib", _PLUGIN_LIB_NAME),
-        str(repo_root / 'build' / 'lib' / _PLUGIN_LIB_NAME),
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            return os.path.abspath(path)
+    for root in (os.getcwd(), repo_root):
+        found = _plugin_library_paths.find_plugin_library(root)
+        if found is not None:
+            return str(found.resolve())
     return None
 
 
@@ -130,8 +131,20 @@ def load_edgellm_plugins(repo_root, logger) -> str:
             f"Could not find {_PLUGIN_LIB_NAME}. Build the project first, or "
             f"set EDGELLM_PLUGIN_LIB to the library path.")
     _plugin_library = ctypes.CDLL(path)
-    trt.init_libnvinfer_plugins(logger, "")
+    # TensorRT-RTX ships no standard plugin library.
+    if hasattr(trt, "init_libnvinfer_plugins"):
+        trt.init_libnvinfer_plugins(logger, "")
     return path
+
+
+def add_plugin_layer(network, inputs, plugin):
+    """Add a plugin layer on TensorRT and on TensorRT-RTX.
+
+    Returns the layer, or None if TensorRT rejects it.
+    """
+    inserter = (None if hasattr(network, "add_plugin_v3") else
+                PluginLayerInserter(_plugin_library))
+    return add_plugin_v3(network, inputs, [], plugin, inserter)
 
 
 # --------------------------------------------------------------------------- #
@@ -327,7 +340,7 @@ class PluginRunner:
             _fail_unsupported(
                 f"{plugin_name} plugin not available in this build")
 
-        layer = network.add_plugin_v3(inputs, [], plugin)
+        layer = add_plugin_layer(network, inputs, plugin)
         if layer is None:
             # The plugin refused the network I/O contract (getOutputDataTypes
             # etc.) -- expected only when the caller opts in; otherwise a

@@ -59,6 +59,7 @@ from .export import (_OPSET_VERSION, _encode_fp8_kv_cache_as_int8,
                      _strip_attention_plugin_optional_inputs,
                      _strip_onnxscript_internal_attrs,
                      setup_fp8_qkv_scales_for_export)
+from .file_sync import fsync_file
 
 if TYPE_CHECKING:
     from ..config import ModelConfig
@@ -294,8 +295,7 @@ def _run_dynamo_export(
             optimize=True,
         )
     prog.save(output_path, external_data=True)
-    with open(output_path, "rb") as _f:
-        os.fsync(_f.fileno())
+    fsync_file(output_path)
     logger.info("Export complete: %s", output_path)
 
 

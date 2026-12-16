@@ -40,12 +40,39 @@ for installation commands and CUDA 12/13 host-runtime guidance.
 
 | Dependency | Version | Notes |
 |---|---|---|
-| `nvidia-cutlass-dsl` | `4.8.0` | Pinned public release; isolate cu12 and cu13 compiler backends by environment |
+| `nvidia-cutlass-dsl` | `4.8.0` (TensorRT Enterprise), `4.9.0` (TensorRT-RTX) | Isolate compiler versions and CUDA backends by environment |
 | `cupy-cuda12x` | `12.3.0` | CUDA 12 build host |
 | `cupy-cuda13x` | `13.6.0` | CUDA 13 build host |
 
 `nvidia-cutlass-dsl` installs its CUDA driver bindings; do not install those
 bindings separately.
+
+### TensorRT-RTX artifacts
+
+TensorRT-RTX uses CUTLASS 4.9.0 on Linux and Windows, for both x86-64 and
+ARM64. CMake selects the RTX artifact directory after detecting the TensorRT
+package with `IS_TRT_RTX`.
+
+For a Linux RTX artifact matrix, build the Docker image with:
+
+```bash
+docker build -f kernelSrcs/Dockerfile.cutedsl \
+  --build-arg CUTE_DSL_VERSION=4.9.0 \
+  --build-arg CUTE_DSL_ARTIFACT_PREFIX=rtx_ \
+  -t edgellm-cutedsl-rtx kernelSrcs
+docker run --rm -v "$PWD/cutedsl-out:/out" edgellm-cutedsl-rtx
+```
+
+RTX tarballs use `cutedsl_rtx_<arch>_<tag>_cuda<major>.tar.gz`. Place them in
+`kernelSrcs/cuteDSLPrebuilt/` for CMake to extract them under
+`cpp/kernels/cuteDSLArtifact/rtx/`.
+
+For local generation, install `nvidia-cutlass-dsl[cu13]==4.9.0` in a separate
+environment, set `CUTE_DSL_VERSION=4.9.0`, and pass
+`--output_dir cpp/kernels/cuteDSLArtifact/rtx` to `build_cutedsl.py`.
+Use the base package without `[cu13]` for a CUDA 12 artifact. On Windows ARM64,
+use CUDA 13 and `cupy-cuda13x==14.2.0`; other dependency versions are listed
+above. Windows artifacts add a `windows/` directory beneath the output root.
 
 ## Common Commands
 
@@ -234,14 +261,13 @@ a clean full-matrix rebuild so stale archive members cannot be retained.
 ### TensorRT-RTX on Windows ARM64
 
 Use a separate virtual environment with CUDA 13 and the Visual Studio ARM64
-tools for Windows ARM64 (WoA) artifacts. This target requires the public
-CuTe DSL development package `4.9.0.dev1`:
+tools for Windows ARM64 (WoA) artifacts. This target uses CuTe DSL `4.9.0`:
 
 ```powershell
 python -m venv .venv-cutedsl-rtx-woa
 .venv-cutedsl-rtx-woa\Scripts\Activate.ps1
-python -m pip install "nvidia-cutlass-dsl[cu13]==4.9.0.dev1" cupy-cuda13x==14.2.0
-cmake -E env CUTE_DSL_VERSION=4.9.0.dev1 python kernelSrcs/build_cutedsl.py --gpu_arch sm_121 --arch aarch64 --cuda-version 13 --output_dir cpp/kernels/cuteDSLArtifact/rtx --clean
+python -m pip install "nvidia-cutlass-dsl[cu13]==4.9.0" cupy-cuda13x==14.2.0
+cmake -E env CUTE_DSL_VERSION=4.9.0 python kernelSrcs/build_cutedsl.py --gpu_arch sm_121 --arch aarch64 --cuda-version 13 --output_dir cpp/kernels/cuteDSLArtifact/rtx --clean
 ```
 
 RTX Spark uses SM121; the generator selects the `sm_121a` compile target.

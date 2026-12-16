@@ -12,7 +12,7 @@ separate operation in `filesystem.py`; recording does not guarantee delivery.
 
 Setup loads an optional JSON file with `recording.load_settings(path)`.
 `EnvironmentConfig` does this for tests using `EDGE_LLM_TELEMETRY_CONFIG`.
-Standalone callers can load the same file without pytest or GitLab:
+Standalone callers can load the same file without pytest:
 
 ```json
 {
@@ -36,8 +36,8 @@ not suppressed.
 
 `context` associates events with the execution that produced them, such as a
 local run or CI job. Setup supplies those identifiers; producers do not inspect
-them. GitLab setup supplies `gitlab_project`, `gitlab_pipeline_id`, and
-`gitlab_job_id`. Remote server setup relocates workspace-relative staging paths
+them.
+Remote server setup relocates workspace-relative staging paths
 into the device workspace. An external staging path disables remote server
 recording with a warning; host recording continues.
 
@@ -59,25 +59,7 @@ Every event has this envelope:
 operation start/end times and durations belong there. The shared recorder does
 not interpret payload fields. `command.py` defines `command.completed` payloads;
 `cache_events.py` defines `cache.outcome` payloads, including compiler-counter
-summaries. GitLab constructs `gitlab.job.completed` in its own adapter.
+summaries.
 
-Run a command with recording from the repository root:
-
-```sh
-EDGE_LLM_TELEMETRY_CONFIG="$PWD/telemetry.json" \
-  sh infra/execution/run_command.sh 60 "Example command" -- sh -c 'echo done'
-```
-
-The wrapper retains the command's exit status even when the Python recorder is
-unavailable. It uses Python's standard library; it does not parse JSON in shell.
 Readers consume this envelope only; legacy record formats are not migrated.
 
-## Report consumers
-
-The fixed CI report lives in [`infra/reporting/ci/`](../reporting/ci/report.py).
-It combines job timing, test results, cache outcomes, and engine diagnostic
-presentation. Its cache helpers associate recorded events with jobs and
-summarize measurements; recording does not depend on these reports.
-
-GitLab API access and input preparation remain in `.gitlab/ci/scripts/`.
-The `ci_telemetry_report.py` entry point invokes the shared report generator.

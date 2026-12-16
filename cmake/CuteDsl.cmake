@@ -116,18 +116,16 @@ function(_cute_dsl_normalize_artifact_tag OUT_VAR INPUT_TAG)
 endfunction()
 
 function(_cute_dsl_artifact_root OUT_VAR ARCH)
+  set(_base "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact")
+  if(IS_TRT_RTX)
+    string(APPEND _base "/rtx")
+  endif()
   # COFF and ELF artifacts with the same architecture/tag are incompatible. Keep
   # them separate so Windows and Linux builds can share one checkout.
   if(WIN32)
-    if(IS_TRT_RTX AND "${ARCH}" STREQUAL "aarch64")
-      set(_root
-          "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/rtx/windows/${ARCH}")
-    else()
-      set(_root
-          "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/windows/${ARCH}")
-    endif()
+    set(_root "${_base}/windows/${ARCH}")
   else()
-    set(_root "${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/${ARCH}")
+    set(_root "${_base}/${ARCH}")
   endif()
   set(${OUT_VAR}
       "${_root}"
@@ -300,17 +298,15 @@ function(cute_dsl_setup)
   set(_generator_prefix "")
   set(_generator_output_arg "")
   if(WIN32)
-    if(IS_TRT_RTX AND _arch STREQUAL "aarch64")
-      set(_prebuilt_platform "windows_rtx_")
-      set(_generator_prefix "cmake -E env CUTE_DSL_VERSION=4.9.0.dev1 ")
-      set(_generator_output_arg
-          " --output_dir \"${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/rtx\""
-      )
-    else()
-      set(_prebuilt_platform "windows_")
-    endif()
+    set(_prebuilt_platform "windows_")
   else()
     set(_prebuilt_platform "")
+  endif()
+  if(IS_TRT_RTX)
+    string(APPEND _prebuilt_platform "rtx_")
+    set(_generator_prefix "cmake -E env CUTE_DSL_VERSION=4.9.0 ")
+    set(_generator_output_arg
+        " --output_dir \"${CMAKE_SOURCE_DIR}/cpp/kernels/cuteDSLArtifact/rtx\"")
   endif()
   string(REGEX MATCH "^[0-9]+" _cute_dsl_cuda_major "${CUDA_CTK_VERSION}")
 

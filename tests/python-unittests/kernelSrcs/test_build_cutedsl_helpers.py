@@ -184,8 +184,7 @@ def test_cutlass_dsl_version_accepts_pinned_release_and_local_versions():
 @pytest.mark.parametrize("windows", [False, True])
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
 @pytest.mark.parametrize("rtx", [False, True])
-def test_cmake_detects_rtx_woa_generator_settings(tmp_path, windows, arch,
-                                                  rtx):
+def test_cmake_detects_rtx_generator_settings(tmp_path, windows, arch, rtx):
     """CMake's detected backend selects a matching compiler and artifact root."""
     if not shutil.which("cmake"):
         pytest.skip("CMake is required")
@@ -239,14 +238,14 @@ cute_dsl_setup()
     subprocess.run(argv, cwd=source, check=True)
     generated = json.loads(receipt.read_text())
     expected_root = source / "cpp/kernels/cuteDSLArtifact"
-    if woa:
+    if rtx:
         expected_root /= "rtx"
     if windows:
         expected_root /= "windows"
     assert generated["artifact"] == (expected_root / arch /
                                      artifact_tag).as_posix()
     assert selected.read_text() == generated["artifact"]
-    assert generated["version"] == ("4.9.0.dev1" if woa else
+    assert generated["version"] == ("4.9.0" if rtx else
                                     build_cutedsl._CUTLASS_DSL_VERSION)
 
 

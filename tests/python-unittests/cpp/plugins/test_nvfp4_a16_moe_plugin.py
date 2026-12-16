@@ -32,7 +32,8 @@ import pytest
 
 from .test_plugin_base import (DEPENDENCIES_AVAILABLE, IMPORT_ERROR,
                                PluginRunner, PluginUnsupportedError,
-                               assert_close, pf_float32, pf_int32)
+                               add_plugin_layer, assert_close, pf_float32,
+                               pf_int32)
 
 if DEPENDENCIES_AVAILABLE:
     import tensorrt as trt
@@ -781,7 +782,7 @@ def _build_serialized_network_without_skip(repo_root,
                                    trt.TensorRTPhase.BUILD)
     if plugin is None:
         return None
-    layer = network.add_plugin_v3(inputs, [], plugin)
+    layer = add_plugin_layer(network, inputs, plugin)
     if layer is None:
         return None
     network.mark_output(layer.get_output(0))

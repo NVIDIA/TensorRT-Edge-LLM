@@ -16,11 +16,47 @@
 import sys
 from types import SimpleNamespace
 
-from tensorrt_edgellm._native import dependencies, load
+import pytest
+
+from tensorrt_edgellm._native import dependencies, detect, load
+
+
+@pytest.mark.parametrize("platform", ("win32", "linux"))
+def test_cuda_device_discovery_uses_the_platform_driver(monkeypatch, platform):
+    """GPU discovery reads device facts through the native platform driver."""
+
+    def initialize(_flags):
+        return 0
+
+    def count_devices(count):
+        count._obj.value = 1
+        return 0
+
+    def attribute(value, kind, _device):
+        value._obj.value = 12 if kind == 75 else 0
+        return 0
+
+    driver = SimpleNamespace(cuInit=initialize,
+                             cuDeviceGetCount=count_devices,
+                             cuDeviceGetAttribute=attribute)
+
+    def open_driver(name):
+        expected = "nvcuda.dll" if platform == "win32" else "libcuda.so.1"
+        if name != expected:
+            raise OSError("Not a driver library for this platform")
+        return driver
+
+    monkeypatch.setattr(detect.sys, "platform", platform)
+    monkeypatch.setattr(detect.ctypes.util, "find_library", lambda _name: None)
+    monkeypatch.setattr(detect.ctypes, "CDLL", open_driver)
+    assert detect._cuda_device_sms() == (120, )
 
 
 def test_pip_tensorrt_runtime_is_loaded_without_system_registration(
         monkeypatch, tmp_path):
+    """A pip-only TensorRT runtime remains loaded and exposes the active ABI."""
+    monkeypatch.setattr(dependencies.sys, "platform", "linux")
+    monkeypatch.setattr(dependencies.ctypes, "RTLD_GLOBAL", 0x100)
     module = SimpleNamespace(__version__="10.16.0.72")
     runtime = tmp_path / "tensorrt_libs" / "libnvinfer.so.10"
     runtime.parent.mkdir()
@@ -53,6 +89,8 @@ def test_pip_tensorrt_runtime_is_loaded_without_system_registration(
 
 
 def test_runtime_extension_loads_before_global_plugin(monkeypatch, tmp_path):
+    """Load the extension before global plugin symbols and retain the library."""
+    monkeypatch.setattr(load.ctypes, "RTLD_GLOBAL", 0x100)
     extension = tmp_path / "_edgellm_runtime.abi3.so"
     plugin = tmp_path / "libNvInfer_edgellm_plugin.so"
     resolved = load.ResolvedPayload("test-variant", extension, plugin)

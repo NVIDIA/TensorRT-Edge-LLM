@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Cosmos3-Omni model/export support.
+"""Cosmos3 model/export support.
 
 The Python model definitions and export contracts live in ``tensorrt_edgellm``.
 The experimental C++ runtime remains under ``experimental_models/cosmos3`` and

@@ -206,7 +206,8 @@ def _tensorrt_soname_from_package() -> str:
 
 
 def _load_cuda_device_api() -> Any:
-    driver_name = ctypes.util.find_library("cuda") or "libcuda.so.1"
+    driver_name = ("nvcuda.dll" if sys.platform == "win32" else
+                   ctypes.util.find_library("cuda") or "libcuda.so.1")
     try:
         driver = ctypes.CDLL(driver_name)
         driver.cuInit.argtypes = [ctypes.c_uint]

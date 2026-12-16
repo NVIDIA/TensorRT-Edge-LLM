@@ -1,5 +1,19 @@
 # Release Notes
 
+## 0.12.2
+
+### Key features
+
+- Added native Python workflows on RTX Spark (Windows on ARM64) with TensorRT-RTX: ONNX export with NVIDIA's Windows ARM64 PyTorch, checkpoint-direct engine builds, and the Python server
+- Added TensorRT-RTX support to the experimental checkpoint-direct engine builder (`trtedge build` and `trtedge serve`)
+
+### Other changes
+
+- Added a World-Action Models category to the supported models and examples for the experimental Cosmos3-Edge policy, which was previously documented as a VLA example
+- Upgraded CuTe DSL to 4.9.0 for TensorRT-RTX builds
+- Removed the `datasets` dependency from the `onnx` extra and from ROUGE scoring in the accuracy examples
+- Fixed NVRTC discovery when configuring Windows ARM64 builds
+
 ## 0.12.1
 
 ### Models and generation

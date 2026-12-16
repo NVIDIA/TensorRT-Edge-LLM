@@ -98,6 +98,44 @@ def test_compile_command_forwards_explicit_target(tmp_path, sm, group,
     assert command[arch_index + 1] == expected_arch
 
 
+@pytest.mark.parametrize("sm", [86, 89])
+@pytest.mark.parametrize("name", [
+    "gemm_ampere_decode_fp16", "gemm_ampere_small_prefill_fp16",
+    "gemm_ampere_splitk4_fp16"
+])
+def test_ampere_gemm_exports_fit_target_shared_memory(tmp_path, monkeypatch,
+                                                      sm, name):
+    """CUTLASS 4.9 exports each small-M GEMM within the target's shared-memory limit."""
+    pytest.importorskip("cutlass")
+    build = _load_build_module()
+    if tuple(map(int, build._CUTLASS_DSL_VERSION.split(".")[:2])) < (4, 9):
+        pytest.skip("requires the CUTLASS 4.9 compiler")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    variant = next(v for v in build.select_variants(sm, "gemm")
+                   if v.name == name)
+    _, ok, _, error = build._compile_one(variant, tmp_path, False, sm,
+                                         build.default_compile_gpu_arch(sm),
+                                         "")
+    assert ok, error
+
+
+@pytest.mark.parametrize("sm", [100, 110])
+def test_blackwell_gdn_prefill_exports_without_device(tmp_path, monkeypatch,
+                                                      sm):
+    """Blackwell prefill exports its fully unrolled MMA loop without a visible GPU."""
+    pytest.importorskip("cutlass")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    build = _load_build_module()
+    variant = next(v for v in build.select_variants(sm, "gdn")
+                   if v.name == "gdn_prefill_blackwell")
+    _, ok, _, error = build._compile_one(variant, tmp_path, False, sm,
+                                         build.default_compile_gpu_arch(sm),
+                                         "")
+    assert ok, error
+
+
 def test_build_cli_requires_target_architecture():
     result = subprocess.run(
         [sys.executable,

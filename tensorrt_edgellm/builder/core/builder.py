@@ -24,6 +24,7 @@ import ctypes
 import functools
 import logging
 import os
+import sys
 import time
 from dataclasses import dataclass
 from typing import Iterator, Optional, Tuple
@@ -31,6 +32,9 @@ from typing import Iterator, Optional, Tuple
 import numpy as np
 import tensorrt as trt
 
+from tensorrt_edgellm._native.dependencies import is_tensorrt_rtx
+from tensorrt_edgellm._native.plugin_library import (find_plugin_library,
+                                                     plugin_library_candidates)
 from tensorrt_edgellm.checkpoint.ple_source import ngram_shard_identities
 from tensorrt_edgellm.dflash import DFlashVersion
 
@@ -42,6 +46,7 @@ from . import contracts, quantization, ragged, weight_policy
 from .bundle import LLM_COMPONENTS, BundleConfig
 from .compact_build_report import build_with_compact_report
 from .config import DeviceConfig
+from .plugin_layer import PluginLayerInserter
 from .weight_policy import WeightPolicy
 from .weights import Weights, component_quantization
 
@@ -88,6 +93,7 @@ def _apply_compile_workarounds(max_batch_size: int,
     flags = os.environ.get("__LUNOWUD", "")
     existing = bool(flags)
     trt_major, trt_minor = (int(p) for p in trt.__version__.split(".")[:2])
+    is_trt_rtx = is_tensorrt_rtx(trt)
     sm_major, sm_minor = _active_cuda_compute_capability()
     sm_version = sm_major * 10 + sm_minor
     if trt_major == 10 and trt_minor in (13, 14):
@@ -116,7 +122,11 @@ def _apply_compile_workarounds(max_batch_size: int,
         # with the NVFP4 dynamic quantization of its output into one kernel
         # that computes wrong values.
         flags = _append_lunowud_flag(flags, "-mlir:cutlass:fuse_dynq=off")
-    if trt_major >= 11 or (trt_major == 10 and trt_minor >= 13):
+    if is_trt_rtx:
+        # As the C++ builder, at every batch size: fused per-channel-scaled
+        # FP8 GEMMs otherwise emit empty text on Blackwell.
+        flags = _append_lunowud_flag(flags, "-peep:fc_h_fusion=off")
+    elif trt_major >= 11 or (trt_major == 10 and trt_minor >= 13):
         if max_batch_size == 1:
             flags = _append_lunowud_flag(flags, "-peep:fc_h_fusion=off")
     if existing or flags:
@@ -481,12 +491,29 @@ class _TrtLogger(trt.ILogger):
             logger.debug("[TRT] %s", msg)
 
 
+# LoadLibraryEx flag: search the DLL's own directory, then the standard order,
+# which includes PATH.
+_LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008
+
+
 def load_plugin_library(plugin_path: Optional[str]) -> ctypes.CDLL:
-    """dlopen ``libNvInfer_edgellm_plugin.so`` so its plugin creators register."""
-    path = plugin_path or "build/lib/libNvInfer_edgellm_plugin.so"
+    """Load the Edge-LLM plugin library so its plugin creators register.
+
+    Without ``plugin_path``, use the source build under the working directory.
+    """
+    path = plugin_path or str(
+        find_plugin_library(os.getcwd())
+        or plugin_library_candidates(os.getcwd())[0])
     if not os.path.exists(path):
         raise FileNotFoundError(f"plugin library not found: {path}")
-    handle = ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+    if sys.platform == "win32":
+        # Since Python 3.8, ctypes resolves a DLL's dependencies, such as NVRTC
+        # for the plugin library, without PATH; this restores PATH for this
+        # library only.
+        handle = ctypes.CDLL(os.path.abspath(path),
+                             winmode=_LOAD_WITH_ALTERED_SEARCH_PATH)
+    else:
+        handle = ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
     logger.info("Loaded plugin library %s", path)
     return handle
 
@@ -652,7 +679,9 @@ def _build_engine(args: BuildArgs, cfg: Optional[DeviceConfig],
               weightless_engine=args.weightless_engine,
               int4_gemm_plugin_version=args.int4_gemm_plugin_version,
               fp8_kv_cache_as_int8=args.compute_capability
-              in ((8, 0), (8, 6), (8, 7)))
+              in ((8, 0), (8, 6), (8, 7)),
+              plugin_inserter=(None if hasattr(network, "add_plugin_v3") else
+                               PluginLayerInserter(plugin_handle)))
     try:
         if args.weightless_engine and cfg is not None and cfg.tie_word_embeddings:
             from .artifacts.embeddings import runtime_embedding_binding

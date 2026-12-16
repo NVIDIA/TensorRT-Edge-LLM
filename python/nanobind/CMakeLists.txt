@@ -109,9 +109,13 @@ else()
 endif()
 
 # ── nanobind split-mode frontend ──────────────────────────────────────────
+set(_EDGELLM_PYTHON_COMPONENTS Interpreter Development.Module)
+if(WIN32)
+  list(APPEND _EDGELLM_PYTHON_COMPONENTS Development.SABIModule)
+endif()
 find_package(
   Python 3.10
-  COMPONENTS Interpreter Development.Module
+  COMPONENTS ${_EDGELLM_PYTHON_COMPONENTS}
   REQUIRED)
 find_package(nanobind 3.1 CONFIG REQUIRED)
 
@@ -199,12 +203,24 @@ endif()
 
 # edgellmCore contains CUDA device code; --whole-archive ensures fatbin data and
 # all device-code objects are included in the final .so.
+if(MSVC)
+  if(_PYTHON_BINDINGS_STANDALONE)
+    set(_EDGELLM_CORE_ARCHIVE "${EDGELLM_CORE_LIB}")
+  else()
+    set(_EDGELLM_CORE_ARCHIVE "$<TARGET_FILE:edgellmCore>")
+  endif()
+  target_link_options(_edgellm_runtime PRIVATE
+                      "$<HOST_LINK:/WHOLEARCHIVE:${_EDGELLM_CORE_ARCHIVE}>")
+else()
+  set(_EDGELLM_WHOLE_ARCHIVE_BEGIN -Wl,--whole-archive)
+  set(_EDGELLM_WHOLE_ARCHIVE_END -Wl,--no-whole-archive)
+endif()
 if(_PYTHON_BINDINGS_STANDALONE)
   target_link_libraries(
     _edgellm_runtime
-    PRIVATE -Wl,--whole-archive
+    PRIVATE ${_EDGELLM_WHOLE_ARCHIVE_BEGIN}
             ${EDGELLM_CORE_LIB}
-            -Wl,--no-whole-archive
+            ${_EDGELLM_WHOLE_ARCHIVE_END}
             ${EDGELLM_BUILDER_LIB}
             ${NVINFER_LIB}
             ${NV_ONNX_PARSER_LIB}
@@ -216,8 +232,8 @@ else()
   # CMakeLists.txt). Use them directly instead of the now-gone NVINFER_LIB /
   # NV_ONNX_PARSER_LIB variables.
   target_link_libraries(
-    _edgellm_runtime PRIVATE -Wl,--whole-archive edgellmCore
-                             -Wl,--no-whole-archive edgellmBuilder)
+    _edgellm_runtime PRIVATE ${_EDGELLM_WHOLE_ARCHIVE_BEGIN} edgellmCore
+                             ${_EDGELLM_WHOLE_ARCHIVE_END} edgellmBuilder)
 endif()
 # On aarch64 (Orin/Thor), add CUDA library search paths so the device-link step
 # can find cudadevrt/cudart_static and -lcuda can resolve the driver stub.

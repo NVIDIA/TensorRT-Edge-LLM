@@ -18,12 +18,16 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from tensorrt_edgellm._native import dependencies
 from tensorrt_edgellm.builder.core import contracts
 from tensorrt_edgellm.server.config import (ServerConfigError,
                                             parse_server_config)
@@ -125,6 +129,16 @@ def test_server_build_uses_packaged_plugin(monkeypatch, tmp_path):
     assert engine_build._resolve_plugin_path("") == str(plugin)
 
 
+def test_tensorrt_identity_tolerates_a_tensorrt_load_failure(monkeypatch):
+    """A TensorRT library that fails to load leaves the bundle key unchanged."""
+
+    def fail():
+        raise OSError("TensorRT cannot load")
+
+    monkeypatch.setattr(dependencies, "import_tensorrt", fail)
+    assert engine_build._tensorrt_identity() == ""
+
+
 def test_cache_path_binds_checkpoint_and_profile(tmp_path):
     checkpoint = _checkpoint(tmp_path / "checkpoint")
     cache = str(tmp_path / "cache")
@@ -156,6 +170,31 @@ def test_cache_path_binds_engine_bundle_contract(tmp_path, monkeypatch):
                                                      options)
 
 
+def test_cache_path_binds_tensorrt_flavor_and_version(tmp_path, monkeypatch):
+    checkpoint = _checkpoint(tmp_path / "checkpoint")
+    cache = str(tmp_path / "cache")
+    options = BuildOptions(max_input_len=32)
+    paths = set()
+    for identity in ("", "tensorrt_rtx-1.8.1.60", "tensorrt_rtx-1.9.0.10"):
+        monkeypatch.setattr(engine_build,
+                            "_tensorrt_identity",
+                            lambda identity=identity: identity)
+        paths.add(
+            engine_build.bundle_cache_path(str(checkpoint), cache, options))
+    assert len(paths) == 3
+
+
+@pytest.mark.parametrize(
+    ("name", "identity"),
+    (("tensorrt", ""), ("tensorrt_rtx", "tensorrt_rtx-1.8.1.60")))
+def test_only_other_tensorrt_flavors_enter_the_cache_key(
+        monkeypatch, name, identity):
+    module = types.ModuleType(name)
+    module.__version__ = "1.8.1.60"
+    monkeypatch.setattr(dependencies, "import_tensorrt", lambda: module)
+    assert engine_build._tensorrt_identity() == identity
+
+
 def test_cache_identity_survives_checkpoint_relocation_and_mtime_changes(
         tmp_path):
     checkpoint = _checkpoint(tmp_path / "checkpoint")
@@ -182,8 +221,8 @@ def test_engine_cache_prunes_lru_and_can_be_cleared(tmp_path):
     active.mkdir(parents=True)
     (old / "llm.engine").write_bytes(b"old!")
     (active / "llm.engine").write_bytes(b"new!")
-    os.utime(old, ns=(1, 1))
-    os.utime(active, ns=(2, 2))
+    os.utime(old, ns=(1_000_000_000, 1_000_000_000))
+    os.utime(active, ns=(2_000_000_000, 2_000_000_000))
     checkpoint = cache / "checkpoints" / "model" / "config.json"
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_text("{}", encoding="utf-8")
@@ -226,6 +265,47 @@ def test_builder_reports_each_component(tmp_path, monkeypatch):
         stage = progress[index - 1]
         assert name in stage.lower()
         assert f"{index}/{len(labels)}" in stage
+
+
+def test_engine_cache_preserves_a_bundle_owned_by_another_process(tmp_path):
+    """Eviction preserves a builder's bundle until its process releases it."""
+    cache = tmp_path / "cache"
+    bundle = cache / "engines" / "model" / "profile"
+    bundle.mkdir(parents=True)
+    (bundle / "llm.engine").write_bytes(b"engine")
+    ready = tmp_path / "locked"
+    script = """
+import sys
+from pathlib import Path
+from tensorrt_edgellm.server.runtime.engine_build import _bundle_lock
+with _bundle_lock(sys.argv[1]):
+    Path(sys.argv[2]).touch()
+    sys.stdin.read(1)
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", script,
+         str(bundle), str(ready)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True)
+    try:
+        deadline = time.monotonic() + 20
+        while not ready.exists() and process.poll() is None:
+            if time.monotonic() > deadline:
+                pytest.fail("Child process did not acquire the bundle lock")
+            time.sleep(0.01)
+        assert ready.exists()
+        assert engine_build.clear_engine_cache(str(cache)) == 0
+        assert bundle.is_dir()
+        process.communicate("x", timeout=20)
+        assert process.returncode == 0
+        assert engine_build.clear_engine_cache(str(cache)) == 1
+        assert not bundle.exists()
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=20)
 
 
 @pytest.fixture

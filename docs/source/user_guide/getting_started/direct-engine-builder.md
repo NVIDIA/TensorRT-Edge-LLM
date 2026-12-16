@@ -57,6 +57,14 @@ Select the CuTeDSL groups and architecture artifacts required by the model.
 `ALL` enables all available groups. Disabling CuTeDSL can leave a successfully
 built engine without a usable prefill kernel.
 
+### RTX Spark (Windows on ARM64)
+
+The checkpoint-direct builder also builds TensorRT-RTX engines on RTX Spark
+(native Windows ARM64, SM121) without PyTorch or `datasets`. Set `BUILD_DIR`
+to the `build-woa` directory, or pass
+`--plugin-path build-woa/bin/NvInfer_edgellm_plugin.dll`. See
+{ref}`Python workflows on RTX Spark <python-workflows-on-rtx-spark>`.
+
 ## Experimental Weightless Refit Mode
 
 The default flow supplies checkpoint weights as external engine inputs.
@@ -145,10 +153,11 @@ engines.
 
 ## Build All Components
 
-The following commands work with either installation. A source install defaults
-to `build/lib/libNvInfer_edgellm_plugin.so`; use `--plugin-path` only for a different
-source-build location. A published wheel resolves its packaged plugin without
-that option.
+The following commands work with either installation. A source install looks
+for the plugin library under `BUILD_DIR` when it is set, then under `build/`:
+`build/lib/libNvInfer_edgellm_plugin.so`, or `build/bin/NvInfer_edgellm_plugin.dll`
+on Windows. Use `--plugin-path` only for another location. A published wheel
+resolves its packaged plugin without that option.
 
 The default `--components all` selection discovers the checkpoint family and
 builds all of its components in runtime order:
