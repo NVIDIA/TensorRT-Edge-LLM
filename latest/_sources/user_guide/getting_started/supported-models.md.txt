@@ -372,6 +372,12 @@ are listed under [Speculative Draft Checkpoints](#speculative-draft-checkpoints)
   robot state to a robot action chunk.
   [nvidia/GR00T-N1.7-LIBERO](https://huggingface.co/nvidia/GR00T-N1.7-LIBERO)
 
+## World-Action Models
+
+- **Cosmos3-Edge policy** (experimental): an observation image or frame list
+  and an instruction to a robot action chunk.
+  [nvidia/Cosmos3-Edge-Policy-DROID](https://huggingface.co/nvidia/Cosmos3-Edge-Policy-DROID)
+
 ## Speculative Draft Checkpoints
 
 ### EAGLE3 Draft Models

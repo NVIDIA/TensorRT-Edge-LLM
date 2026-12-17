@@ -27,21 +27,21 @@
   </noscript>
   
   <!-- Loaded before other Sphinx assets -->
-  <link href="../../_static/styles/theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
-<link href="../../_static/styles/pydata-sphinx-theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
+  <link href="../../_static/styles/theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
 
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
-    <link rel="stylesheet" type="text/css" href="../../_static/autodoc_pydantic.css?v=a0a71c94" />
+    <link rel="stylesheet" type="text/css" href="../../_static/autodoc_pydantic.css" />
     <link rel="stylesheet" type="text/css" href="../../_static/togglebutton.css?v=9c3e77be" />
     <link rel="stylesheet" type="text/css" href="../../_static/custom.css?v=e02be394" />
   
   <!-- So that users can add custom icons -->
-  <script defer src="../../_static/scripts/fontawesome.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../_static/scripts/fontawesome.js?digest=635c5482e65e7b04ff08"></script>
   <!-- Pre-loaded scripts that we'll load fully later -->
-  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
-<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
 
 
@@ -57,9 +57,9 @@
     <script>var togglebuttonSelector = '.toggle, .admonition.dropdown';</script>
     <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/getting_started/direct-engine-builder';</script>
     <script>
-        DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
+        DOCUMENTATION_OPTIONS.theme_version = '0.25.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.2';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.1" />
+  <meta name="docsearch:version" content="0.12.2" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -367,9 +367,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../examples/minimax-h3.html">MiniMax-H3</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../examples/vla/index.html">Vision-Language-Action</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="../examples/vla/alpamayo.html">Alpamayo-R1-10B (Vision-Language-Action)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../examples/vla/cosmos3.html">Cosmos3-Edge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../examples/vla/pi05.html">pi0.5</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../examples/vla/gr00t_n1d7.html">GR00T N1.7</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../examples/wam/index.html">World-Action Models</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="../examples/wam/cosmos3.html">Cosmos3-Edge</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="../examples/omni.html">Omni (Audio + Vision + Speech I/O)</a></li>
@@ -731,6 +734,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/nvfp4MoePlugin.html">Nvfp4 Moe Plugin</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/nvfp4MoePluginGeforce.html">Nvfp4 Moe Plugin Geforce</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/pleGatherPlugin.html">Ple Gather Plugin</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/pluginLayerApi.html">Plugin Layer API</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/pluginUtils.html">Plugin Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/q8_0LinearPlugin.html">Q8 0 Linear Plugin</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/qkvConcatPlugin.html">Qkv Concat Plugin</a></li>
@@ -1077,6 +1081,14 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 <code class="docutils literal notranslate"><span class="pre">ALL</span></code> enables all available groups. Disabling CuTeDSL can leave a successfully
 built engine without a usable prefill kernel.</p>
 </section>
+<section id="rtx-spark-windows-on-arm64">
+<h3>RTX Spark (Windows on ARM64)<a class="headerlink" href="#rtx-spark-windows-on-arm64" title="Link to this heading">#</a></h3>
+<p>The checkpoint-direct builder also builds TensorRT-RTX engines on RTX Spark
+(native Windows ARM64, SM121) without PyTorch or <code class="docutils literal notranslate"><span class="pre">datasets</span></code>. Set <code class="docutils literal notranslate"><span class="pre">BUILD_DIR</span></code>
+to the <code class="docutils literal notranslate"><span class="pre">build-woa</span></code> directory, or pass
+<code class="docutils literal notranslate"><span class="pre">--plugin-path</span> <span class="pre">build-woa/bin/NvInfer_edgellm_plugin.dll</span></code>. See
+<a class="reference internal" href="installation.html#python-workflows-on-rtx-spark"><span class="std std-ref">Python workflows on RTX Spark</span></a>.</p>
+</section>
 </section>
 <section id="experimental-weightless-refit-mode">
 <h2>Experimental Weightless Refit Mode<a class="headerlink" href="#experimental-weightless-refit-mode" title="Link to this heading">#</a></h2>
@@ -1157,10 +1169,11 @@ engines.</p>
 </section>
 <section id="build-all-components">
 <h2>Build All Components<a class="headerlink" href="#build-all-components" title="Link to this heading">#</a></h2>
-<p>The following commands work with either installation. A source install defaults
-to <code class="docutils literal notranslate"><span class="pre">build/lib/libNvInfer_edgellm_plugin.so</span></code>; use <code class="docutils literal notranslate"><span class="pre">--plugin-path</span></code> only for a different
-source-build location. A published wheel resolves its packaged plugin without
-that option.</p>
+<p>The following commands work with either installation. A source install looks
+for the plugin library under <code class="docutils literal notranslate"><span class="pre">BUILD_DIR</span></code> when it is set, then under <code class="docutils literal notranslate"><span class="pre">build/</span></code>:
+<code class="docutils literal notranslate"><span class="pre">build/lib/libNvInfer_edgellm_plugin.so</span></code>, or <code class="docutils literal notranslate"><span class="pre">build/bin/NvInfer_edgellm_plugin.dll</span></code>
+on Windows. Use <code class="docutils literal notranslate"><span class="pre">--plugin-path</span></code> only for another location. A published wheel
+resolves its packaged plugin without that option.</p>
 <p>The default <code class="docutils literal notranslate"><span class="pre">--components</span> <span class="pre">all</span></code> selection discovers the checkpoint family and
 builds all of its components in runtime order:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>trtedge<span class="w"> </span>build<span class="w"> </span><span class="se">\</span>
@@ -1821,6 +1834,7 @@ token-by-token identity between generated continuations.</p>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#prerequisites">Prerequisites</a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#from-source">From source</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#rtx-spark-windows-on-arm64">RTX Spark (Windows on ARM64)</a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#experimental-weightless-refit-mode">Experimental Weightless Refit Mode</a><ul class="nav section-nav flex-column">
@@ -1859,8 +1873,8 @@ token-by-token identity between generated continuations.</p>
   
 
   <!-- Scripts loaded after <body> so the DOM is not blocked -->
-  <script defer src="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8"></script>
-<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08"></script>
 
 
   <footer class="bd-footer">
@@ -1932,9 +1946,9 @@ token-by-token identity between generated continuations.</p>
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on December 04, 2026.</p>
+  <p>Last updated on December 17, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/7ad7470671b08f2061a94849f0ca85275ed55c00">7ad7470</a>.</p>
   
 </div></div>
       

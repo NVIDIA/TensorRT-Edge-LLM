@@ -1,0 +1,8 @@
+Lane Signal
+===========
+
+.. doxygenclass:: trt_edgellm::rt::multiStage::LaneSignal
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+

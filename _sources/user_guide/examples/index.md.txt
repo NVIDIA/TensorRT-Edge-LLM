@@ -51,7 +51,8 @@ serving, engine building, ONNX export, and model preparation.
 ## Action Output
 
 - [Vision-Language-Action](vla/index.md): Alpamayo trajectory generation, and
-  Cosmos3 and pi0.5 policy action generation
+  pi0.5 and GR00T N1.7 policy action generation
+- [World-Action Models](wam/index.md): Cosmos3-Edge policy action generation
 
 ## Use with other software
 

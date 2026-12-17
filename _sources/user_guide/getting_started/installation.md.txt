@@ -21,7 +21,7 @@ include TensorRT. Install the TensorRT runtime and matching Python bindings
 before continuing. For rows marked **Platform-provided 10**, use the TensorRT
 package from your platform SDK.
 
-On Jetson Thor with JetPack 7.2 and on DGX Spark, the same Edge-LLM 0.12.1
+On Jetson Thor with JetPack 7.2 and on DGX Spark, the same Edge-LLM 0.12.2
 wheel includes native components for both TensorRT 10 and TensorRT 11. Use the
 [TensorRT installation guide](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html)
 to install the version you need for your platform.
@@ -409,7 +409,8 @@ With TensorRT-RTX, the engine builders target the compute capability of the GPU
 that runs the build, so an engine runs only on GPUs with that compute
 capability. Build engines on the GPU model you deploy to. Targeting a single
 compute capability lets TensorRT-RTX use kernels that only some GPUs support,
-such as MXFP8 block-scaled GEMMs.
+such as MXFP8 block-scaled GEMMs. See [Platforms](support-matrix.md#platforms)
+for the support level of this configuration.
 
 #### Windows on ARM (RTX Spark)
 
@@ -430,9 +431,9 @@ Linux package-installation steps above:
   side-by-side and pass `-ccbin` pointing at its `Hostarm64\arm64` directory.
 - Install the Windows ARM64 CUDA 13 toolkit and the matching NVIDIA GPU driver.
   Ensure `nvcc.exe` is on `PATH` and `CUDA_PATH` names that toolkit's root. The
-  toolkit must include NVRTC (`nvrtc.h` and the NVRTC library), or CMake fails
-  in `FindNVRTC.cmake`; configure prints `Plugin NVRTC JIT ENABLED` once it is
-  found.
+  toolkit must include NVRTC (`nvrtc.h` and the ARM64 import library in
+  `lib\arm64`), or CMake fails in `FindNVRTC.cmake`; configure prints
+  `Plugin NVRTC JIT ENABLED` with the `lib/arm64` library once it is found.
 - Extract the Windows ARM64 TensorRT-RTX SDK, including its ONNX parser and
   runtime DLLs. Its headers and import libraries must be under `include` and
   `lib` in the directory passed as `TRT_PACKAGE_DIR`.
@@ -451,8 +452,8 @@ nvcc --version
 The Python check must print `win-arm64`. Generate every CuTe DSL
 kernel group using the
 [Windows ARM64 artifact instructions](../../../../kernelSrcs/README.md#tensorrt-rtx-on-windows-arm64).
-That procedure installs the WoA-specific CuTe DSL `4.9.0.dev1` and CuPy
-`14.2.0` wheels and generates the `sm_121` artifact in the isolated RTX tree.
+That procedure installs the CuTe DSL `4.9.0` and CuPy `14.2.0`
+wheels and generates the `sm_121` artifact in the isolated RTX tree.
 
 Replace the TensorRT-RTX SDK path below with your extracted ARM64 package.
 Use a separate build directory so an x64 CMake cache cannot select the wrong
@@ -487,7 +488,50 @@ compiler through the developer shell, rather than passing `-A` to Ninja.
 The commands above build the C++ tools and check DLL loading. Continue with
 the [C++ examples](../../../../examples/cpp/README.md) to build engines from ONNX
 and run inference. Windows source builds are separate from the
-[published Linux wheel configurations](support-matrix.md#wheel-packaging-matrix).
+[published Linux wheel configurations](support-matrix.md#wheel-packaging-matrix);
+see [Platforms](support-matrix.md#platforms) for their support level.
+
+(python-workflows-on-rtx-spark)=
+##### Python workflows on RTX Spark
+
+Use a native ARM64 CPython 3.11-3.14 interpreter. The TensorRT-RTX SDK's
+`python` directory has a Windows ARM64 `tensorrt_rtx` wheel for each of these
+versions; install the one that matches the interpreter before any Edge-LLM
+extra.
+
+`pyarrow` has no Windows ARM64 build, and `datasets` requires it. PyPI also has
+no Windows ARM64 `torch` wheel. Together these decide what runs natively:
+
+| Workflow | Native on RTX Spark |
+|:---------|:--------------------|
+| Checkpoint-direct engine build (`trtedge build`) and Python server (`trtedge serve`) | Yes; no PyTorch, `datasets` or export host |
+| ONNX export (`trtedge export`), then `llm_build` | Yes, with NVIDIA's Windows ARM64 PyTorch |
+| ROUGE scoring (`examples/accuracy/requirements-runtime.txt`) | Yes |
+| Quantization, vocabulary reduction and accuracy dataset preparation | No: they need `datasets`. Run them on a Linux or x86 host. |
+
+- **Checkpoint-direct builder and server.** Follow
+  [Optional Python frontend](#optional-python-frontend) and
+  [Install and launch the Python server](#install-and-launch-the-python-server)
+  with the Windows ARM64 CMake command above. Put the TensorRT-RTX `bin` and
+  CUDA DLL directories on `PATH`, and set `BUILD_DIR` to the `build-woa`
+  directory: `trtedge build` (see
+  [ONNX-less Engine Build](direct-engine-builder.md)) and `trtedge serve` find
+  the plugin DLL there, and `trtedge serve` also finds the `_edgellm_runtime`
+  extension.
+- **ONNX export.** Use CPython 3.12 or 3.13: on Windows ARM64, `onnx` 1.19.0
+  has no 3.14 wheel and PyYAML has no 3.11 wheel. Install NVIDIA's Windows
+  ARM64 PyTorch, which the `onnx` extra requires on this platform, then the
+  extra:
+
+  ```powershell
+  python -m pip install torch==2.15.0+cu134 `
+      --index-url https://pypi.nvidia.com/nvtorch_oot/ `
+      --extra-index-url https://pypi.org/simple
+  python -m pip install -e ".[onnx]"
+  ```
+
+  Then follow [Export the Checkpoint](quick-start-guide.md#export-the-checkpoint).
+  Set `PYTHONUTF8=1` when you redirect the exporter's output to a file.
 
 #### CMake options
 

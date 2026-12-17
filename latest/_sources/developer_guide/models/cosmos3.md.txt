@@ -8,7 +8,7 @@ tasks with separate component and runtime contracts:
 | Policy | observation and instruction to action chunk | UND prefill, generation policy, VAE encoder | `cosmos3_policy_inference` |
 | Reasoning | image or video and prompt to text | visual encoder, LLM | `llm_inference` or OpenAI-compatible server |
 
-See the [Cosmos3-Edge example](../../user_guide/examples/vla/cosmos3.md) for
+See the [Cosmos3-Edge example](../../user_guide/examples/wam/cosmos3.md) for
 export, engine build, and inference commands.
 
 ## Policy Components

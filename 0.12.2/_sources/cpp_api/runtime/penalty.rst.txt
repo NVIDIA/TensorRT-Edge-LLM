@@ -1,0 +1,32 @@
+Penalty
+=======
+
+.. doxygenstruct:: trt_edgellm::rt::Penalty
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenfunction:: trt_edgellm::rt::configurePenalty
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::penaltyParamsOf
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::hasPenalties
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::validatePenaltyParams
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::preparePenalties
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::applyPenalties
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::applyPenaltiesForRows
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::applyPenaltiesVerify
+   :project: TensorRT Edge-LLM
+

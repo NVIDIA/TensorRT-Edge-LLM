@@ -2,6 +2,10 @@
 
 This page documents the known limitations and issues for each release version of TensorRT Edge-LLM.
 
+## 0.12.2
+
+- On RTX Spark (Windows on ARM64), quantization, vocabulary reduction, and accuracy dataset preparation are not available because they need `datasets`, which has no Windows ARM64 build. Run them on a Linux or x86 host.
+
 ## 0.12.0
 
 - On Windows with RTX GPUs (TensorRT-RTX 1.7), engine builds for some large NVFP4 MoE and dense models (27B-35B class) can fail with a TensorRT internal error in `safeMemcpyHostToDevice` (Error Code 2). The fix is planned for the next version of TensorRT-RTX.

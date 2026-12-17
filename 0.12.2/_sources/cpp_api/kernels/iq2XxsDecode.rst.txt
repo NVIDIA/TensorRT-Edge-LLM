@@ -1,0 +1,6 @@
+Iq2 Xxs Decode
+==============
+
+.. doxygenfile:: kernels/common/iq2XxsDecode.cuh
+   :project: TensorRT Edge-LLM
+

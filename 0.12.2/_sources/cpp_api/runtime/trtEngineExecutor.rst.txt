@@ -1,0 +1,15 @@
+TRT Engine Executor
+===================
+
+.. doxygenfunction:: trt_edgellm::rt::createTrtEngineExecutor
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::tensorrtEngineOf
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::validateAgainstEngine
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::rt::bindExternalWeights
+   :project: TensorRT Edge-LLM
+

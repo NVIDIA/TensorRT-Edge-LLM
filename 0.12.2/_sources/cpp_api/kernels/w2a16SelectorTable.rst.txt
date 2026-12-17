@@ -1,0 +1,6 @@
+W2a16 Selector Table
+====================
+
+.. doxygenfunction:: trt_edgellm::kernel::w2a16SelectorTable
+   :project: TensorRT Edge-LLM
+

@@ -33,6 +33,7 @@ API documentation for the plugins module.
    nvfp4MoePlugin
    nvfp4MoePluginGeforce
    pleGatherPlugin
+   pluginLayerApi
    pluginUtils
    q8_0LinearPlugin
    qkvConcatPlugin

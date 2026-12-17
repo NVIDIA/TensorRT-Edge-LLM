@@ -1,0 +1,19 @@
+Builtin Backends
+================
+
+.. doxygenstruct:: trt_edgellm::backends::BackendOptions
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenstruct:: trt_edgellm::backends::Backend
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
+.. doxygenfunction:: trt_edgellm::backends::findBackend
+   :project: TensorRT Edge-LLM
+
+.. doxygenfunction:: trt_edgellm::backends::registerBackend
+   :project: TensorRT Edge-LLM
+

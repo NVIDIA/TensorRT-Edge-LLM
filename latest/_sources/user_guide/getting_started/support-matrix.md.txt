@@ -21,6 +21,8 @@ for checkpoint IDs and [Installation](installation.md) for build commands.
 | NVIDIA GB300 workstation | Developer | Ubuntu 24.04 | 13.4 | 11.x | Workstation | Model-dependent |
 | NVIDIA IGX Thor | Official | Current Linux stack | 13.0 | 10.13.3.9 | Device | Model-dependent; SM110 iGPU or SM120 dGPU |
 | x86-64 Linux GPU | Developer | Ubuntu 22.04 / 24.04 | 12.x or 13.x | Compatible user package | Workstation | Development and validation |
+| Windows x64 RTX GPU | Developer | Windows with Visual Studio | 13.2 | TensorRT-RTX 1.7.1.80 | Workstation | Development and validation |
+| RTX Spark (SM121) | Compatible | Windows on ARM64 | 13.5 | TensorRT-RTX 1.8.2.14 | Device | Model-dependent |
 
 `Official` combinations are release-tested deployment targets. `Compatible`
 combinations are expected to work with the stated constraints. `Developer`
@@ -30,6 +32,11 @@ Jetson Orin does not run FP8 or FP4 model compute. Its FP8 KV-cache path
 converts cached values to FP16 before attention. Edge deployments normally use
 the TensorRT version supplied by the platform SDK; x86 builds must use mutually
 compatible TensorRT and CUDA packages.
+
+Windows rows are source builds only; see [Windows x64](installation.md#windows-x64-with-tensorrt-rtx)
+and [Windows on ARM](installation.md#windows-on-arm-rtx-spark). RTX Spark runs
+only some Python workflows natively; see
+[Python workflows on RTX Spark](installation.md#python-workflows-on-rtx-spark).
 
 The GB200 SM100 and GB300 SM103 rows are development configurations, not edge
 deployment targets. Their wheel payloads are cross-built; release qualification

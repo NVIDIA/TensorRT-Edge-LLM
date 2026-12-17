@@ -1,0 +1,6 @@
+Plugin Layer API
+================
+
+.. doxygenfile:: plugins/utils/pluginLayerApi.h
+   :project: TensorRT Edge-LLM
+

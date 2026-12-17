@@ -35,6 +35,7 @@ and action models on NVIDIA edge platforms.
    user_guide/examples/tts.md
    user_guide/examples/minimax-h3.md
    user_guide/examples/vla/index.md
+   user_guide/examples/wam/index.md
    user_guide/examples/omni.md
    user_guide/examples/server.md
 

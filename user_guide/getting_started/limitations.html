@@ -27,21 +27,21 @@
   </noscript>
   
   <!-- Loaded before other Sphinx assets -->
-  <link href="../../_static/styles/theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
-<link href="../../_static/styles/pydata-sphinx-theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
+  <link href="../../_static/styles/theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
+<link href="../../_static/styles/pydata-sphinx-theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
 
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
     <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
-    <link rel="stylesheet" type="text/css" href="../../_static/autodoc_pydantic.css?v=a0a71c94" />
+    <link rel="stylesheet" type="text/css" href="../../_static/autodoc_pydantic.css" />
     <link rel="stylesheet" type="text/css" href="../../_static/togglebutton.css?v=9c3e77be" />
     <link rel="stylesheet" type="text/css" href="../../_static/custom.css?v=e02be394" />
   
   <!-- So that users can add custom icons -->
-  <script defer src="../../_static/scripts/fontawesome.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../_static/scripts/fontawesome.js?digest=635c5482e65e7b04ff08"></script>
   <!-- Pre-loaded scripts that we'll load fully later -->
-  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
-<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
+  <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
+<link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
 
 
@@ -57,9 +57,9 @@
     <script>var togglebuttonSelector = '.toggle, .admonition.dropdown';</script>
     <script>DOCUMENTATION_OPTIONS.pagename = 'user_guide/getting_started/limitations';</script>
     <script>
-        DOCUMENTATION_OPTIONS.theme_version = '0.24.0';
+        DOCUMENTATION_OPTIONS.theme_version = '0.25.0';
         DOCUMENTATION_OPTIONS.theme_switcher_json_url = './_static/switcher.json';
-        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.1';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = '0.12.2';
         DOCUMENTATION_OPTIONS.show_version_warning_banner =
             false;
         </script>
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.12.1" />
+  <meta name="docsearch:version" content="0.12.2" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -367,9 +367,12 @@
 <li class="toctree-l1"><a class="reference internal" href="../examples/minimax-h3.html">MiniMax-H3</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../examples/vla/index.html">Vision-Language-Action</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="../examples/vla/alpamayo.html">Alpamayo-R1-10B (Vision-Language-Action)</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../examples/vla/cosmos3.html">Cosmos3-Edge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../examples/vla/pi05.html">pi0.5</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../examples/vla/gr00t_n1d7.html">GR00T N1.7</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../examples/wam/index.html">World-Action Models</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="../examples/wam/cosmos3.html">Cosmos3-Edge</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="../examples/omni.html">Omni (Audio + Vision + Speech I/O)</a></li>
@@ -731,6 +734,7 @@
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/nvfp4MoePlugin.html">Nvfp4 Moe Plugin</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/nvfp4MoePluginGeforce.html">Nvfp4 Moe Plugin Geforce</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/pleGatherPlugin.html">Ple Gather Plugin</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/pluginLayerApi.html">Plugin Layer API</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/pluginUtils.html">Plugin Utils</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/q8_0LinearPlugin.html">Q8 0 Linear Plugin</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../../cpp_api/plugins/qkvConcatPlugin.html">Qkv Concat Plugin</a></li>
@@ -1032,7 +1036,13 @@
 <h1>Limitations and Known Issues<a class="headerlink" href="#limitations-and-known-issues" title="Link to this heading">#</a></h1>
 <p>This page documents the known limitations and issues for each release version of TensorRT Edge-LLM.</p>
 <section id="id1">
-<span id="0120"></span><h2>0.12.0<a class="headerlink" href="#id1" title="Link to this heading">#</a></h2>
+<span id="0122"></span><h2>0.12.2<a class="headerlink" href="#id1" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p>On RTX Spark (Windows on ARM64), quantization, vocabulary reduction, and accuracy dataset preparation are not available because they need <code class="docutils literal notranslate"><span class="pre">datasets</span></code>, which has no Windows ARM64 build. Run them on a Linux or x86 host.</p></li>
+</ul>
+</section>
+<section id="id2">
+<span id="0120"></span><h2>0.12.0<a class="headerlink" href="#id2" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>On Windows with RTX GPUs (TensorRT-RTX 1.7), engine builds for some large NVFP4 MoE and dense models (27B-35B class) can fail with a TensorRT internal error in <code class="docutils literal notranslate"><span class="pre">safeMemcpyHostToDevice</span></code> (Error Code 2). The fix is planned for the next version of TensorRT-RTX.</p></li>
 <li><p>Windows on ARM is not supported. The Windows source build in <a class="reference internal" href="installation.html"><span class="std std-doc">Installation</span></a> targets x64 only.</p></li>
@@ -1041,40 +1051,40 @@
 <li><p>The published NVFP4 (W4A16) Nemotron-3.5-Bolt-E4B DFlash draft has a low acceptance rate. Set <code class="docutils literal notranslate"><span class="pre">EDGELLM_DFLASH_DENSE_LAST_LAYER=1</span></code> for the ONNX export and for <code class="docutils literal notranslate"><span class="pre">trtedge</span> <span class="pre">build</span></code> to run the draft’s last layer as dense FP16. The variable applies only to a Qwen3-style DFlash draft behind a Gemma4 target.</p></li>
 </ul>
 </section>
-<section id="id2">
-<span id="0110"></span><h2>0.11.0<a class="headerlink" href="#id2" title="Link to this heading">#</a></h2>
+<section id="id3">
+<span id="0110"></span><h2>0.11.0<a class="headerlink" href="#id3" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>Fixed in 0.12.1: With TensorRT 10.13 or 10.14, NVFP4 engine builds fail with <code class="docutils literal notranslate"><span class="pre">Not</span> <span class="pre">implemented</span> <span class="pre">for</span> <span class="pre">node</span> <span class="pre">type</span> <span class="pre">PLUGIN_V3</span></code> in <code class="docutils literal notranslate"><span class="pre">removeEmptyProducersFromSubgraph</span></code>, and NVFP4 engines that do build can produce incorrect output.</p></li>
 </ul>
 </section>
-<section id="id3">
-<span id="0100"></span><h2>0.10.0<a class="headerlink" href="#id3" title="Link to this heading">#</a></h2>
+<section id="id4">
+<span id="0100"></span><h2>0.10.0<a class="headerlink" href="#id4" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>Fixed in 0.10.1: <code class="docutils literal notranslate"><span class="pre">Int4GroupwiseGemmPluginV2</span></code> may cause accuracy degradation. For ONNX export, use <code class="docutils literal notranslate"><span class="pre">--int4-gemm-plugin-version</span> <span class="pre">1</span></code> to select the V1 plugin as a fallback.</p></li>
 </ul>
 </section>
-<section id="id4">
-<span id="090"></span><h2>0.9.0<a class="headerlink" href="#id4" title="Link to this heading">#</a></h2>
+<section id="id5">
+<span id="090"></span><h2>0.9.0<a class="headerlink" href="#id5" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>Some FP8 ViT configurations may produce NaN outputs for specific models. If this occurs, use FP16 ViT for the visual encoder.</p></li>
 </ul>
 </section>
-<section id="id5">
-<span id="070"></span><h2>0.7.0<a class="headerlink" href="#id5" title="Link to this heading">#</a></h2>
+<section id="id6">
+<span id="070"></span><h2>0.7.0<a class="headerlink" href="#id6" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>Fixed in 0.7.1: <code class="docutils literal notranslate"><span class="pre">tensorrt-edgellm-quantize</span></code> exposed FP8 visual-tower quantization for supported VLM checkpoints, but other visual-tower precisions were not exposed in 0.7.0.</p></li>
 <li><p>Fixed in 0.7.1: Qwen3-TTS required a hybrid export workflow in 0.7.0.</p></li>
 <li><p>Reduced-vocabulary exports with packed INT4 LM heads require <code class="docutils literal notranslate"><span class="pre">group_size=128</span></code> and a reduced vocabulary size that is a multiple of 128.</p></li>
 </ul>
 </section>
-<section id="id6">
-<span id="061"></span><h2>0.6.1<a class="headerlink" href="#id6" title="Link to this heading">#</a></h2>
+<section id="id7">
+<span id="061"></span><h2>0.6.1<a class="headerlink" href="#id7" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>Some large models (7B-8B) may encounter cudaMallocAsync issue on DriveOS. Please increase huge page by <code class="docutils literal notranslate"><span class="pre">echo</span> <span class="pre">15658</span> <span class="pre">|</span> <span class="pre">sudo</span> <span class="pre">tee</span> <span class="pre">/proc/sys/vm/nr_hugepages</span></code></p></li>
 </ul>
 </section>
-<section id="id7">
-<span id="060"></span><h2>0.6.0<a class="headerlink" href="#id7" title="Link to this heading">#</a></h2>
+<section id="id8">
+<span id="060"></span><h2>0.6.0<a class="headerlink" href="#id8" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p>TensorRT 10.15 may cause accuracy degradation with NVFP4 for some models. Use TensorRT 10.13.3.9 shipped with Jetpack 7.1 instead.</p></li>
 <li><p>Fixed in 0.7.0: Setting <code class="docutils literal notranslate"><span class="pre">--max-batch-size=1</span></code> could cause accuracy degradation or engine build failure for some models. Setting <code class="docutils literal notranslate"><span class="pre">--max-batch-size=2</span></code> was the 0.6.0 workaround.</p></li>
@@ -1132,13 +1142,14 @@
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id1">0.12.0</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id2">0.11.0</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id3">0.10.0</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id4">0.9.0</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id5">0.7.0</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id6">0.6.1</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id7">0.6.0</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id1">0.12.2</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id2">0.12.0</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id3">0.11.0</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id4">0.10.0</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id5">0.9.0</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id6">0.7.0</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id7">0.6.1</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#id8">0.6.0</a></li>
 </ul>
   </nav></div>
 
@@ -1157,8 +1168,8 @@
   
 
   <!-- Scripts loaded after <body> so the DOM is not blocked -->
-  <script defer src="../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8"></script>
-<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08"></script>
+<script defer src="../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08"></script>
 
 
   <footer class="bd-footer">
@@ -1230,9 +1241,9 @@
         <div class="footer-item">
 <div class="extra_footer">
   
-  <p>Last updated on December 04, 2026.</p>
+  <p>Last updated on December 17, 2026.</p>
   
-  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/2283b342a89a7070e3f9ff84fa99e862dc3b301d">2283b34</a>.</p>
+  <p>This page is generated by TensorRT-Edge-LLM commit <a href="https://github.com/NVIDIA/TensorRT-Edge-LLM/tree/7ad7470671b08f2061a94849f0ca85275ed55c00">7ad7470</a>.</p>
   
 </div></div>
       

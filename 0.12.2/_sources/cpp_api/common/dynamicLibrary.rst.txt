@@ -1,0 +1,8 @@
+Dynamic Library
+===============
+
+.. doxygenstruct:: trt_edgellm::DlDeleter
+   :project: TensorRT Edge-LLM
+   :members:
+   :undoc-members:
+
