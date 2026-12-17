@@ -55,10 +55,6 @@ guides. Do not convert every document into a tutorial or force a fixed template.
 - Preserve the document's Markdown, reStructuredText, or AsciiDoc format and
   supported directives. Keep Sphinx cross-references, explicit anchors, and
   navigation working when headings or paths change.
-- For work under `design/`, read [the design index](../../design/README.adoc)
-  and [design contribution guidance](../../design/CONTRIBUTING.adoc). Follow
-  their document structure and AsciiDoc conventions, and verify technical claims
-  against current branch code and tests.
 - Read `docs/README.md` and `docs/source/conf.py` before changing site syntax or
   building the site. Use the existing renderer's code blocks and admonitions;
   do not transplant Google's website-specific HTML or CSS.

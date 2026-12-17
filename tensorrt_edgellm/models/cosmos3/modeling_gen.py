@@ -14,7 +14,7 @@
 # limitations under the License.
 """Cosmos3 GEN (diffusion) expert for ONNX export.
 
-Wraps ONE flow-matching denoising step of the Cosmos3-Omni generation pathway:
+Wraps ONE flow-matching denoising step of the Cosmos3 generation pathway:
 
     patchify(video) + proj_in           ->  video tokens
     action_proj_in(action) + modality   ->  action tokens

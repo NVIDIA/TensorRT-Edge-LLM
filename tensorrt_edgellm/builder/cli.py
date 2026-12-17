@@ -23,6 +23,8 @@ from typing import Callable, Iterable, Optional, Sequence, Tuple, Union
 from tensorrt_edgellm._native import NativeManifestNotFoundError
 from tensorrt_edgellm._native.dependencies import require_tensorrt
 from tensorrt_edgellm._native.load import resolve_payload
+from tensorrt_edgellm._native.plugin_library import (find_plugin_library,
+                                                     plugin_library_candidates)
 from tensorrt_edgellm.checkpoint.checkpoint_utils import \
     validate_external_speculative_target
 from tensorrt_edgellm.dflash import LILICORR_PROJECTOR_TYPE, DFlashVersion
@@ -389,7 +391,9 @@ def _build(args: argparse.Namespace,
         try:
             plugin_path = str(resolve_payload().plugin)
         except NativeManifestNotFoundError:
-            plugin_path = "build/lib/libNvInfer_edgellm_plugin.so"
+            plugin_path = str(
+                find_plugin_library(os.getcwd())
+                or plugin_library_candidates(os.getcwd())[0])
     args = _copy_args(args, plugin_path=plugin_path)
     bundle, components = _resolve_build_selection(args)
     plan = _build_plan(args, bundle, components)

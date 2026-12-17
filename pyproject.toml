@@ -57,7 +57,9 @@ quantize = [
     "librosa==0.11.0",
 ]
 onnx = [
-    "torch==2.14.0",
+    "torch==2.14.0; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    # PyPI has no Windows ARM64 torch; this build is on pypi.nvidia.com/nvtorch_oot.
+    "torch==2.15.0+cu134; sys_platform == 'win32' and platform_machine == 'ARM64'",
     "transformers==5.17.0",
     "huggingface-hub==1.15.0",
     "onnx==1.19.0",
@@ -65,7 +67,6 @@ onnx = [
     "safetensors==0.8.0",
     "onnx-graphsurgeon==0.6.1",
     "peft==0.19.1",
-    "datasets==5.0.0",
     "tqdm==4.69.0",
 ]
 builder = [
@@ -112,7 +113,6 @@ wheel.packages = ["tensorrt_edgellm", "experimental"]
 wheel.license-files = ["LICENSE", "3rdParty/nlohmannJson/LICENSE.MIT"]
 wheel.exclude = [
     "**/skills/internal/**",
-    "**/.gitlab/**",
     "**/.greptile/**",
     "**/__pycache__/**",
     "**/*.pyc",

@@ -1774,7 +1774,7 @@ class GDN:
         setAcc: bool = False,
     ):
         """Issue a tcgen05 GEMM."""
-        for kphase_idx in cutlass.range(cute.size(tCrB, mode=[2]), unroll_all=True):
+        for kphase_idx in cutlass.range(cute.size(tCrB, mode=[2]), unroll_full=True):
             # set accu = 1
             tiled_mma.set(
                 tcgen05.Field.ACCUMULATE,

@@ -1665,6 +1665,36 @@ def test_compile_workarounds_are_scoped_to_the_build(monkeypatch, trt_version,
     assert os.environ["__LUNOWUD"] == "-user:flag"
 
 
+@pytest.mark.parametrize(("name", "version", "max_batch_size", "disabled"),
+                         [("tensorrt_rtx", "1.8.1.60", 1, True),
+                          ("tensorrt_rtx", "1.8.1.60", 4, True),
+                          ("tensorrt", "10.12.0", 1, False),
+                          ("tensorrt", "10.13.0", 1, True),
+                          ("tensorrt", "10.13.0", 4, False),
+                          ("tensorrt", "11.4.1.4", 1, True),
+                          ("tensorrt", "11.4.1.4", 4, False)])
+def test_fc_h_fusion_workaround_by_flavor(monkeypatch, name, version,
+                                          max_batch_size, disabled):
+    """TensorRT-RTX disables FP8 fc_h_fusion at every batch size, as the C++
+    builder does; TensorRT >= 10.13 disables it only for batch-one engines."""
+    import types
+
+    from tensorrt_edgellm.builder.core import builder
+
+    module = types.ModuleType(name)
+    module.__version__ = version
+    monkeypatch.setattr(builder, "trt", module)
+    monkeypatch.setattr(builder, "_active_cuda_compute_capability", lambda:
+                        (12, 1))
+    monkeypatch.delenv("__LUNOWUD", raising=False)
+
+    with builder._compile_workarounds(max_batch_size) as flags:
+        assert ("-peep:fc_h_fusion=off" in flags.split()) is disabled
+    if name == "tensorrt_rtx":
+        # None of the TensorRT 10/11 version-gated flags apply to 1.x.
+        assert flags == "-peep:fc_h_fusion=off"
+
+
 @pytest.mark.parametrize("use_trt_native_moe", [False, True])
 def test_compile_workarounds_keep_cuda_tile_for_the_native_moe_layer(
         monkeypatch, use_trt_native_moe):

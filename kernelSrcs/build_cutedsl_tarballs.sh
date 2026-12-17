@@ -26,6 +26,7 @@ repo_root="$(cd "${script_dir}/.." && pwd)"
 : "${CUTE_DSL_JOBS:=$(nproc)}"
 : "${CUTE_DSL_OUTPUT_DIR:=}"
 : "${CUTE_DSL_PREBUILT_DIR:=${repo_root}/kernelSrcs/cuteDSLPrebuilt}"
+: "${CUTE_DSL_ARTIFACT_PREFIX:=}"
 : "${CUTE_DSL_SKIP_DEPENDENCY_INSTALL:=0}"
 export CUTE_DSL_VERSION
 
@@ -358,7 +359,7 @@ build_target() {
     artifact_tag="${gpu_arch//,/_}"
     target_output_dir="${output_dir}/cuda${artifact_cuda_major}"
     artifact_dir="${target_output_dir}/${arch}/${artifact_tag}"
-    tarball_name="cutedsl_${arch}_${artifact_tag}_cuda${artifact_cuda_major}.tar.gz"
+    tarball_name="cutedsl_${CUTE_DSL_ARTIFACT_PREFIX}${arch}_${artifact_tag}_cuda${artifact_cuda_major}.tar.gz"
     tarball_path="${CUTE_DSL_PREBUILT_DIR}/${tarball_name}"
 
     if [[ -n "${seen_tarballs[${tarball_name}]:-}" ]]; then

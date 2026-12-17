@@ -3482,7 +3482,17 @@ def _compile_command(
     else:
         cmd = [sys.executable, str(script)]
 
-    cmd += variant.script_args
+    script_args = variant.script_args
+    if (sm in (86, 89)
+            and variant.script in ("gemm_cutedsl/gemm_ampere.py",
+                                   "gemm_cutedsl/gemm_ampere_streamk.py")
+            and tuple(map(int, _CUTLASS_DSL_VERSION.split(".")[:2])) >= (4, 9)):
+        tile_index = script_args.index("--cta_tiler_mnk") + 1
+        if script_args[tile_index] == "16,128,128":
+            # Three FP16 stages of this tile exceed the SM86/89 99 KiB limit.
+            script_args = list(script_args)
+            script_args[tile_index] = "16,128,64"
+    cmd += script_args
     if variant.wants_target_sm:
         # The kernel script cannot resolve this itself: CUTE_DSL_ARCH is unset
         # for every target in build_cutedsl_tarballs.sh's matrix, so a device
@@ -3517,8 +3527,8 @@ def _compile_one(
     elapsed = time.monotonic() - t0
 
     if result.returncode != 0:
-        # Show the head (traceback / first error) rather than the tail, which is typically more diagnostic.
-        return variant.name, False, elapsed, (result.stderr or result.stdout or "")[:4000]
+        # Compiler errors can follow long deprecation-warning output.
+        return variant.name, False, elapsed, (result.stderr or result.stdout or "")[-4000:]
     output_stem = export_name or variant.name
     obj = staging_dir / f"{output_stem}.o"
     hdr = staging_dir / f"{output_stem}.h"

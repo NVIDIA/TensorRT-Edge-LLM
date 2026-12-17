@@ -62,6 +62,7 @@ from ..external_weights import (externalize_model_weights,
 from ..models.default.modeling_default import CausalLM
 from ..models.ops import nvfp4_a16_export_target_sm
 from .dynamo_translations import build_custom_translation_table
+from .file_sync import fsync_file
 from .onnx_custom_schemas import _attention_plugin_schema
 
 _ATTENTION_SINK_INIT_PREFIX = "attention_sinks_fp32"
@@ -1381,8 +1382,7 @@ def _export_model(
             optimize=optimize,
         )
     prog.save(output_path, external_data=True)
-    with open(output_path, "rb+") as _f:
-        os.fsync(_f.fileno())
+    fsync_file(output_path)
     del prog
     gc.collect()
     nvfp4 = model.config.quant.uses_nvfp4_weights

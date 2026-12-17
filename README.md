@@ -5,7 +5,7 @@
 **High-Performance Large Language Model Inference Framework for NVIDIA Edge Platforms**
 
 [![Documentation](https://img.shields.io/badge/docs-latest-brightgreen.svg?style=flat)](https://nvidia.github.io/TensorRT-Edge-LLM/)
-[![version](https://img.shields.io/badge/release-0.12.1-green)](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/tensorrt_edgellm/_version.py)
+[![version](https://img.shields.io/badge/release-0.12.2-green)](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/tensorrt_edgellm/_version.py)
 [![license](https://img.shields.io/badge/license-Apache%202-blue)](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/LICENSE)
 
 <p align="center">
@@ -19,6 +19,7 @@
 
 ## Latest News
 
+- **[2026/12]** Release **0.12.2** adds native Python workflows on [**RTX Spark (Windows on ARM64)**](docs/source/user_guide/getting_started/installation.md#python-workflows-on-rtx-spark) with TensorRT-RTX, including TensorRT-RTX engine builds with the experimental [checkpoint-direct engine builder](docs/source/user_guide/getting_started/direct-engine-builder.md).
 - **[2026/12]** Release **0.12.1** adds Day-0 support for [**Qwen4-35B-A3B**](https://huggingface.co/Qwen/Qwen4-35B-A3B) with DFlash2 and DDTree speculative decoding, and adds support for the LiquidAI LFM models [**LFM2.5-2.6B**](https://huggingface.co/LiquidAI/LFM2.5-2.6B) and [**LFM3-1.7B**](https://huggingface.co/LiquidAI/LFM3-1.7B). We also prepared a tech blog on speculative decoding performance, [Speculative Decoding Method Comparison on Jetson AGX Thor](docs/source/user_guide/tech_blogs/speculative-decoding-method-comparison.md).
 - **[2026/11]** Release **0.12.0** adds [**Nemotron-3.5-Bolt-74B-A9B**](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB), [**Qwen3.8-Flash-Next**](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-NVFP4), [**EAGLE-4**](https://huggingface.co/EAGLE-Corp/Qwen3.8-27B-EAGLE4) speculative decoding, [in-flight batching](docs/source/user_guide/features/in-flight-batching.md) with mixed prefill/decode, and the first Safety runtime for InternVL3.
 - **[2026/10]** Release **0.11.1** adds [**Nemotron-3.5-Bolt-E4B**](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16) with its [DFlash draft](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-DFlash), the unified [`trtedge` CLI](docs/source/user_guide/getting_started/cli.md), and Windows x64 builds with TensorRT RTX. Read [Run AI Models for Edge Application Development with Just a Few Commands](https://developer.nvidia.com/blog/run-ai-models-for-edge-application-development-with-just-a-few-commands/).

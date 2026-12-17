@@ -18,3 +18,12 @@ It builds every model component directly from an Edge-LLM checkpoint. Model
 graphs live under ``models/``, symbolic and plugin operations live under
 ``ops/``, and checkpoint and TensorRT infrastructure lives under ``core/``.
 """
+
+from tensorrt_edgellm._native.dependencies import import_tensorrt
+
+try:
+    import_tensorrt()
+except (ImportError, OSError):
+    # Optional here: a model-specific build needs no TensorRT, and the TensorRT
+    # build entry points report the failure with install guidance.
+    pass

@@ -26,9 +26,12 @@ from typing import Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import tensorrt as trt
 
+from ..._native.dependencies import is_tensorrt_rtx
+from ..._native.plugin_library import plugin_library_name
 from ...checkpoint import iq2_xxs
 from ..core import quantization
 from ..core.artifacts.external_weights import can_share_embedding_storage
+from ..core.plugin_layer import PluginLayerInserter, add_plugin_v3
 from ..core.weight_policy import (EXTERNAL_WEIGHT_IQ2_XXS,
                                   EXTERNAL_WEIGHT_Q8_0, WeightPolicy)
 from ..core.weights import CheckpointParameter, ParameterSpec
@@ -103,16 +106,19 @@ def _e8m0_dtype():
 class Net:
     """Lower symbolic operations into one ``INetworkDefinition``."""
 
-    def __init__(self,
-                 builder: "trt.Builder",
-                 network: "trt.INetworkDefinition",
-                 policy: Optional[WeightPolicy] = None,
-                 int4_gemm_plugin_version: int = 2,
-                 weightless_engine: bool = False,
-                 shared_embedding: Optional[dict] = None,
-                 fp8_kv_cache_as_int8: bool = False) -> None:
+    def __init__(
+            self,
+            builder: "trt.Builder",
+            network: "trt.INetworkDefinition",
+            policy: Optional[WeightPolicy] = None,
+            int4_gemm_plugin_version: int = 2,
+            weightless_engine: bool = False,
+            shared_embedding: Optional[dict] = None,
+            fp8_kv_cache_as_int8: bool = False,
+            plugin_inserter: Optional[PluginLayerInserter] = None) -> None:
         self.builder = builder
         self.network = network
+        self.plugin_inserter = plugin_inserter
         self.policy = policy or WeightPolicy()
         self.weightless_engine = weightless_engine
         self.shared_embedding = shared_embedding
@@ -122,6 +128,7 @@ class Net:
         self.fp8_kv_cache_as_int8 = fp8_kv_cache_as_int8
         self._w2a16_gemm_lookup = None
         self._weight_refs: List[np.ndarray] = []  # keep numpy alive for TRT
+        self._plugin_refs: List[object] = []  # plugins must outlive the build
         self._inputs = {}
         self._weight_bindings: Dict[str, Dict[str, object]] = {}
         self._refit_constants: Dict[str, object] = {}
@@ -139,15 +146,33 @@ class Net:
         unwrap = getattr(value, "_as_trt", None)
         return unwrap() if unwrap is not None else value
 
+    def scale_const(self,
+                    value,
+                    dtype,
+                    name: Optional[str] = None) -> "trt.ITensor":
+        """Q/DQ scale constant.
+
+        On TensorRT-RTX, which rejects a per-tensor scale of shape ``[1]``, a
+        single value becomes a rank-0 tensor.
+        """
+        arr = np.ascontiguousarray(value, dtype=dtype)
+        if arr.size == 1 and is_tensorrt_rtx(trt):
+            return self._constant(arr, (), name)
+        return self.const(arr, name)
+
     def const(self,
               arr: np.ndarray,
               name: Optional[str] = None) -> "trt.ITensor":
+        # ascontiguousarray promotes a 0-d array to shape (1,).
         arr = np.ascontiguousarray(arr)
+        return self._constant(arr, tuple(int(d) for d in arr.shape), name)
+
+    def _constant(self, arr: np.ndarray, shape: Sequence[int],
+                  name: Optional[str]) -> "trt.ITensor":
         if arr.dtype not in _NP_TO_TRT:
             raise TypeError(f"unsupported constant dtype {arr.dtype}")
         self._weight_refs.append(arr)  # TRT references the buffer; keep alive
-        layer = self.network.add_constant(tuple(int(d) for d in arr.shape),
-                                          trt.Weights(arr))
+        layer = self.network.add_constant(tuple(shape), trt.Weights(arr))
         if name:
             layer.name = self._name(name)
         return layer.get_output(0)
@@ -1341,7 +1366,7 @@ class Net:
         if creator is None:
             raise RuntimeError(
                 f"implementation for operation {name!r} ({creator_name!r}, v{version}) "
-                "was not found; is libNvInfer_edgellm_plugin.so loaded?")
+                f"was not found; is {plugin_library_name()} loaded?")
         return creator
 
     def _operation_field(self, name: str, value) -> "trt.PluginField":
@@ -1374,10 +1399,15 @@ class Net:
             raise RuntimeError(
                 f"operation {name!r} rejected the requested configuration; "
                 "check the TensorRT log and rebuild "
-                "libNvInfer_edgellm_plugin.so with the required optional "
+                f"{plugin_library_name()} with the required optional "
                 "kernels")
-        layer = self.network.add_plugin_v3(
-            [self._unwrap(value) for value in inputs], [], implementation)
+        self._plugin_refs.append(implementation)
+        layer = add_plugin_v3(self.network,
+                              [self._unwrap(value) for value in inputs], [],
+                              implementation, self.plugin_inserter)
+        if layer is None:
+            raise RuntimeError(
+                f"TensorRT rejected operation {name!r}; see the TensorRT log")
         layer.name = instance_name
         return layer
 
@@ -1467,9 +1497,8 @@ class Net:
         x = self._unwrap(x)
         dequantized_x = x
         if linear_weights.input_scale is not None:
-            input_scale = self.const(
-                np.array(linear_weights.input_scale, dtype=np.float16),
-                "x_scale")
+            input_scale = self.scale_const(linear_weights.input_scale,
+                                           np.float16, "x_scale")
             quantized_x = self.network.add_quantize(x, input_scale,
                                                     trt.DataType.FP8)
             dequantized_x = self.network.add_dequantize(
@@ -1488,9 +1517,8 @@ class Net:
         else:
             weight = self.const_fp8(linear_weights.weight, weight_shape,
                                     "w_fp8")
-        weight_scale = self.const(
-            np.asarray(linear_weights.weight_scale, dtype=np.float16),
-            "w_scale")
+        weight_scale = self.scale_const(linear_weights.weight_scale,
+                                        np.float16, "w_scale")
         dequantized_weight = self.network.add_dequantize(
             weight, weight_scale, trt.float16)
         dequantized_weight.axis = 0
@@ -1726,15 +1754,15 @@ class Net:
             linear_weights.pre_quant_scale.astype(
                 np.float16).reshape(smooth_shape), "pre_quant_scale")
         smoothed = self.elementwise(x, smoother, trt.ElementWiseOperation.PROD)
-        input_scale = self.const(
-            np.array(linear_weights.input_scale, dtype=np.float32), "x_scale")
+        input_scale = self.scale_const(linear_weights.input_scale, np.float32,
+                                       "x_scale")
         quantized_x = self.network.add_quantize(smoothed, input_scale,
                                                 trt.int8)
         dequantized_x = self.network.add_dequantize(quantized_x.get_output(0),
                                                     input_scale, trt.float16)
         weight = self.const(linear_weights.weight.astype(np.int8), "w_int8")
-        weight_scale = self.const(
-            linear_weights.weight_scale.astype(np.float32), "w_scale")
+        weight_scale = self.scale_const(linear_weights.weight_scale,
+                                        np.float32, "w_scale")
         dequantized_weight = self.network.add_dequantize(
             weight, weight_scale, trt.float16)
         dequantized_weight.axis = 0
@@ -1828,16 +1856,14 @@ class Net:
         dequantize the scales and activations to FP16."""
         x = self._unwrap(x)
         axis = rank - 1
-        scale32 = self.const(np.array(input_scale, dtype=np.float32),
-                             "act_scale32")
+        scale32 = self.scale_const(input_scale, np.float32, "act_scale32")
         dynq = self.network.add_dynamic_quantize(x, axis, 16, trt.DataType.FP4,
                                                  trt.DataType.FP8)
         dynq.set_input(1, scale32)
         x_f4 = dynq.get_output(0)
         block_scales_f8 = dynq.get_output(1)
 
-        scale16 = self.const(np.array(input_scale, dtype=np.float16),
-                             "act_scale16")
+        scale16 = self.scale_const(input_scale, np.float16, "act_scale16")
         dq_scales = self.network.add_dequantize(block_scales_f8, scale16,
                                                 trt.float16)
         dq_x = self.network.add_dequantize(x_f4, dq_scales.get_output(0),
@@ -1886,8 +1912,7 @@ class Net:
                 ws_f8 = self.const_fp8(raw["weight_scale"],
                                        (out_features, in_features // 16),
                                        "w_scales")
-            ws2 = self.const(np.array(raw["weight_scale_2"], dtype=np.float32),
-                             "ws2")
+            ws2 = self.scale_const(raw["weight_scale_2"], np.float32, "ws2")
             dq_ws = self.network.add_dequantize(ws_f8, ws2, trt.float32)
             dq_w = self.network.add_dequantize(w_f4, dq_ws.get_output(0),
                                                trt.float32)
@@ -2037,9 +2062,8 @@ class Net:
             raise ValueError("W4A8 MoE needs both the FC1 activation scale "
                              "and the per-expert FC2 activation scales")
         if quantized:
-            act_scale = self.const(
-                np.array(fc1_activation_scale, dtype=np.float16),
-                "moe_x_scale")
+            act_scale = self.scale_const(fc1_activation_scale, np.float16,
+                                         "moe_x_scale")
             quantized_x = self.network.add_quantize(hidden_states, act_scale,
                                                     trt.DataType.FP8)
             hidden_states = self.network.add_dequantize(

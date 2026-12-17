@@ -1,4 +1,4 @@
-# Cosmos3-Omni (experimental runtime)
+# Cosmos3-Edge (experimental runtime)
 
 Cosmos3 model definitions and ONNX export live in the main Python package under `tensorrt_edgellm.models.cosmos3` (exported through the unified `tensorrt-edgellm-export`). This directory keeps the separate experimental runtime: C++ component builder, policy inference CLI, and RoboLab HTTP wrapper.
 

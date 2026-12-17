@@ -17,7 +17,6 @@
 import contextlib
 import gc
 import logging
-import os
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +24,7 @@ import onnx
 import torch
 
 from ...checkpoint import checkpoint_utils
+from ...onnx.file_sync import fsync_file
 
 logger = logging.getLogger(__name__)
 _OPSET_VERSION = 24
@@ -77,8 +77,7 @@ def _export(model, inputs, output_path, input_names, output_names, shapes,
             optimize=True,
         )
     program.save(str(output_path), external_data=True)
-    with output_path.open("rb") as stream:
-        os.fsync(stream.fileno())
+    fsync_file(output_path)
     del program
     gc.collect()
 

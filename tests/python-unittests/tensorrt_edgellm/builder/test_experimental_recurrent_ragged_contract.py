@@ -21,6 +21,7 @@ import pytest
 
 pytest.importorskip("tensorrt")
 
+from tensorrt_edgellm._native.dependencies import is_tensorrt_rtx
 from tensorrt_edgellm.builder.core import config
 from tensorrt_edgellm.builder.models.nemotron_h.modeling_nemotron_h import \
     NemotronHForCausalLM
@@ -29,7 +30,7 @@ from tensorrt_edgellm.builder.models.nemotron_omni.modeling_nemotron_omni_text i
 from tensorrt_edgellm.builder.models.qwen3_5.modeling_qwen3_5_text import \
     Qwen3_5ForCausalLM
 from tensorrt_edgellm.builder.ops import (BuildContext, BuildOptions,
-                                          NetworkModule)
+                                          NetworkModule, backend)
 from tensorrt_edgellm.builder.ops import functional as F
 from tensorrt_edgellm.builder.ops.ragged import RaggedDecoderInputs
 from tensorrt_edgellm.builder.ops.scope import build_scope
@@ -150,7 +151,9 @@ def test_fp8_conv_projection_has_dense_channel_output(channel_scales):
         output_shapes = tuple(tuple(output.shape) for output in outputs)
         scale_shape = tuple(weight_dq.get_input(1).shape)
         expected_shapes = ((-1, 16), (-1, 32), (-1, 2))
-        expected_scale_shape = (32, ) if channel_scales else (1, )
+        # TensorRT-RTX rejects a per-tensor scale of shape [1].
+        per_tensor_shape = () if is_tensorrt_rtx(backend.trt) else (1, )
+        expected_scale_shape = (32, ) if channel_scales else per_tensor_shape
         assert (output_shapes, conv_channels, scale_shape,
                 projection_calls) == (expected_shapes, [32],
                                       expected_scale_shape,

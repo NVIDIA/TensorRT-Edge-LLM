@@ -138,12 +138,6 @@ def check_accuracy_with_dataset(output_json_file,
                 output_json_file, '--references_file', reference_json_file
             ]
 
-            # Add rouge_dir from environment variable if available
-            edge_llm_cache_dir = os.environ.get('EDGE_LLM_CACHE_DIR')
-            if edge_llm_cache_dir:
-                rouge_dir = os.path.join(edge_llm_cache_dir, 'rouge')
-                if os.path.exists(rouge_dir):
-                    cmd.extend(['--rouge_dir', rouge_dir])
             hf_cache = os.path.join(
                 os.path.dirname(os.path.abspath(output_json_file)),
                 '.hf_cache')

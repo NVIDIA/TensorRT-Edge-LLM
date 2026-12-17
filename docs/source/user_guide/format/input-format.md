@@ -103,7 +103,7 @@ This guide describes the input JSON format for the LLM inference tool. The forma
   and InternVL model families and Nemotron Omni. Nemotron Omni accepts exactly
   one video and no images per request. The Cosmos3 policy runtime has a
   separate observation/action contract; see the
-  [Cosmos3 VLA guide](../examples/vla/cosmos3.md).
+  [Cosmos3-Edge guide](../examples/wam/cosmos3.md).
 
 ## Examples
 

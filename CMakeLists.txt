@@ -53,7 +53,7 @@ endif()
 
 project(
   tensorrt_edgellm_sdk
-  VERSION 0.12.1
+  VERSION 0.12.2
   LANGUAGES ${_edgellm_languages})
 
 if(EDGELLM_PYTHON_ONLY_WHEEL)

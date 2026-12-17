@@ -35,10 +35,12 @@ Example::
 """
 
 import importlib
+import importlib.machinery
 import json
 import logging
 import math
 import os
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -46,6 +48,7 @@ from pathlib import Path
 from typing import (TYPE_CHECKING, Any, Callable, Dict, Iterator, List,
                     Mapping, Optional, Sequence, Tuple, Union)
 
+from ..._native.plugin_library import find_plugin_library
 from ..config import (DEFAULT_MAX_QUEUED_REQUESTS, IFB_SCHEDULING_DEFAULTS,
                       ContextCacheConfig, PleRuntimeConfig, ServerConfigError,
                       validate_ifb_scheduling_options)
@@ -59,7 +62,6 @@ logger = logging.getLogger("edgellm.server")
 if TYPE_CHECKING:
     from .engine_build import BuildOptions
 
-_PLUGIN_LIB_NAME = "libNvInfer_edgellm_plugin.so"
 _MAX_LOGIT_BIAS_TOKENS = 1024
 _MAX_LOGIT_BIAS_TOKEN_ID = (1 << 31) - 1
 _MIN_LOGIT_BIAS = -100.0
@@ -610,16 +612,9 @@ def _ensure_plugin_path() -> None:
     """
     if os.environ.get("EDGELLM_PLUGIN_PATH"):
         return
-    project_root = Path(__file__).resolve().parents[3]
-    search_dirs = [
-        project_root / "build" / "core",
-        project_root / "build" / "lib",
-    ]
-    for d in search_dirs:
-        candidate = d / _PLUGIN_LIB_NAME
-        if candidate.is_file():
-            os.environ["EDGELLM_PLUGIN_PATH"] = str(candidate)
-            return
+    found = find_plugin_library(Path(__file__).resolve().parents[3])
+    if found is not None:
+        os.environ["EDGELLM_PLUGIN_PATH"] = str(found)
 
 
 def ifb_unsupported_reason(layout,
@@ -683,14 +678,19 @@ def _import_runtime():
         search_dirs.append(Path(os.environ["EDGELLM_NANOBIND_DIR"]))
     if os.environ.get("BUILD_DIR"):
         search_dirs.append(Path(os.environ["BUILD_DIR"]) / "lib")
+        if sys.platform == "win32":
+            search_dirs.append(Path(os.environ["BUILD_DIR"]) / "bin")
     search_dirs.append(project_root / "build" / "lib")
+    if sys.platform == "win32":
+        search_dirs.append(project_root / "build" / "bin")
     search_dirs.extend(project_root.glob("build/lib.*"))
     for cand_dir in search_dirs:
         if not cand_dir.is_dir():
             continue
-        so_files = list(cand_dir.glob("*_edgellm_runtime*.so"))
-        if so_files:
-            return native_loader.load_runtime_from_path(so_files[0])
+        for suffix in importlib.machinery.EXTENSION_SUFFIXES:
+            extension = cand_dir / f"_edgellm_runtime{suffix}"
+            if extension.is_file():
+                return native_loader.load_runtime_from_path(extension)
     raise ImportError(
         "Could not import _edgellm_runtime. Build the C++ extension first:\n"
         "  cmake -S . -B build -DBUILD_PYTHON_BINDINGS=ON\n"

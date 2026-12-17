@@ -14,7 +14,7 @@
 # limitations under the License.
 """Checkpoint resolution and complete-model engine caching."""
 
-import fcntl
+import errno
 import hashlib
 import json
 import logging
@@ -22,6 +22,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
@@ -203,6 +204,21 @@ def _update_content_samples(checkpoint_file, digest, start: int,
         digest.update(checkpoint_file.read(width))
 
 
+def _tensorrt_identity() -> str:
+    """The TensorRT flavor and version that builds the engines, or "" for
+    TensorRT, whose bundles keep the keys they had before other flavors."""
+    from tensorrt_edgellm._native.dependencies import (import_tensorrt,
+                                                       is_tensorrt_rtx)
+
+    try:
+        module = import_tensorrt()
+    except (ImportError, OSError):
+        return ""
+    if not is_tensorrt_rtx(module):
+        return ""
+    return f"{module.__name__}-{getattr(module, '__version__', '')}"
+
+
 def bundle_cache_path(model_dir: str, cache_dir: str,
                       options: BuildOptions) -> str:
     """Return the cache path for one checkpoint and complete build profile."""
@@ -221,6 +237,10 @@ def bundle_cache_path(model_dir: str, cache_dir: str,
         },
         "builder_spec_type": options.builder_spec_type,
     }
+    # TensorRT and TensorRT-RTX engines are not interchangeable.
+    identity = _tensorrt_identity()
+    if identity:
+        profile["tensorrt"] = identity
     profile_digest = hashlib.sha256(
         json.dumps(profile, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     profile_name = (f"i{options.max_input_len or 'default'}-"
@@ -324,11 +344,50 @@ def _resolve_plugin_path(explicit: str) -> str:
 
 
 @contextmanager
+def _file_lock(path: str, *, blocking: bool = True) -> Iterator[bool]:
+    """Hold a cross-process lock without replacing another owner's lock file."""
+    with open(path, "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno != errno.EACCES:
+                        raise
+                    if not blocking:
+                        yield False
+                        return
+                    # LK_LOCK gives up after ten seconds; engine builds can
+                    # hold this byte-range lock for considerably longer.
+                    time.sleep(0.05)
+        else:
+            import fcntl
+
+            flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock, flags)
+            except BlockingIOError:
+                yield False
+                return
+        try:
+            yield True
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+@contextmanager
 def _bundle_lock(bundle_dir: str) -> Iterator[None]:
     lock_path = bundle_dir + ".lock"
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-    with open(lock_path, "w", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with _file_lock(lock_path):
         yield
 
 
@@ -337,9 +396,7 @@ def _cache_lock(cache_dir: str) -> Iterator[None]:
     """Serialize cache eviction and explicit clear operations."""
     root = cache_root(cache_dir)
     os.makedirs(root, exist_ok=True)
-    with open(os.path.join(root, ".engine-cache.lock"), "w",
-              encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with _file_lock(os.path.join(root, ".engine-cache.lock")):
         yield
 
 
@@ -371,10 +428,8 @@ def _directory_size(path: Path) -> int:
 def _remove_bundle(bundle: Path) -> Optional[int]:
     """Remove an idle bundle, or return None when another process owns it."""
     lock_path = str(bundle) + ".lock"
-    with open(lock_path, "w", encoding="utf-8") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with _file_lock(lock_path, blocking=False) as acquired:
+        if not acquired:
             return None
         if not bundle.is_dir():
             return 0

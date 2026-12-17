@@ -75,7 +75,7 @@ bool const pass = a && b;
 ```
 
 9. Macros
-   * See [Constants](CODING-GUIDELINES.md#constants), which are preferred over `#define`.
+   * See [Constants](#constants), which are preferred over `#define`.
    * If you must use macros, however, follow uppercase snakecase: `FOO_VERSION`
 
 Notes:

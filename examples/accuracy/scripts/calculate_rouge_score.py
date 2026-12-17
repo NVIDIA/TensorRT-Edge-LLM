@@ -16,16 +16,23 @@
 import argparse
 import json
 
-import evaluate
+from rouge_score import rouge_scorer, scoring
+
+ROUGE_TYPES = ("rouge1", "rouge2", "rougeL", "rougeLsum")
 
 
-def calculate_rouge_score(predictions, references, rouge_dir=None):
+def calculate_rouge_score(predictions, references):
     """
     Compute Rouge score between predictions and references.
+
+    Matches the defaults of the Hugging Face ``evaluate`` ROUGE metric: no
+    stemmer, and the bootstrap-aggregated mid F-measure of each ROUGE type.
+    ``rouge_score`` alone avoids ``evaluate`` -> ``datasets`` -> ``pyarrow``,
+    which has no Windows ARM64 wheel.
+
     Args:
         predictions: List of predictions.
         references: List of references.
-        rouge_dir: Optional path to local rouge metric directory.
     Returns:
         Rouge score. Format: {
             "rouge1": float,
@@ -34,12 +41,13 @@ def calculate_rouge_score(predictions, references, rouge_dir=None):
             "rougeLsum": float
         }
     """
-    if rouge_dir is not None:
-        rouge_evaluator = evaluate.load(rouge_dir)
-    else:
-        rouge_evaluator = evaluate.load("rouge")
-    return rouge_evaluator.compute(predictions=predictions,
-                                   references=references)
+    scorer = rouge_scorer.RougeScorer(rouge_types=list(ROUGE_TYPES),
+                                      use_stemmer=False)
+    aggregator = scoring.BootstrapAggregator()
+    for reference, prediction in zip(references, predictions):
+        aggregator.add_scores(scorer.score(reference, prediction))
+    result = aggregator.aggregate()
+    return {key: float(result[key].mid.fmeasure) for key in ROUGE_TYPES}
 
 
 def main():
@@ -54,10 +62,12 @@ def main():
                         type=str,
                         required=True,
                         help="Path to references JSON file")
-    parser.add_argument("--rouge_dir",
-                        type=str,
-                        default=None,
-                        help="Path to local rouge metric directory")
+    parser.add_argument(
+        "--rouge_dir",
+        type=str,
+        default=None,
+        help="Ignored. Accepted for compatibility with the former evaluate "
+        "metric directory; rouge-score needs no download.")
 
     args = parser.parse_args()
 
@@ -112,8 +122,7 @@ def main():
             'valid_count': 0
         }
 
-    rouge_score_result = calculate_rouge_score(predictions, references,
-                                               args.rouge_dir)
+    rouge_score_result = calculate_rouge_score(predictions, references)
 
     print("Rouge Score Results:")
     valid_count = len(predictions)

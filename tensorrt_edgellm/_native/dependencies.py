@@ -37,18 +37,32 @@ _INSTALL_GUIDANCE = (
     "user_guide/getting_started/support-matrix.html#wheel-packaging-matrix")
 
 
+def is_tensorrt_rtx(module: object) -> bool:
+    """Whether ``module`` is the TensorRT-RTX Python package."""
+    return getattr(module, "__name__", "") == "tensorrt_rtx"
+
+
 def _runtime_soname(module: ModuleType) -> str:
     version = str(getattr(module, "__version__", ""))
-    match = re.match(r"^(\d+)\.", version)
+    match = re.match(r"^(\d+)\.(\d+)", version)
     if match is None:
         raise TensorRTDependencyError(
             "The installed TensorRT Python package has no parseable version "
             f"({version!r}). {_INSTALL_GUIDANCE}")
-    return f"libnvinfer.so.{int(match.group(1))}"
+    major, minor = int(match.group(1)), int(match.group(2))
+    if sys.platform == "win32":
+        # Windows DLL names: tensorrt_rtx_<major>_<minor>.dll, nvinfer_<major>.dll.
+        if is_tensorrt_rtx(module):
+            return f"tensorrt_rtx_{major}_{minor}.dll"
+        return f"nvinfer_{major}.dll"
+    library = "tensorrt_rtx" if is_tensorrt_rtx(module) else "nvinfer"
+    return f"lib{library}.so.{major}"
 
 
-def _packaged_runtime_path(soname: str) -> Optional[Path]:
-    spec = importlib.util.find_spec("tensorrt_libs")
+def _packaged_runtime_path(module: ModuleType, soname: str) -> Optional[Path]:
+    package = "tensorrt_rtx_libs" if is_tensorrt_rtx(
+        module) else "tensorrt_libs"
+    spec = importlib.util.find_spec(package)
     if spec is None:
         return None
     roots = list(spec.submodule_search_locations or ())
@@ -73,7 +87,7 @@ def _promote_runtime(module: ModuleType) -> str:
     try:
         _TENSORRT_HANDLE = ctypes.CDLL(soname, mode=mode)
     except OSError as first_error:
-        packaged = _packaged_runtime_path(soname)
+        packaged = _packaged_runtime_path(module, soname)
         if packaged is None:
             raise TensorRTDependencyError(
                 f"TensorRT {module.__version__} is installed, but {soname} "
@@ -89,10 +103,30 @@ def _promote_runtime(module: ModuleType) -> str:
     return soname
 
 
+def import_tensorrt() -> ModuleType:
+    """Import TensorRT, falling back to TensorRT-RTX.
+
+    TensorRT-RTX is registered as ``tensorrt`` because the builder, written
+    against the shared Python API, imports that name.
+    """
+    module = sys.modules.get("tensorrt")
+    if module is not None:
+        return module
+    try:
+        return importlib.import_module("tensorrt")
+    except ImportError as error:
+        try:
+            module = importlib.import_module("tensorrt_rtx")
+        except ImportError:
+            raise error from None
+    sys.modules["tensorrt"] = module
+    return module
+
+
 def require_tensorrt() -> ModuleType:
     """Import TensorRT and make a venv-packaged runtime globally loadable."""
     try:
-        module = importlib.import_module("tensorrt")
+        module = import_tensorrt()
     except (ImportError, OSError) as error:
         raise TensorRTDependencyError(
             "TensorRT Python bindings are required before checkpoint download "
@@ -109,4 +143,7 @@ def loaded_tensorrt_soname() -> Optional[str]:
     return _promote_runtime(module)
 
 
-__all__ = ["loaded_tensorrt_soname", "require_tensorrt"]
+__all__ = [
+    "import_tensorrt", "is_tensorrt_rtx", "loaded_tensorrt_soname",
+    "require_tensorrt"
+]

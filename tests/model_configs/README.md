@@ -196,48 +196,6 @@ The first run creates a reference; it does not prove a regression comparison.
 The second must run and pass the selected case. Do not widen tolerances to
 hide a known regression.
 
-## Custom MR L0 run
-
-At the beginning of the merge request's `## Summary`, place this marker followed
-by one fenced YAML block containing a complete model document, such as the
-example above. Replace the comment below with that document:
-
-````markdown
-<!-- EDGE_LLM_L0_TESTS -->
-```yaml
-# Paste the complete model document here.
-```
-````
-
-Choose distinct case names: custom cases are added to checked-in cases, and
-regular L0 coverage still runs. Each case's `platform` selects its existing job.
-The block accepts model configurations, not commands, images, or runner settings.
-Keep the marker near the start of the description: pipeline creation uses the
-GitLab description variable to activate custom mode. The setup job then always
-fetches the current full description through the GitLab API and publishes
-`.ci-custom-models.yml`. Export and test jobs consume that same snapshot.
-API or extraction failures fail setup; invalid model documents fail collection.
-
-Retrying a test job reuses the snapshot. To adopt description edits, rerun setup
-and all affected export/test jobs, or start a new pipeline. Adding the marker to
-a pipeline that was not created in custom mode requires a new pipeline.
-Custom MR cases do not require a recorded metric baseline; if an entry exists,
-it is still compared. Required metrics must still be produced.
-
-For local selection, pass a plain model document without MR Markdown:
-
-```bash
-python3 -m pytest tests --priority=l0_e2e_b100 \
-  --additional-model-config=tests/model_configs/on_demand/lfm3_1_7b.yml \
-  --collect-only -q
-```
-
-`EDGE_LLM_ADDITIONAL_MODEL_CONFIG` supplies the default path for this option;
-GitLab sets it for custom pipelines. Omission adds no cases. A supplied missing,
-empty, or invalid file fails collection. An explicit `.yml`/`.yaml` test list
-passed as `--priority` bypasses model expansion, including this additional file.
-The existing `--test-param` direct-selection mode also bypasses model expansion.
-
 ## Field definitions
 
 The Pydantic models define allowed fields, types, and combinations:

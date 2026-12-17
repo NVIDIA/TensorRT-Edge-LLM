@@ -24,18 +24,21 @@ if(NOT DEFINED AARCH64_BUILD AND DEFINED CMAKE_CUDA_COMPILER_TOOLKIT_ROOT)
 endif()
 list(REMOVE_DUPLICATES NVRTC_ROOT_HINTS)
 
+# Windows CUDA toolkits keep import libraries in an architecture subdirectory. A
+# Windows ARM64 toolkit can also ship x64 import libraries under lib/x64, so
+# ARM64 builds search only lib/arm64.
+if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+  set(NVRTC_WINDOWS_LIB_SUBDIR "lib/arm64")
+else()
+  set(NVRTC_WINDOWS_LIB_SUBDIR "lib/x64")
+endif()
+
 set(NVRTC_INCLUDE_HINTS)
 set(NVRTC_LIBRARY_HINTS)
 foreach(nvrtc_root ${NVRTC_ROOT_HINTS})
   list(APPEND NVRTC_INCLUDE_HINTS "${nvrtc_root}/include")
-  if(WIN32 AND AARCH64_BUILD)
-    # CUDA for Windows on ARM64 installs lib/arm64 next to lib/x64; only the
-    # arm64 import library links into an ARM64 build.
-    list(APPEND NVRTC_LIBRARY_HINTS "${nvrtc_root}/lib/arm64")
-  else()
-    list(APPEND NVRTC_LIBRARY_HINTS "${nvrtc_root}/lib" "${nvrtc_root}/lib64"
-         "${nvrtc_root}/lib/x64")
-  endif()
+  list(APPEND NVRTC_LIBRARY_HINTS "${nvrtc_root}/lib" "${nvrtc_root}/lib64"
+       "${nvrtc_root}/${NVRTC_WINDOWS_LIB_SUBDIR}")
 endforeach()
 if(DEFINED CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES)
   list(APPEND NVRTC_INCLUDE_HINTS ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
