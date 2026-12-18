@@ -26,6 +26,8 @@
 #include <cuda_runtime.h>
 #include <gtest/gtest.h>
 #include <optional>
+#include <random>
+#include <stdexcept>
 #include <vector>
 
 #include "common/cudaUtils.h"
@@ -3331,6 +3333,209 @@ TEST(GDNCuteDsl, PrefillQwen35BlackwellGeforce)
 #endif
 }
 
+namespace
+{
+
+template <typename T>
+class StrictGdnDeviceArray
+{
+public:
+    explicit StrictGdnDeviceArray(std::vector<T> const& data)
+    {
+        cudaError_t status = cudaMalloc(&mData, data.size() * sizeof(T));
+        if (status == cudaSuccess)
+        {
+            status = cudaMemcpy(mData, data.data(), data.size() * sizeof(T), cudaMemcpyHostToDevice);
+        }
+        if (status != cudaSuccess)
+        {
+            cudaFree(mData);
+            throw std::runtime_error(cudaGetErrorString(status));
+        }
+    }
+    ~StrictGdnDeviceArray()
+    {
+        cudaFree(mData);
+    }
+    StrictGdnDeviceArray(StrictGdnDeviceArray const&) = delete;
+    StrictGdnDeviceArray& operator=(StrictGdnDeviceArray const&) = delete;
+    T* data() const
+    {
+        return mData;
+    }
+
+private:
+    T* mData{};
+};
+
+void runGdnSm87Strict(int steps, bool packed, cudaStream_t stream)
+{
+    constexpr int heads = 16;
+    constexpr int width = 128;
+    constexpr int pool = 3;
+    constexpr int slot = 1;
+    size_t const tokenElements = static_cast<size_t>(steps) * heads;
+    size_t const valueElements = tokenElements * width;
+    size_t const rowElements = heads * width * width;
+    std::vector<half> q(valueElements), k(valueElements), v(valueElements), output(valueElements);
+    std::vector<half> a(tokenElements), b(tokenElements), bias(heads);
+    std::vector<float> logA(heads), state(pool * rowElements);
+    std::vector<int> lengths = packed ? std::vector<int>{0, steps} : std::vector<int>{steps};
+    std::vector<int> indices{slot};
+    std::mt19937 rng(591);
+    std::uniform_real_distribution<float> random(-1.0F, 1.0F);
+    auto fill = [&](auto& data, float scale) {
+        for (auto& x : data)
+            x = __float2half_rn(random(rng) * scale);
+    };
+    fill(q, 0.24F);
+    fill(k, 0.24F);
+    fill(v, 0.22F);
+    fill(a, 0.8F);
+    fill(b, 1.0F);
+    fill(bias, 0.12F);
+    for (auto& x : logA)
+        x = -1.2F + 0.3F * random(rng);
+    for (auto& x : state)
+        x = 0.045F * random(rng);
+
+    std::vector<double> referenceState(state.begin(), state.end());
+    std::vector<double> referenceOutput(valueElements);
+    for (int t = 0; t < steps; ++t)
+    {
+        for (int head = 0; head < heads; ++head)
+        {
+            size_t const gateIndex = static_cast<size_t>(t) * heads + head;
+            size_t const offset = gateIndex * width;
+            double qq[width], kk[width];
+            double qNorm = 1e-6;
+            double kNorm = 1e-6;
+            for (int j = 0; j < width; ++j)
+            {
+                qq[j] = __half2float(q[offset + j]);
+                kk[j] = __half2float(k[offset + j]);
+                qNorm += qq[j] * qq[j];
+                kNorm += kk[j] * kk[j];
+            }
+            for (int j = 0; j < width; ++j)
+            {
+                qq[j] /= std::sqrt(width * qNorm);
+                kk[j] /= std::sqrt(kNorm);
+            }
+            double const x = static_cast<double>(__half2float(a[gateIndex])) + __half2float(bias[head]);
+            double const decay = std::exp(-std::exp(static_cast<double>(logA[head])) * std::log1p(std::exp(x)));
+            double const beta = 1.0 / (1.0 + std::exp(-static_cast<double>(__half2float(b[gateIndex]))));
+            double* h = referenceState.data() + slot * rowElements + head * width * width;
+            for (int col = 0; col < width; ++col)
+            {
+                double prediction = 0;
+                for (int row = 0; row < width; ++row)
+                {
+                    h[row * width + col] *= decay;
+                    prediction += h[row * width + col] * kk[row];
+                }
+                double const delta = (__half2float(v[offset + col]) - prediction) * beta;
+                double result = 0;
+                for (int row = 0; row < width; ++row)
+                {
+                    h[row * width + col] += kk[row] * delta;
+                    result += h[row * width + col] * qq[row];
+                }
+                referenceOutput[offset + col] = __half2float(__double2half(result));
+            }
+        }
+    }
+
+    StrictGdnDeviceArray<half> dq(q), dk(k), dv(v), da(a), db(b), dbias(bias), doutput(output);
+    StrictGdnDeviceArray<float> dlog(logA), dstate(state);
+    StrictGdnDeviceArray<int> dlengths(lengths), dindices(indices);
+    GDNParams params{};
+    params.q = dq.data();
+    params.k = dk.data();
+    params.v = dv.data();
+    params.a = da.data();
+    params.b = db.data();
+    params.A_log = dlog.data();
+    params.dt_bias = dbias.data();
+    params.h0_source = dstate.data();
+    params.state_indices = dindices.data();
+    (packed ? params.cu_seqlens : params.context_lengths) = dlengths.data();
+    params.o = doutput.data();
+    params.use_prefill = true;
+    params.packed_varlen = packed;
+    params.n = 1;
+    params.seq_len = steps;
+    params.total_tokens = steps;
+    params.h = heads;
+    params.hv = heads;
+    params.k_dim = width;
+    params.v_dim = width;
+    params.state_pool_rows = pool;
+    params.smVersion = 87;
+    CuteDslGDNRunner runner;
+    ASSERT_EQ(runner.run(params, stream), 0);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    ASSERT_EQ(
+        cudaMemcpy(output.data(), doutput.data(), output.size() * sizeof(half), cudaMemcpyDeviceToHost), cudaSuccess);
+    ASSERT_EQ(
+        cudaMemcpy(state.data(), dstate.data(), state.size() * sizeof(float), cudaMemcpyDeviceToHost), cudaSuccess);
+
+    double maxOutput = 0;
+    double maxState = 0;
+    double maxRatio = 0;
+    for (size_t i = 0; i < output.size(); ++i)
+    {
+        double const actual = __half2float(output[i]);
+        ASSERT_TRUE(std::isfinite(actual));
+        double const error = std::abs(actual - referenceOutput[i]);
+        maxOutput = std::max(maxOutput, error);
+        maxRatio = std::max(maxRatio, error / (1e-4 + 1e-4 * std::abs(referenceOutput[i])));
+    }
+    for (size_t i = 0; i < state.size(); ++i)
+    {
+        ASSERT_TRUE(std::isfinite(state[i]));
+        double const error = std::abs(state[i] - referenceState[i]);
+        if (i / rowElements != slot)
+            ASSERT_EQ(error, 0);
+        maxState = std::max(maxState, error);
+        maxRatio = std::max(maxRatio, error / (1e-4 + 1e-4 * std::abs(referenceState[i])));
+    }
+    std::printf("sm87 strict T=%d packed=%d outputMaxAbs=%.9g stateMaxAbs=%.9g maxToleranceRatio=%.9g\n", steps, packed,
+        maxOutput, maxState, maxRatio);
+    EXPECT_LE(maxRatio, 1.0);
+}
+
+} // namespace
+
+// Given: An SM87 GPU, synthetic padded and packed prefill inputs with Qwen3.5 sequence lengths (T=223, 321), and a
+//        non-zero resident state pool.
+// When: CuteDslGDNRunner executes SM87 prefill targeting a single indexed slot in the state pool.
+// Then: FP16 outputs match the FP16-rounded FP64 reference and the selected slot's FP32 state matches FP64 within
+//       1e-4 atol/rtol, while unselected state-pool rows remain numerically unchanged.
+TEST(GDNCuteDsl, PrefillSm87W1W2StrictFP64)
+{
+    if (getSMVersion() != 87)
+    {
+        GTEST_SKIP() << "Requires SM87";
+    }
+    cudaStream_t stream{};
+    ASSERT_EQ(cudaStreamCreate(&stream), cudaSuccess);
+    auto streamGuard = Defer([&] {
+        if (stream != nullptr)
+        {
+            cudaStreamDestroy(stream);
+        }
+    });
+    for (int steps : {223, 321})
+    {
+        runGdnSm87Strict(steps, false, stream);
+        runGdnSm87Strict(steps, true, stream);
+    }
+    cudaStream_t const streamToDestroy = stream;
+    stream = nullptr;
+    EXPECT_EQ(cudaStreamDestroy(streamToDestroy), cudaSuccess);
+}
+
 TEST(GDNCuteDsl, CanImplement)
 {
     EXPECT_TRUE(CuteDslGDNRunner::canImplement(128, 128, 80));
@@ -3339,6 +3544,12 @@ TEST(GDNCuteDsl, CanImplement)
     EXPECT_FALSE(CuteDslGDNRunner::canImplement(128, 128, 70));
 }
 
+// Given: GDN dispatch parameters covering decode/MTP cases, SM87 with valid and invalid head groupings, and
+//        non-SM87 SM80-SM90/Blackwell targets.
+// When: CuteDslGDNRunner::selectBackend selects a backend for padded or packed execution.
+// Then: The covered decode and MTP cases select their respective backends, SM87 selects the Ampere prefill backend
+//       only for valid divisible groupings (h > 0, hv >= h, hv % h == 0), and invalid groupings or non-SM87
+//       targets retain the existing backends.
 TEST(GDNCuteDsl, BackendSelection)
 {
     GDNParams params{};
@@ -3357,7 +3568,26 @@ TEST(GDNCuteDsl, BackendSelection)
 
     params.use_prefill = true;
     params.smVersion = 87;
-    EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefill);
+    EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefillAmpere);
+    params.packed_varlen = true;
+    EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefillAmpereVarlen);
+    for (int32_t h : {0, 15})
+    {
+        params.h = h;
+        params.packed_varlen = true;
+        EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefillPackedVarlen);
+        params.packed_varlen = false;
+        EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefill);
+    }
+    params.h = 16;
+    for (int32_t sm : {80, 86, 89, 90})
+    {
+        params.smVersion = sm;
+        EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefill);
+        params.packed_varlen = true;
+        EXPECT_EQ(CuteDslGDNRunner::selectBackend(params), GDNBackend::kPrefillPackedVarlen);
+        params.packed_varlen = false;
+    }
 
 #ifdef CUTE_DSL_GDN_BLACKWELL_ENABLED
     params.smVersion = 110;

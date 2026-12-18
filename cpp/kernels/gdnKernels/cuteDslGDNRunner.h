@@ -99,17 +99,21 @@ enum class GDNBackend
     kPrefillBlackwellGeforce,
     kPrefillBlackwellGeforceVarlen,
     kDecodeMTP,
+    kPrefillAmpere,
+    kPrefillAmpereVarlen,
 };
 
 /** Dispatches GDN kernels, lazily loading CuTe DSL AOT modules when required.
  *
  *  Dispatch table (evaluated in order):
  *    use_mtp == true              → runDecodeMTP()       (MTP: any seq_len)
+ *    packed_varlen && SM87 with supported head grouping → runPrefillAmpere(..., true)
  *    packed_varlen && SM80–SM90   → runPrefillPackedVarlen() (CuTe DSL recurrent prefill)
  *    packed_varlen && SM120/121  → runPrefillBlackwellGeforceVarlen() (packed warp-MMA prefill)
  *    packed_varlen == true        → runPrefillBlackwellVarlen() (packed Blackwell prefill)
  *    use_prefill && SM120/121     → runPrefillBlackwellGeforce() (Blackwell GeForce warp-MMA prefill)
  *    use_prefill && SM100/101/103/110 → runPrefillBlackwell() (Blackwell prefill)
+ *    use_prefill && SM87 with supported head grouping → runPrefillAmpere(..., false)
  *    use_prefill                  → runPrefill()          (sequential prefill)
  *    otherwise                    → runDecode()           (single-token decode)
  *
