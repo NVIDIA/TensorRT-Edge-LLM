@@ -22,8 +22,10 @@
 
 #include <NvInfer.h>
 #include <NvInferRuntime.h>
+#include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -69,20 +71,77 @@ protected:
 
 } // namespace
 
+// Runs the runtime plugin restored from @p fields on 4 rows of 512 zero activations and one 64-column packed weight,
+// with device buffers sized for the current workspace layout, and returns enqueue's status.
+int32_t enqueueRestoredPlugin(IPluginCreatorV3One* creator, PluginFieldCollection const& fields)
+{
+    constexpr int32_t kRows{4};
+    constexpr int32_t kIn{512};
+    constexpr int32_t kOut{64};
+    std::unique_ptr<IPluginV3> restored(creator->createPlugin("packed", &fields, TensorRTPhase::kRUNTIME));
+    EXPECT_NE(restored, nullptr);
+    if (restored == nullptr)
+    {
+        return 0;
+    }
+    auto* runtime = static_cast<IPluginV3OneRuntime*>(restored->getCapabilityInterface(PluginCapabilityType::kRUNTIME));
+    std::array<PluginTensorDesc, 2> in{};
+    in[0].type = nvinfer1::DataType::kHALF;
+    in[0].dims = Dims{2, {kRows, kIn}};
+    in[1].type = nvinfer1::DataType::kINT8;
+    in[1].dims = Dims{3, {kOut, kIn / 32, 34}};
+    PluginTensorDesc out{};
+    out.type = nvinfer1::DataType::kHALF;
+    out.dims = Dims{2, {kRows, kOut}};
+    for (auto* desc : {&in[0], &in[1], &out})
+    {
+        desc->format = TensorFormat::kLINEAR;
+    }
+    EXPECT_EQ(runtime->onShapeChange(in.data(), 2, &out, 1), 0);
+
+    size_t const workspaceBytes = kernel::q8_0WorkspaceSize(kRows, kIn);
+    void* x = nullptr;
+    void* w = nullptr;
+    void* y = nullptr;
+    void* workspace = nullptr;
+    cudaStream_t stream = nullptr;
+    EXPECT_EQ(cudaStreamCreate(&stream), cudaSuccess);
+    EXPECT_EQ(cudaMalloc(&x, kRows * kIn * sizeof(uint16_t)), cudaSuccess);
+    EXPECT_EQ(cudaMalloc(&w, kOut * (kIn / 32) * 34), cudaSuccess);
+    EXPECT_EQ(cudaMalloc(&y, kRows * kOut * sizeof(uint16_t)), cudaSuccess);
+    EXPECT_EQ(cudaMalloc(&workspace, workspaceBytes), cudaSuccess);
+    EXPECT_EQ(cudaMemsetAsync(x, 0, kRows * kIn * sizeof(uint16_t), stream), cudaSuccess);
+    EXPECT_EQ(cudaMemsetAsync(w, 0, kOut * (kIn / 32) * 34, stream), cudaSuccess);
+    void const* inputs[] = {x, w};
+    void* outputs[] = {y};
+    int32_t const status = runtime->enqueue(in.data(), &out, inputs, outputs, workspace, stream);
+    EXPECT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+    cudaFree(x);
+    cudaFree(w);
+    cudaFree(y);
+    cudaFree(workspace);
+    cudaStreamDestroy(stream);
+    return status;
+}
+
 // Given a packed-linear plugin record deserialized from an engine built before its activation workspace layout was
 // recorded (no activation_layout field) or with an older layout value,
-// When the creator rebuilds the plugin for the runtime phase,
-// Then creation fails instead of returning a plugin that would write past the smaller workspace the engine reserved.
-TEST_P(PackedLinearPluginLayoutTest, RuntimeCreationRejectsEnginesWithoutCurrentActivationLayout)
+// When the creator rebuilds the plugin for the runtime phase and TensorRT enqueues it,
+// Then the creator returns a plugin, because TensorRT crashes on a null runtime-phase plugin, and that plugin refuses
+// to enqueue instead of writing past the smaller workspace the engine reserved, while a current record runs.
+TEST_P(PackedLinearPluginLayoutTest, RuntimeCreationOfStaleEnginesRefusesToEnqueue)
 {
     IPluginCreatorV3One* creator = getCreator(GetParam().pluginName);
     PluginFieldCollection const noFields{0, nullptr};
-    EXPECT_EQ(creator->createPlugin("packed", &noFields, TensorRTPhase::kRUNTIME), nullptr);
+    EXPECT_EQ(enqueueRestoredPlugin(creator, noFields), -1);
 
     int32_t const olderLayout = GetParam().layoutVersion - 1;
     PluginField const olderField(kLayoutField, &olderLayout, PluginFieldType::kINT32, 1);
-    PluginFieldCollection const olderFields{1, &olderField};
-    EXPECT_EQ(creator->createPlugin("packed", &olderFields, TensorRTPhase::kRUNTIME), nullptr);
+    EXPECT_EQ(enqueueRestoredPlugin(creator, PluginFieldCollection{1, &olderField}), -1);
+
+    int32_t const currentLayout = GetParam().layoutVersion;
+    PluginField const currentField(kLayoutField, &currentLayout, PluginFieldType::kINT32, 1);
+    EXPECT_EQ(enqueueRestoredPlugin(creator, PluginFieldCollection{1, &currentField}), 0);
 }
 
 // Given a packed-linear plugin created for the build phase from an ONNX node without attributes,
