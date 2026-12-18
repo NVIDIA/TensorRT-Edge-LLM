@@ -228,7 +228,12 @@ class Int4Fp16GemvAmpere:
         cg = bx % Int32(4)
 
         M = self.M
-        G = group_size
+        # Group sizes below one K tile are a separate baked set (same rule as
+        # the GEMM); their per-k-block scale row divides by a constant.
+        if cutlass.const_expr(self.group_size < self.BK):
+            G = Int32(self.group_size)
+        else:
+            G = group_size
         N = mOut.shape[1]
         K = mA.shape[1]
         num_k_tiles = K // Int32(self.BK)
