@@ -19,6 +19,7 @@
 
 #include "cuteDslInt4Gemv.h"
 #include "common/cudaUtils.h"
+#include "kernels/int4GroupwiseGemmKernels/int4GemvAmpereKernels.h"
 
 // CUDA 12.0-12.7 AOT headers use cudaLibrary_t, which the runtime does not
 // declare until 12.8. CUDA 11.4 headers use CUmodule, and CUlibrary does not exist.
@@ -36,6 +37,7 @@ static inline cudaError_t cudaLibraryUnload(cudaLibrary_t lib)
 
 #include "cutedsl_all.h"
 
+#include <exception>
 #include <mutex>
 
 namespace trt_edgellm
@@ -64,6 +66,8 @@ INT4_FP16_GEMV_VARIANTS(DECL_MODULE)
 #undef DECL_MODULE
 
 bool gLoaded = false;
+int32_t gCachedSmVersion{};
+int32_t gCachedSmCount{};
 std::mutex gLoadMutex;
 
 constexpr int32_t kBN = 128; // fragment N-block (shared with the GEMM)
@@ -82,6 +86,20 @@ bool cuteDslInt4GemvLoadModules()
     {
         return true;
     }
+    int32_t smVersion{}, smCount{};
+    try
+    {
+        smVersion = getSMVersion();
+        smCount = getDeviceMultiProcessorCount();
+    }
+    catch (std::exception const&)
+    {
+        return false;
+    }
+    if (smVersion <= 0 || smCount <= 0)
+    {
+        return false;
+    }
     cudaFree(nullptr); // ensure a current context for the (driver-API on CUDA<12.8) loads
     (void) cudaGetLastError();
     bool ok = true;
@@ -94,6 +112,8 @@ bool cuteDslInt4GemvLoadModules()
     {
         return false;
     }
+    gCachedSmVersion = smVersion;
+    gCachedSmCount = smCount;
     gLoaded = true;
     return true;
 }
@@ -114,6 +134,10 @@ int32_t cuteDslInt4GemvLaunch(int32_t M, void const* A, void const* fragW, void 
     if (!gLoaded || groupSize < kBK || groupSize % kBK != 0 || K % groupSize != 0)
     {
         return -1;
+    }
+    if (M == 1 && groupSize == 128 && gCachedSmVersion == 87)
+    {
+        return kernel::launchInt4GemvAmpereM1(A, fragW, scales, Out, N, K, gCachedSmCount, stream);
     }
     int32_t const qwRows = divUp(N, kBN) * divUp(K, kBK) * (kBK / 16) * (kBN / 64);
     int32_t const scaleRows = divUp(K, groupSize);
