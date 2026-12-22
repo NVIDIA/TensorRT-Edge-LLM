@@ -196,8 +196,12 @@ file(GLOB_RECURSE SAMPLER_CU_SRCS "sampler/*.cu")
 # math on the other CUDA sources, including the per-token RoPE/KV write kernel.
 set(FAST_MATH_CU_SRCS ${COMMON_CU_SRCS} ${KERNELS_CU_SRCS}
                       ${PLUGIN_JIT_CU_SRCS} ${SAMPLER_CU_SRCS})
-list(REMOVE_ITEM FAST_MATH_CU_SRCS
-     "${CMAKE_CURRENT_SOURCE_DIR}/kernels/posEncoding/initializeCosSinCache.cu")
+list(
+  REMOVE_ITEM
+  FAST_MATH_CU_SRCS
+  # Preserve packed FP16 arithmetic and FP32 group accumulation.
+  "${CMAKE_CURRENT_SOURCE_DIR}/kernels/int4GroupwiseGemmKernels/int4GemvAmpereKernels.cu"
+  "${CMAKE_CURRENT_SOURCE_DIR}/kernels/posEncoding/initializeCosSinCache.cu")
 set_property(
   SOURCE ${FAST_MATH_CU_SRCS}
   APPEND
