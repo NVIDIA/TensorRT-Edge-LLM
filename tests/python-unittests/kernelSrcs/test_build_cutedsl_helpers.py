@@ -489,6 +489,81 @@ def test_multi_sm_headers_generate_canonical_dispatch(tmp_path):
     assert "_mlir_example__arch120_call(args, numArgs);" in dispatch_text
 
 
+@pytest.mark.parametrize(("windows", "artifact", "library", "archivers"), [
+    (True, "windows/x86_64/sm_86_sm_120", "cutedsl_x86_64.lib", ["lib.exe"]),
+    (False, "x86_64/sm_86_sm_120", "libcutedsl_x86_64.a", ["ar", "nm"]),
+])
+def test_multi_sm_build_archives_with_the_host_tools(tmp_path, monkeypatch,
+                                                     windows, artifact,
+                                                     library, archivers):
+    """A multi-SM artifact has the layout and archive of its host platform and rejects duplicate symbols on both."""
+    variant = build_cutedsl.KernelVariant(name="example",
+                                          group="fmha",
+                                          supported_sms=[86, 120],
+                                          script="unused")
+    runtime_archive = tmp_path / "runtime.lib"
+    runtime_archive.write_bytes(b"runtime")
+    commands = []
+
+    def write_kernels(variants_by_sm, staging_dirs, *_args):
+        for sm in variants_by_sm:
+            name = f"example{build_cutedsl._multi_sm_marker(sm)}"
+            staging = staging_dirs[(sm, variant.name)]
+            (staging / f"{name}.o").write_bytes(b"kernel")
+            (staging / f"{name}.h").write_text(
+                "#pragma once\n"
+                f"void _mlir_{name}_cuda_init(void **);\n"
+                f"void _mlir_{name}_call(void **args, int32_t num_args);\n")
+
+    def run_tool(command, **_kwargs):
+        tool = Path(command[0]).name
+        arguments = command[1:]
+        if tool == "lib.exe":
+            arguments = Path(command[1][1:]).read_text().splitlines()
+            output = next(argument[len('/OUT:"'):-1] for argument in arguments
+                          if argument.startswith("/OUT:"))
+            Path(output).write_bytes(b"library")
+        elif arguments[0] == "rcs":
+            Path(arguments[1]).write_bytes(b"library")
+        commands.append((tool, arguments))
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build_cutedsl, "_is_windows", lambda: windows)
+    monkeypatch.setattr(build_cutedsl,
+                        "detect_arch",
+                        lambda arch=None: arch or "x86_64")
+    monkeypatch.setattr(build_cutedsl, "select_variants",
+                        lambda *_args, **_kwargs: [variant])
+    monkeypatch.setattr(
+        build_cutedsl, "check_dependencies", lambda **_kwargs:
+        ("4.9.0", None, "13.2", "13.2", "cupy-cuda13x", "13.6.0", "13"))
+    monkeypatch.setattr(build_cutedsl, "compile_multi_sm_variants",
+                        write_kernels)
+    monkeypatch.setattr(build_cutedsl, "resolve_static_runtime_archive",
+                        lambda *_args: runtime_archive)
+    monkeypatch.setattr(build_cutedsl.shutil, "which", lambda name: name)
+    monkeypatch.setattr(build_cutedsl.subprocess, "run", run_tool)
+
+    build_cutedsl.build(
+        argparse.Namespace(gpu_arch="sm_86,sm_120",
+                           arch="x86_64",
+                           output_dir=str(tmp_path / "out"),
+                           kernels="fmha",
+                           cuda_version="13.2",
+                           runtime_libs_version=None,
+                           clean=False,
+                           jobs=1,
+                           verbose=False))
+
+    built = tmp_path / "out" / artifact
+    metadata = json.loads((built / "metadata.json").read_text())
+    assert (built / library).is_file()
+    assert metadata["static_library"] == library
+    assert metadata["object_format"] == ("coff" if windows else "elf")
+    assert sorted({tool for tool, _ in commands}) == archivers
+    assert not windows or "/WX" in commands[0][1]
+
+
 def test_multi_sm_rejects_duplicate_global_definitions(monkeypatch):
     completed = subprocess.CompletedProcess(
         args=[],

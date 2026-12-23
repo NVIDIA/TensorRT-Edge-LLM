@@ -4121,7 +4121,11 @@ def _write_multi_sm_headers_and_dispatch(
     )
     return dispatch_source
 def _create_static_library(
-    lib_path: Path, kernel_objs: list[Path], runtime_archive: Path, staging_dir: Path
+    lib_path: Path,
+    kernel_objs: list[Path],
+    runtime_archive: Path,
+    staging_dir: Path,
+    reject_duplicate_symbols: bool = False,
 ) -> None:
     if _is_windows():
         archiver = shutil.which("lib.exe")
@@ -4133,6 +4137,8 @@ def _create_static_library(
         response_path.write_text(
             "\n".join(
                 ["/NOLOGO", f'/OUT:"{lib_path}"']
+                # lib.exe only warns about a duplicate symbol (LNK4006) and keeps the first one.
+                + (["/WX"] if reject_duplicate_symbols else [])
                 + [f'"{obj}"' for obj in kernel_objs]
                 + [f'"{runtime_archive}"']
             )
@@ -4149,6 +4155,8 @@ def _create_static_library(
     subprocess.run(["ar", "x", str(runtime_archive)], cwd=str(runtime_obj_dir), check=True)
     runtime_objs = sorted(runtime_obj_dir.glob("*.o"))
     _check_obj_name_collision(kernel_objs, runtime_objs)
+    if reject_duplicate_symbols:
+        _check_defined_symbol_collision(kernel_objs + runtime_objs)
     subprocess.run(
         ["ar", "rcs", str(lib_path)]
         + [str(obj) for obj in kernel_objs]
@@ -4166,7 +4174,7 @@ def _build_multi_sm(args, sms):
     host_arch = detect_arch()
     arch = detect_arch(args.arch)
     artifact_tag = _multi_sm_artifact_tag(sms)
-    output_dir = Path(args.output_dir) / arch / artifact_tag
+    output_dir = _artifact_output_dir(Path(args.output_dir), arch, artifact_tag)
     host_target = default_host_target_for_arch(arch, host_arch)
     compile_gpu_arches = {sm: default_compile_gpu_arch(sm) for sm in sms}
     cuda_major = _target_cuda_major(args.cuda_version)
@@ -4255,23 +4263,13 @@ def _build_multi_sm(args, sms):
             runtime_libs_version,
             root_staging,
         )
-        runtime_obj_dir = root_staging / "runtime_objs"
-        runtime_obj_dir.mkdir()
-        subprocess.run(
-            ["ar", "x", str(runtime_archive)],
-            cwd=str(runtime_obj_dir),
-            check=True,
-        )
-        runtime_objs = sorted(runtime_obj_dir.glob("*.o"))
-        _check_obj_name_collision(kernel_obj_files, runtime_objs)
-        _check_defined_symbol_collision(kernel_obj_files + runtime_objs)
-
-        lib_path = staged_output_dir / f"libcutedsl_{arch}.a"
-        subprocess.run(
-            ["ar", "rcs", str(lib_path)]
-            + [str(obj) for obj in kernel_obj_files]
-            + [str(obj) for obj in runtime_objs],
-            check=True,
+        lib_path = staged_output_dir / _static_library_name(arch)
+        _create_static_library(
+            lib_path,
+            kernel_obj_files,
+            runtime_archive,
+            root_staging,
+            reject_duplicate_symbols=True,
         )
         dispatch_source = _write_multi_sm_headers_and_dispatch(
             staged_output_dir, variants_by_sm, staging_dirs, sms
@@ -4285,6 +4283,9 @@ def _build_multi_sm(args, sms):
 
         metadata = {
             "arch": arch,
+            "host_platform": _host_platform(),
+            "object_format": "coff" if _is_windows() else "elf",
+            "static_library": lib_path.name,
             "artifact_tag": artifact_tag,
             "gpu_arch": artifact_tag,
             "gpu_archs": [sm_to_artifact_tag(sm) for sm in sms],
