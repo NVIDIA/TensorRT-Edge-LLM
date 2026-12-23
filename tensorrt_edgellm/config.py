@@ -871,6 +871,7 @@ class ModelConfig:
     dflash_target_layer_ids: List[int] = field(default_factory=list)
     dflash_block_size: int = 16
     dflash_mask_token_id: int = 248070
+    dflash_is_causal: bool = False
     dflash_version: DFlashVersion = DFlashVersion.V1
     dflash_overflow_fp32: bool = False
     # Run the fc feature projector at the checkpoint's native precision (e.g.
@@ -2061,6 +2062,7 @@ def make_dflash_draft_config(
             dflash_config.get(
                 "mask_token_id",
                 llm_dict.get("mask_token_id", default_mask_token_id))),
+        dflash_is_causal=contract.is_causal,
         dflash_shift_label=shift_label,
         quant=quant,
     )

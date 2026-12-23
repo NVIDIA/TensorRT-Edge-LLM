@@ -363,6 +363,7 @@ void parseDFlashFields(
     {
         ELLM_CHECK(dflashProjectorType(dflashConfig).empty(),
             "parseEngineConfig: dflash_config.projector_type requires dflash_config.version 2");
+        cfg.specDraftCausalHead = dflashConfig.value("is_causal", false);
     }
 
     parseSpecTargetLayerIds(dflashConfig, "dflash_config", cfg);

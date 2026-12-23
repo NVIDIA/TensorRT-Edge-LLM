@@ -428,6 +428,7 @@ class AutoModel:
                     contract.target_layer_ids)
                 config.dflash_block_size = contract.block_size
                 config.dflash_mask_token_id = contract.mask_token_id
+                config.dflash_is_causal = contract.is_causal
                 if contract.is_domino:
                     dflash_projector = contract.projector_type
                     config.dflash_projector_type = contract.projector_type

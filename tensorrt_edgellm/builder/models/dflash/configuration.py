@@ -70,7 +70,8 @@ def configure_base(config,
         raise ValueError("DFlash base requires a paired draft checkpoint")
     bundle = BundleConfig.from_pretrained(paired_draft_dir)
     draft = bundle.component_dict(contracts.Component.LLM)
-    resolve_dflash_contract(getattr(bundle, "root", None) or {}, draft)
+    contract = resolve_dflash_contract(
+        getattr(bundle, "root", None) or {}, draft)
     dflash = dict(draft.get("dflash_config") or {})
     for key in ("target_layer_ids", "block_size", "mask_token_id",
                 "causal_head"):
@@ -112,6 +113,7 @@ def configure_base(config,
     config.dflash_block_size = int(
         dflash.get("block_size", draft.get("block_size", 16)))
     config.dflash_mask_token_id = int(dflash.get("mask_token_id", 248070))
+    config.dflash_is_causal = contract.is_causal
     config.dflash_causal_head = bool(dflash.get("causal_head", False))
     if (build_args and build_args.spec_type == "jetspec"
             and not config.dflash_causal_head):

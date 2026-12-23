@@ -85,8 +85,8 @@ CachedBlockDraftRuntimeConfig makeCachedBlockDraftRuntimeConfig(DeploymentConfig
     bool const isDFlash2 = userMode == SpecDecodeMode::kDFlash && deployment.base.dflashVersion == DFlashVersion::kV2;
     CachedBlockDraftRuntimeConfig cfg;
     cfg.userMode = userMode;
-    cfg.proposalAttention
-        = (userMode == SpecDecodeMode::kJetSpec || (isDFlash2 && deployment.draft->specDraftCausalHead))
+    cfg.proposalAttention = (userMode == SpecDecodeMode::kJetSpec
+                                || (userMode == SpecDecodeMode::kDFlash && deployment.draft->specDraftCausalHead))
         ? ProposalAttentionPolicy::kCausal
         : ProposalAttentionPolicy::kBidirectional;
     cfg.treePolicy = spec.draftTopK > 1 ? BlockDraftTreePolicy::kDDTree : BlockDraftTreePolicy::kLinear;

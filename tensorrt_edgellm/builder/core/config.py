@@ -183,6 +183,7 @@ class DeviceConfig:
     dflash_target_layer_ids: List[int] = field(default_factory=list)
     dflash_block_size: int = 16
     dflash_mask_token_id: int = 248070
+    dflash_is_causal: bool = False
     dflash_version: DFlashVersion = DFlashVersion.V1
     dflash2_target_layer_ids: List[int] = field(default_factory=list)
     dflash2_block_size: int = 0
@@ -579,6 +580,7 @@ class DeviceConfig:
                 (llm.get("dflash_config")
                  or {}).get("mask_token_id",
                             llm.get("dflash_mask_token_id", 248070))),
+            dflash_is_causal=dflash_contract.is_causal,
             dflash_version=dflash_contract.version,
             dflash2_target_layer_ids=list((llm.get("dflash_config")
                                            or {}).get("target_layer_ids", [])),

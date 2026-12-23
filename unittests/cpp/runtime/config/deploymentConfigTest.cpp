@@ -1768,6 +1768,30 @@ TEST_F(DeploymentConfigTest, DFlashLinearRuntimeConfigIsBidirectional)
     EXPECT_EQ(cfg.draftVocabSize, 32000);
 }
 
+// Given a DFlash V1 base and a DFlash V1 draft whose config sets is_causal=true
+// When makeCachedBlockDraftRuntimeConfig resolves the proposal attention policy
+// Then it resolves ProposalAttentionPolicy::kCausal
+TEST_F(DeploymentConfigTest, DFlashLinearRuntimeConfigFollowsCausalDraft)
+{
+    Json baseJson = makeDenseDFlashBaseConfig(/*maxVerify=*/16);
+    Json draftJson = makeDFlashDraftConfig(/*maxDraft=*/16);
+    baseJson["dflash_config"]["mask_token_id"] = 123;
+    draftJson["dflash_config"]["mask_token_id"] = 123;
+    draftJson["dflash_config"]["is_causal"] = true;
+    auto const basePath = writeJsonToTempFile(baseJson, "base");
+    auto const draftPath = writeJsonToTempFile(draftJson, "draft");
+
+    SpecDecodeDraftingConfig drafting{};
+    drafting.draftTopK = 1;
+
+    DeploymentConfig const bundle = createDeploymentConfig(
+        basePath, std::optional<std::filesystem::path>{draftPath}, std::optional<SpecDecodeDraftingConfig>{drafting});
+
+    auto const cfg = dflash_utils::makeCachedBlockDraftRuntimeConfig(bundle);
+    EXPECT_EQ(cfg.userMode, SpecDecodeMode::kDFlash);
+    EXPECT_EQ(cfg.proposalAttention, dflash_utils::ProposalAttentionPolicy::kCausal);
+}
+
 // Given a base config whose dflash_config.mask_token_id disagrees with the draft's
 // When the runtime config is resolved
 // Then the draft's value wins, not the base's
