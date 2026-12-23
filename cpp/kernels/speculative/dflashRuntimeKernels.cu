@@ -240,7 +240,7 @@ __global__ void dflashPrepareProposalInputsKernel(int32_t const* __restrict__ ol
     }
 
     // Packed attention mask layout: [B, BS, divUp(BS, 32)]. Non-causal DFlash
-    // uses full block rows; JetSpec and causal DFlash2 use causal proposal rows.
+    // uses full block rows; JetSpec and causal DFlash use causal proposal rows.
     int32_t const packedMaskLen = (blockSize + 31) / 32;
     for (int32_t w = 0; w < packedMaskLen; ++w)
     {

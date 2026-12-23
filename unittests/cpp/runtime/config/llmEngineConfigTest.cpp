@@ -745,6 +745,26 @@ TEST_F(LLMEngineConfigTest, LegacyDFlashMissingVersionDefaultsToV1)
     EXPECT_FALSE(cfg.specSupportsProbabilistic);
 }
 
+// Given a DFlash V1 config without is_causal, one with is_causal=true, and one with is_causal=false
+// When each is parsed by parseEngineConfig
+// Then only the config with is_causal=true has specDraftCausalHead=true
+TEST_F(LLMEngineConfigTest, DFlashV1ReadsCausalProposalAttention)
+{
+    Json json = makeMinimalConfig();
+    json["spec_decode_type"] = "dflash";
+    json["engine_role"] = "base";
+    json["dflash_config"] = {{"target_layer_ids", {1, 3, 5, 7, 11}}, {"block_size", 16}, {"mask_token_id", 248070}};
+    json["builder_config"]["spec_base"] = true;
+    json["builder_config"]["max_spec_verify_tokens"] = 8;
+    EXPECT_FALSE(parseEngineConfig(writeJsonToTempFile(json)).specDraftCausalHead);
+
+    json["dflash_config"]["is_causal"] = true;
+    EXPECT_TRUE(parseEngineConfig(writeJsonToTempFile(json)).specDraftCausalHead);
+
+    json["dflash_config"]["is_causal"] = false;
+    EXPECT_FALSE(parseEngineConfig(writeJsonToTempFile(json)).specDraftCausalHead);
+}
+
 TEST_F(LLMEngineConfigTest, MissingKVPoolPagesThrows)
 {
     Json json = makeMinimalConfig();

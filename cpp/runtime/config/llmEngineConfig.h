@@ -344,7 +344,8 @@ struct LLMEngineConfig
     //! `spec_proposal_support_*` instead of `logits` (0 = dense logits head).
     int32_t draftCandidateCount{0};
 
-    //! Whether cached draft proposal self-attention is causal. JetSpec uses causal rows.
+    //! Whether cached draft proposal self-attention is causal. JetSpec is always causal; DFlash declares it in
+    //! `dflash_config.is_causal`.
     bool specDraftCausalHead{false};
 
     //! Target decoder-layer IDs whose hidden states are concatenated for cached drafts.

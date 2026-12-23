@@ -203,6 +203,20 @@ def _find_is_causal(*scopes: Mapping[str, Any]) -> Any:
     return None
 
 
+def _speculators_block_is_causal(root: Mapping[str, Any],
+                                 llm: Mapping[str, Any]) -> bool:
+    """Whether a Speculators DFlash V1 draft that does not set ``is_causal`` was trained with a causal block.
+
+    Speculators masks sliding-window layers causally and full-attention layers bidirectionally. The runtime has one
+    proposal mask for the whole draft, so a draft that mixes both keeps the bidirectional mask.
+    """
+    layer_types = llm.get("layer_types") or []
+    return (root.get("speculators_model_type") == "dflash"
+            and bool(layer_types) and all(kind == "sliding_attention"
+                                          for kind in layer_types)
+            and not root.get("sliding_window_non_causal", False))
+
+
 def _target_logit_transform(fields: Mapping[str, Any]) -> Tuple[float, float]:
     """``(output_multiplier, final_logit_softcapping)`` of a DFlash V2 checkpoint; a missing or null field is unset.
 
@@ -247,7 +261,8 @@ def resolve_dflash_contract(root: Mapping[str, Any],
                    llm.get("mask_token_id", root.get("mask_token_id",
                                                      248070))))
     causal_value = _find_is_causal(fields, llm, root)
-    is_causal = True if causal_value is None else bool(causal_value)
+    is_causal = (_speculators_block_is_causal(root, llm)
+                 if causal_value is None else bool(causal_value))
 
     gru_hidden_dim = int(fields.get("gru_hidden_dim", 0) or 0)
     proj_dim = int(fields.get("emb_dim", 0) or 0)

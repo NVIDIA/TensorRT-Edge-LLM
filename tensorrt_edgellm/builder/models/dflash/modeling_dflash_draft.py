@@ -137,6 +137,8 @@ class DFlashProposalAttention(TreeAttention):
                                                ragged.kv_page_table)
 
         qkv, qkv_scales = self.project_qkv(hidden)
+        is_causal = (cfg.dflash2_is_causal if cfg.dflash_version
+                     == DFlashVersion.V2 else cfg.dflash_is_causal)
         attention, present = F.attention(
             qkv,
             updated,
@@ -151,9 +153,8 @@ class DFlashProposalAttention(TreeAttention):
             qkv_scales=qkv_scales,
             attention_mask=attention_mask,
             attention_pos_id=attention_pos_id,
-            enable_contiguous_query_swa=(self.sliding_window_size > 0 and
-                                         cfg.dflash_version == DFlashVersion.V2
-                                         and cfg.dflash2_is_causal),
+            enable_contiguous_query_swa=(self.sliding_window_size > 0
+                                         and is_causal),
         )
         attention = attention.reshape(
             (0, cfg.num_attention_heads * self.head_dim))

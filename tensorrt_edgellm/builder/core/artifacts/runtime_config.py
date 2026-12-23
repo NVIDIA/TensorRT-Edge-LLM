@@ -434,6 +434,8 @@ def build_runtime_config(cfg: DeviceConfig, args) -> Dict[str, Any]:
                     "selector_top_k": cfg.dflash2_selector_top_k,
                     "selector_file": "dflash2_selector.safetensors",
                 })
+        else:
+            dflash["is_causal"] = cfg.dflash_is_causal
         out["dflash_config"] = dflash
     if args.spec_type == "jetspec":
         out["jetspec_config"] = {

@@ -153,9 +153,10 @@ class DFlashCachedAttention(nn.Module):
                                         == "sliding_attention" else -1)
         self.attention_scale = config.attention_scaling
         self.hidden_size = config.hidden_size
-        self._contiguous_query_swa = (self.sliding_window_size > 0 and
-                                      config.dflash_version == DFlashVersion.V2
-                                      and bool(config.dflash2_is_causal))
+        is_causal = (config.dflash2_is_causal if config.dflash_version
+                     == DFlashVersion.V2 else config.dflash_is_causal)
+        self._contiguous_query_swa = (self.sliding_window_size > 0
+                                      and bool(is_causal))
 
         prefix = f"layers.{layer_idx}.self_attn"
         self.q_proj = make_linear(config,

@@ -1020,6 +1020,8 @@ def build_runtime_llm_config_dict(
                     "selector_top_k": config.dflash2_selector_top_k,
                     "selector_file": "dflash2_selector.safetensors",
                 })
+        elif not config.dflash_projector_type:
+            dflash["is_causal"] = bool(config.dflash_is_causal)
         if is_lilicorr:
             dflash.update({
                 "projector_type":
